@@ -45,6 +45,7 @@ public:
 private:
     u32  m_width  = 0;
     u32  m_height = 0;
+    u32  m_resetFlags = 0;
     bool m_init   = false;
 };
 

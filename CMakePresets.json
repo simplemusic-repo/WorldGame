@@ -1,6 +1,10 @@
 {
   "version": 6,
-  "cmakeMinimumRequired": { "major": 3, "minor": 20, "patch": 0 },
+  "cmakeMinimumRequired": {
+    "major": 3,
+    "minor": 20,
+    "patch": 0
+  },
   "configurePresets": [
     {
       "name": "windows-debug",
@@ -24,8 +28,8 @@
     },
     {
       "name": "macos-debug",
-      "displayName": "macOS Debug (Xcode, Universal)",
-      "generator": "Xcode",
+      "displayName": "macOS Debug (Ninja, Universal)",
+      "generator": "Ninja",
       "binaryDir": "${sourceDir}/build/macos",
       "cacheVariables": {
         "CMAKE_BUILD_TYPE": "Debug",
@@ -35,8 +39,8 @@
     },
     {
       "name": "macos-release",
-      "displayName": "macOS Release (Xcode, Universal)",
-      "generator": "Xcode",
+      "displayName": "macOS Release (Ninja, Universal)",
+      "generator": "Ninja",
       "binaryDir": "${sourceDir}/build/macos",
       "cacheVariables": {
         "CMAKE_BUILD_TYPE": "Release",
@@ -76,13 +80,11 @@
     },
     {
       "name": "macos-debug",
-      "configurePreset": "macos-debug",
-      "configuration": "Debug"
+      "configurePreset": "macos-debug"
     },
     {
       "name": "macos-release",
-      "configurePreset": "macos-release",
-      "configuration": "Release"
+      "configurePreset": "macos-release"
     },
     {
       "name": "linux-debug",

@@ -34,19 +34,20 @@ include(FetchContent)
 set(FETCHCONTENT_QUIET OFF)
 
 # ── bgfx.cmake ───────────────────────────────
-# BGFX_SKIP_VERSION_CHECK überspringt das kaputte version.cmake
-# (funktioniert mit bgfx.cmake >= commit e7b7c09)
-FetchContent_Declare(bgfx
+# WICHTIG: Name "bgfx_cmake", NICHT "bgfx"!
+# bgfx.cmake deklariert intern selbst FetchContent-Pakete namens
+# bx, bimg und bgfx (die echten Quell-Repos). Hiesse unser Paket
+# ebenfalls "bgfx", gewinnt unsere Deklaration und bgfx.cmake sucht
+# bgfx-Quellen (src/version.h, scripts/bgfx.idl) im falschen Ordner.
+# Fest gepinnt (getestet) — bgfx ändert seine API auf master häufig.
+FetchContent_Declare(bgfx_cmake
     GIT_REPOSITORY https://github.com/bkaradzic/bgfx.cmake.git
-    GIT_TAG        master
-    GIT_SHALLOW    TRUE
+    GIT_TAG        95ae2c22a596a2e097a286d62aa732b8f00699bd
 )
 set(BGFX_BUILD_TOOLS          OFF CACHE BOOL "" FORCE)
 set(BGFX_BUILD_EXAMPLES       OFF CACHE BOOL "" FORCE)
 set(BGFX_INSTALL              OFF CACHE BOOL "" FORCE)
 set(BGFX_CUSTOM_TARGETS       OFF CACHE BOOL "" FORCE)
-# Verhindert dass bgfx versucht Git-History zu zählen
-set(BGFX_CONFIG_DEBUG         OFF CACHE BOOL "" FORCE)
 
 # ── SDL2 ─────────────────────────────────────
 FetchContent_Declare(SDL2
@@ -87,7 +88,7 @@ set(CURL_USE_SCHANNEL  OFF CACHE BOOL "" FORCE)
 set(CURL_USE_SECTRANSP OFF CACHE BOOL "" FORCE)
 set(CURL_DISABLE_LDAP  ON  CACHE BOOL "" FORCE)
 
-FetchContent_MakeAvailable(bgfx SDL2 glm stb curl)
+FetchContent_MakeAvailable(bgfx_cmake SDL2 glm stb curl)
 
 # stb ist header-only
 add_library(stb INTERFACE)
@@ -103,12 +104,8 @@ file(GLOB_RECURSE WG_SOURCES
 
 add_executable(WorldGame ${WG_SOURCES})
 
-target_include_directories(WorldGame PRIVATE
-    src
-    ${bgfx_SOURCE_DIR}/bgfx/include
-    ${bgfx_SOURCE_DIR}/bx/include
-    ${bgfx_SOURCE_DIR}/bimg/include
-)
+# bgfx/bx/bimg Include-Pfade kommen automatisch über die Targets
+target_include_directories(WorldGame PRIVATE src)
 
 target_link_libraries(WorldGame PRIVATE
     bgfx

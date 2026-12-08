@@ -1,6 +1,6 @@
 #include "Renderer.h"
 #include "core/Log.h"
-#include <bgfx/platform.h>
+#include <bgfx/bgfx.h>
 
 namespace wg {
 
@@ -9,22 +9,23 @@ bool Renderer::init(void* nativeWindowHandle, void* nativeDisplayHandle,
 {
     m_width  = cfg.width;
     m_height = cfg.height;
-
-    bgfx::PlatformData pd{};
-    pd.nwh = nativeWindowHandle;
-    pd.ndt = nativeDisplayHandle;   // only used on Linux (X11 Display*)
-    bgfx::setPlatformData(pd);
+    m_resetFlags = cfg.vsync ? BGFX_RESET_VSYNC : BGFX_RESET_NONE;
 
     bgfx::Init init;
     // Let bgfx choose the best backend for the current platform:
     //   Windows → DirectX 11  (falls back to DX12 if supported)
     //   macOS   → Metal
     //   Linux   → Vulkan
-    init.type               = bgfx::RendererType::Count; // auto
-    init.vendorId           = BGFX_PCI_ID_NONE;
-    init.resolution.width   = m_width;
-    init.resolution.height  = m_height;
-    init.resolution.reset   = cfg.vsync ? BGFX_RESET_VSYNC : BGFX_RESET_NONE;
+    init.type     = bgfx::RendererType::Count; // auto
+    init.vendorId = BGFX_PCI_ID_NONE;
+    init.fallback = true;                      // ältere GPUs: nächstbestes Backend
+
+    // Fenster-Handles (neue bgfx-API: über swapChain statt PlatformData)
+    init.swapChain.nwh    = nativeWindowHandle;
+    init.swapChain.ndt    = nativeDisplayHandle; // nur Linux (X11 Display*)
+    init.swapChain.width  = m_width;
+    init.swapChain.height = m_height;
+    init.reset            = m_resetFlags;
 
     if (!bgfx::init(init)) {
         WG_LOG_ERROR("bgfx::init failed");
@@ -82,7 +83,10 @@ void Renderer::setViewTransform(u16 viewId,
 void Renderer::reset(u32 width, u32 height) {
     m_width  = width;
     m_height = height;
-    bgfx::reset(width, height, BGFX_RESET_VSYNC);
+    bgfx::SwapChain sc;
+    sc.width  = width;
+    sc.height = height;
+    bgfx::reset(m_resetFlags, &sc);
 }
 
 bgfx::RendererType::Enum Renderer::backendType() const {

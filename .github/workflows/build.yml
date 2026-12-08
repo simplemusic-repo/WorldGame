@@ -5,6 +5,12 @@ on:
     branches: [ main, dev ]
   pull_request:
     branches: [ main ]
+  workflow_dispatch:
+
+# Neuer Push bricht einen noch laufenden alten Build automatisch ab
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
   # ─────────────────────────────────────────────
@@ -15,41 +21,18 @@ jobs:
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
-        with:
-          fetch-depth: 1
 
       - name: Cache CMake dependencies
         uses: actions/cache@v4
         with:
           path: build/windows/_deps
           key: windows-deps-${{ hashFiles('CMakeLists.txt') }}
-          restore-keys: windows-deps-
 
-      - name: Setup MSVC + Ninja
+      - name: Setup MSVC
         uses: ilammy/msvc-dev-cmd@v1
 
       - name: Configure
-        run: |
-          cmake --preset windows-release -DFETCHCONTENT_UPDATES_DISCONNECTED=ON
-
-      - name: Patch bgfx version.h (shallow clone fix)
-        shell: pwsh
-        run: |
-          $paths = @(
-            "build/windows/_deps/bgfx-src/bgfx/src",
-            "build/windows/_deps/bgfx-src/src"
-          )
-          foreach ($p in $paths) {
-            if (!(Test-Path "$p/version.h")) {
-              New-Item -ItemType Directory -Force -Path $p | Out-Null
-              Set-Content "$p/version.h" "#define BGFX_REV_NUMBER 0`n#define BGFX_REV_SHA1 `"shallow`"`n"
-              Write-Host "Created version.h in $p"
-            }
-          }
-
-      - name: Configure (with version.h in place)
-        run: |
-          cmake --preset windows-release -DFETCHCONTENT_UPDATES_DISCONNECTED=ON
+        run: cmake --preset windows-release
 
       - name: Build
         run: cmake --build --preset windows-release --parallel
@@ -58,7 +41,10 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: WorldGame-Windows
-          path: build/windows/bin/WorldGame.exe
+          path: |
+            build/windows/bin/WorldGame.exe
+            build/windows/bin/shaders
+            build/windows/bin/assets
           retention-days: 30
 
   # ─────────────────────────────────────────────
@@ -69,35 +55,18 @@ jobs:
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@v4
-        with:
-          fetch-depth: 1
+
+      - name: Install Ninja
+        run: brew install ninja || true
 
       - name: Cache CMake dependencies
         uses: actions/cache@v4
         with:
           path: build/macos/_deps
           key: macos-deps-${{ hashFiles('CMakeLists.txt') }}
-          restore-keys: macos-deps-
 
-      - name: Configure (first pass — fetches bgfx)
-        run: |
-          cmake --preset macos-release -DFETCHCONTENT_UPDATES_DISCONNECTED=ON || true
-
-      - name: Patch bgfx version.h (shallow clone fix)
-        run: |
-          for d in \
-            "build/macos/_deps/bgfx-src/bgfx/src" \
-            "build/macos/_deps/bgfx-src/src"; do
-            mkdir -p "$d"
-            if [ ! -f "$d/version.h" ]; then
-              printf '#define BGFX_REV_NUMBER 0\n#define BGFX_REV_SHA1 "shallow"\n' > "$d/version.h"
-              echo "Created version.h in $d"
-            fi
-          done
-
-      - name: Configure (second pass — with version.h)
-        run: |
-          cmake --preset macos-release -DFETCHCONTENT_UPDATES_DISCONNECTED=ON
+      - name: Configure
+        run: cmake --preset macos-release
 
       - name: Build
         run: cmake --build --preset macos-release --parallel
@@ -106,7 +75,10 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: WorldGame-macOS
-          path: build/macos/bin/WorldGame
+          path: |
+            build/macos/bin/WorldGame
+            build/macos/bin/shaders
+            build/macos/bin/assets
           retention-days: 30
 
   # ─────────────────────────────────────────────
@@ -117,8 +89,6 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-        with:
-          fetch-depth: 1
 
       - name: Install system dependencies
         run: |
@@ -126,42 +96,21 @@ jobs:
           sudo apt-get install -y --no-install-recommends \
             ninja-build \
             libvulkan-dev \
-            vulkan-tools \
             libx11-dev \
             libxrandr-dev \
             libxi-dev \
             libgl-dev \
-            libglu1-mesa-dev \
-            libssl-dev \
-            zlib1g-dev \
-            pkg-config
+            libwayland-dev \
+            zlib1g-dev
 
       - name: Cache CMake dependencies
         uses: actions/cache@v4
         with:
           path: build/linux/_deps
           key: linux-deps-${{ hashFiles('CMakeLists.txt') }}
-          restore-keys: linux-deps-
 
-      - name: Configure (first pass — fetches bgfx)
-        run: |
-          cmake --preset linux-release -DFETCHCONTENT_UPDATES_DISCONNECTED=ON || true
-
-      - name: Patch bgfx version.h (shallow clone fix)
-        run: |
-          for d in \
-            "build/linux/_deps/bgfx-src/bgfx/src" \
-            "build/linux/_deps/bgfx-src/src"; do
-            mkdir -p "$d"
-            if [ ! -f "$d/version.h" ]; then
-              printf '#define BGFX_REV_NUMBER 0\n#define BGFX_REV_SHA1 "shallow"\n' > "$d/version.h"
-              echo "Created version.h in $d"
-            fi
-          done
-
-      - name: Configure (second pass — with version.h)
-        run: |
-          cmake --preset linux-release -DFETCHCONTENT_UPDATES_DISCONNECTED=ON
+      - name: Configure
+        run: cmake --preset linux-release
 
       - name: Build
         run: cmake --build --preset linux-release --parallel
@@ -170,5 +119,8 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: WorldGame-Linux
-          path: build/linux/bin/WorldGame
+          path: |
+            build/linux/bin/WorldGame
+            build/linux/bin/shaders
+            build/linux/bin/assets
           retention-days: 30
