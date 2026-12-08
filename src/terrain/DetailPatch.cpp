@@ -232,7 +232,7 @@ void DetailPatch::update(const glm::vec3& focus, WorldData& world, const WorldOr
                 const glm::vec2 f = fi != flowCache.end() ? fi->second : (flowCache[key] = waterFlowAt(world, lat, lon));
                 w.fx = f.x; w.fz = f.y;
             }
-            if (level == kNoWater) { w.y = h[k] - 3.f; w.depth = 0.f; }
+            if (level == kNoWater) { w.y = kNoWater; w.depth = 0.f; }   // unten im zweiten Durchgang
             else {
                 const f32 ly = level * o.heightScale;
                 w.y = ly;
@@ -243,6 +243,26 @@ void DetailPatch::update(const glm::vec3& focus, WorldData& world, const WorldOr
             const bool under = level != kNoWater && level * o.heightScale > h[k];
             verts[k].abgr = (verts[k].abgr & 0x00FFFFFFu) | (under ? 0xFF000000u : 0u);
         }
+    // Punkte ohne Wasser: immer unter dem benachbarten Spiegel und unter dem
+    // Land verstecken → keine hellen Splitter/Linien am Hang
+    {
+        std::vector<u8> has(wv.size());
+        for (size_t k = 0; k < wv.size(); ++k) has[k] = wv[k].y != kNoWater;
+        for (i32 i = 0; i < V; ++i)
+            for (i32 j = 0; j < V; ++j) {
+                const size_t k = (size_t)i * V + j;
+                if (has[k]) continue;
+                f32 nearL = 1e30f;
+                for (i32 di = -1; di <= 1; ++di)
+                    for (i32 dj = -1; dj <= 1; ++dj) {
+                        const i32 ii = i + di, jj = j + dj;
+                        if (ii < 0 || jj < 0 || ii >= V || jj >= V) continue;
+                        const size_t n = (size_t)ii * V + jj;
+                        if (has[n]) nearL = std::min(nearL, wv[n].y);
+                    }
+                wv[k].y = std::min(h[k], nearL) - 25.f;
+            }
+    }
     if (bgfx::isValid(m_vbh)) bgfx::destroy(m_vbh);
     m_vbh = bgfx::createVertexBuffer(
         bgfx::copy(verts.data(), (u32)(verts.size() * sizeof(TerrainVertex))), TerrainVertex::layout);

@@ -172,8 +172,14 @@ namespace {
 // Rennen: Hüfte ~45° beim Aufsetzen, ~55° im späten Schwung, Knie ~40° in
 //        der Mitte der Standphase, ~90° im Schwung (Abstoßen bei ~38 %)
 struct Key { f32 p, v; };
-constexpr Key kWalkHip[]  = { {0.00f, 25}, {0.15f, 18}, {0.35f, -5}, {0.50f, -10}, {0.62f, -2}, {0.75f, 15}, {0.88f, 26}, {1.00f, 25} };
-constexpr Key kWalkKnee[] = { {0.00f, 5},  {0.13f, 17}, {0.30f, 6},  {0.42f, 4},   {0.60f, 38}, {0.72f, 60}, {0.86f, 28}, {0.96f, 4}, {1.00f, 5} };
+// Gehen im Stil eines klassischen Trickfilm-Laufzyklus (Vorlage des Nutzers):
+// Kontakt (weiter Schritt, beide Beine gestreckt) → Abfedern (Knie beugt,
+// Körper am tiefsten) → Passieren (Schwungbein hoch angewinkelt) → Hoch
+// (Körper am höchsten, Abdruck über die Zehen) → nächster Kontakt
+constexpr Key kWalkHip[]  = { {0.00f, 32}, {0.10f, 26}, {0.25f, 2},  {0.35f, -14}, {0.45f, -27}, {0.50f, -31},
+                              {0.60f, -22}, {0.72f, 6}, {0.86f, 29}, {1.00f, 32} };
+constexpr Key kWalkKnee[] = { {0.00f, 3},  {0.10f, 22}, {0.25f, 8},  {0.35f, 3},   {0.45f, 12},  {0.52f, 28},
+                              {0.62f, 62}, {0.72f, 74}, {0.85f, 32}, {0.95f, 4},   {1.00f, 3} };
 constexpr Key kRunHip[]   = { {0.00f, 40}, {0.18f, 15}, {0.38f, -10},{0.52f, -8},  {0.70f, 28}, {0.86f, 52}, {1.00f, 40} };
 constexpr Key kRunKnee[]  = { {0.00f, 25}, {0.14f, 40}, {0.38f, 16}, {0.56f, 78},  {0.68f, 92}, {0.84f, 45}, {1.00f, 25} };
 
@@ -213,8 +219,9 @@ void GnomeModel::update(f32 dt, f32 fwdSpeed, f32 sideSpeed, f32 runSpeed, bool 
     if (std::abs(fwdSpeed) > 0.2f)  m_backward = approach(m_backward, fwdSpeed < 0.f ? 1.f : 0.f, 10.f, dt);
 
     // Schrittzyklus (0…1): kurze Gnombeine → kurze, schnelle Schritte
-    const f32 run = smoothstepf(0.3f, 0.85f, m_pace);
-    const f32 stride = (1.0f + 0.75f * run) * (1.f - 0.35f * m_side);   // m je Doppelschritt
+    // normales Tempo = ausdrucksvolles Gehen, erst beim Sprinten Rennen
+    const f32 run = smoothstepf(0.95f, 1.45f, m_pace);
+    const f32 stride = (1.9f + 0.2f * run) * (1.f - 0.45f * m_side);    // m je Doppelschritt (große Schritte)
     const f32 dir = 1.f - 2.f * m_backward * (1.f - m_side);            // rückwärts: Zyklus läuft rückwärts
     m_phase += dt * speed / stride * dir;
     m_phase -= std::floor(m_phase);
@@ -222,7 +229,7 @@ void GnomeModel::update(f32 dt, f32 fwdSpeed, f32 sideSpeed, f32 runSpeed, bool 
     const f32 t = m_time, w = m_walk * (1.f - m_air), id = (1.f - m_walk) * (1.f - m_air), a = m_air;
     const f32 fw = w * (1.f - m_side), sw = w * m_side;   // vorwärts- bzw. seitwärts-Anteil
     const f32 p = m_phase, pR = p + 0.5f;                 // rechtes Bein ein halber Zyklus versetzt
-    const f32 legScale = 0.85f;                           // kurze Beine: etwas kleinere Winkel
+    const f32 legScale = 1.0f - 0.15f * run;              // Gehen voll ausdrucksvoll, Rennen etwas kleiner
 
     // ── Beine vorwärts (Ganganalyse, Gehen ↔ Rennen) ────────
     auto hip  = [&](f32 q) { return (curve(kWalkHip, q)  * (1.f - run) + curve(kRunHip, q)  * run) * legScale; };
@@ -280,20 +287,28 @@ void GnomeModel::update(f32 dt, f32 fwdSpeed, f32 sideSpeed, f32 runSpeed, bool 
 
     // ── Arme: gegengleich zu den Beinen ──────────────────────
     // Gehen ~±20°, Rennen ~±35° mit stärker gebeugtem Ellbogen
-    const f32 armAmpl = (0.35f + 0.35f * run) * fw;
+    const f32 armAmpl = (0.62f - 0.12f * run) * fw;                    // kräftiger Armschwung wie in der Vorlage
     const f32 armIdle = id * is.armAmp * std::sin(t * is.swayFreq * 0.9f + 1.3f);
-    const f32 swingL = -armAmpl * std::sin(2.f * kPi * p - 0.35f);             // links gegen linkes Bein
-    const f32 swingR =  armAmpl * std::sin(2.f * kPi * p - 0.35f);
+    // Arme am weitesten beim Kontakt (gegen das gleichseitige Bein), Hände
+    // schwingen leicht nach (überlappende Bewegung)
+    const f32 armPh  = 2.f * kPi * (p - 0.05f);
+    const f32 swingL =  armAmpl * std::cos(armPh);    // + = nach hinten
+    const f32 swingR = -armAmpl * std::cos(armPh);
     // Sprung: Arme kraftvoll nach oben (vorne-oben und seitlich hoch)
     const f32 uaL = swingL + armIdle + id * 0.03f * breathe - a * 1.35f - sw * 0.1f;
     const f32 uaR = swingR - armIdle * 0.8f + id * 0.03f * breathe - a * 1.35f - sw * 0.1f;
     const f32 adduct = 0.22f * (1.f - a) - a * 0.55f + id * 0.03f * breathe - sw * 0.12f;
-    const f32 elbow = 0.25f + fw * (0.25f + 0.85f * run) + a * 0.35f + sw * 0.35f
-                    + id * 0.06f * (0.5f + 0.5f * std::sin(t * 0.8f));
+    const f32 elbowBase = 0.25f + fw * (0.15f + 0.95f * run) + a * 0.35f + sw * 0.35f
+                        + id * 0.06f * (0.5f + 0.5f * std::sin(t * 0.8f));
+    // Unterarm hängt nach: beugt sich, wenn der Arm nach vorne schwingt
+    const f32 lagL = std::max(0.f, -std::sin(armPh - 0.6f)), lagR = std::max(0.f, std::sin(armPh - 0.6f));
+    const f32 elbowL = elbowBase + fw * (1.f - run) * 0.45f * lagL;
+    const f32 elbowR = elbowBase + fw * (1.f - run) * 0.45f * lagR;
 
     // ── Körper ───────────────────────────────────────────────
     // Gehen: am höchsten über dem Standbein (2× pro Zyklus), Rennen: tief in der Standphase, hoch in der Flugphase
-    const f32 bobWalk = 0.018f * -std::cos(4.f * kPi * p);
+    // Gehen: am tiefsten beim Abfedern (10 %), am höchsten beim Hochkommen (35 %)
+    const f32 bobWalk = 0.030f * -std::cos(4.f * kPi * (p - 0.10f));
     const f32 bobRun  = 0.030f * -std::cos(4.f * kPi * (p - 0.14f));
     const f32 bobSide = 0.015f * -std::cos(2.f * kPi * p * 2.f);
     const f32 bob   = fw * (bobWalk * (1.f - run) + bobRun * run) + sw * bobSide - fw * 0.01f * run
@@ -305,8 +320,11 @@ void GnomeModel::update(f32 dt, f32 fwdSpeed, f32 sideSpeed, f32 runSpeed, bool 
                     + fw * 0.04f * std::sin(2.f * kPi * p) + sw * 0.05f * m_sideDir;
     const f32 shiftX = id * is.shiftAmp * shift + fw * 0.012f * std::sin(2.f * kPi * p);
     const f32 lookY = id * is.lookAmp * (std::sin(t * is.lookFreq) * 0.8f + 0.35f * std::sin(t * is.lookFreq * 2.7f + 1.f));
-    const f32 lookX = id * 0.05f * std::sin(t * 0.53f) - fw * lean * 0.6f - a * 0.15f;
-    const f32 tilt  = id * is.tiltAmp * std::sin(t * is.lookFreq * 1.7f + 0.6f);
+    // Kopf wippt verzögert nach (Überlappung) und neigt sich leicht im Takt
+    const f32 lookX = id * 0.05f * std::sin(t * 0.53f) - fw * lean * 0.6f - a * 0.15f
+                    + fw * (1.f - run) * 0.07f * std::sin(4.f * kPi * (p - 0.10f) - 1.2f);
+    const f32 tilt  = id * is.tiltAmp * std::sin(t * is.lookFreq * 1.7f + 0.6f)
+                    + fw * (1.f - run) * 0.05f * std::sin(2.f * kPi * p + 0.5f);
 
     using glm::mat4;
     const glm::vec3* pv = m_pivot;
@@ -328,13 +346,19 @@ void GnomeModel::update(f32 dt, f32 fwdSpeed, f32 sideSpeed, f32 runSpeed, bool 
     m_bones[ThighR]    = tR;
     m_bones[ShinR]     = tR * about(pv[ShinR], rx(kneeR));
     m_bones[UpperArmL] = uL;
-    m_bones[ForeArmL]  = uL * about(pv[ForeArmL], rx(-elbow));
+    m_bones[ForeArmL]  = uL * about(pv[ForeArmL], rx(-elbowL));
     m_bones[UpperArmR] = uR;
-    m_bones[ForeArmR]  = uR * about(pv[ForeArmR], rx(-elbow));
+    m_bones[ForeArmR]  = uR * about(pv[ForeArmR], rx(-elbowR));
 }
 
 void GnomeModel::footIK(const glm::mat4& world, const std::function<f32(f32, f32)>& groundY, f32 dt, bool airborne) {
     const f32 y0 = world[3][1];
+    {   // Bodenneigung unter der Figur (für die Schattenscheibe)
+        const f32 x = world[3][0], z = world[3][2], e = 0.35f;
+        const f32 hx = groundY(x + e, z) - groundY(x - e, z), hz = groundY(x, z + e) - groundY(x, z - e);
+        const glm::vec3 n = glm::normalize(glm::vec3(-hx / (2.f * e), 1.f, -hz / (2.f * e)));
+        m_groundNormal += (n - m_groundNormal) * std::min(dt * 10.f, 1.f);
+    }
     // Fußsohlen (Ruhelage) in der Welt
     const glm::vec3 fl = glm::vec3(world * glm::vec4(m_pivot[ThighL].x * height, 0.f, 0.04f * height, 1.f));
     const glm::vec3 fr = glm::vec3(world * glm::vec4(m_pivot[ThighR].x * height, 0.f, 0.04f * height, 1.f));
@@ -370,8 +394,13 @@ void GnomeModel::draw(bgfx::ViewId view, bgfx::ProgramHandle skinProgram, bgfx::
     if (bgfx::isValid(shadowProgram)) {
         const f32 hgt = std::max(world[3][1] - groundY, 0.f);
         const f32 shrink = 1.f - std::min(hgt / 3.f, 1.f) * 0.55f;
-        const glm::mat4 sh = glm::scale(glm::translate(glm::mat4(1.f), { world[3][0], groundY, world[3][2] }),
-                                        { shrink, 1.f, shrink });
+        // Schattenscheibe liegt schräg wie der Hang (sonst taucht sie im Hang unter)
+        const glm::vec3 up(0, 1, 0), nrm = glm::normalize(m_groundNormal);
+        glm::mat4 tilt(1.f);
+        const f32 c = glm::dot(up, nrm);
+        if (c < 0.9999f) tilt = glm::rotate(glm::mat4(1.f), std::acos(std::clamp(c, -1.f, 1.f)), glm::normalize(glm::cross(up, nrm)));
+        const glm::mat4 sh = glm::translate(glm::mat4(1.f), { world[3][0], groundY + 0.02f, world[3][2] }) * tilt
+                           * glm::scale(glm::mat4(1.f), { shrink, 1.f, shrink });
         bgfx::setTransform(&sh[0][0]);
         bgfx::setVertexBuffer(0, m_shadowVb);
         bgfx::setIndexBuffer(m_shadowIb);

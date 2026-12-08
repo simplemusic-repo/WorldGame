@@ -114,7 +114,7 @@ void main()
         col = mix(col, rockC, rock);
         // Schnee, rutscht an Steilwänden ab, Rand ausgefranst
         float s = smoothstep(snow - 80.0, snow + 80.0, h + wob2 * 150.0) * (1.0 - smoothstep(0.50, 0.70, slope + wob2 * 0.1));
-        col = mix(col, vec3(0.93, 0.95, 0.99) * (0.96 + 0.06 * mid), s);
+        col = mix(col, vec3(0.84, 0.87, 0.92) * (0.96 + 0.06 * mid), s);   // nicht überstrahlt → Schatten bleiben sichtbar
     }
 
     // Licht: weich (umhüllend), dazu Himmelslicht von oben und Schatten

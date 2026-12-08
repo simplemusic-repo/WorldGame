@@ -184,14 +184,18 @@ glm::vec2 waterFlowAt(WorldData& world, f64 lat, f64 lon) {
 }
 
 f32 waterLevelAt(WorldData& world, f64 lat, f64 lon) {
+    // eigene Zelle, sonst der NIEDRIGSTE Wasserspiegel ringsum: an Flüssen im
+    // Gebirge läge der höchste (oberhalb) sonst als Wasserfläche über dem Hang
     const f64 deg = world.info().cellDeg;
-    const i64 r = (i64)std::floor((90.0 - lat) / deg - 0.5), c = (i64)std::floor((lon + 180.0) / deg - 0.5);
+    const i64 r = (i64)std::floor((90.0 - lat) / deg), c = (i64)std::floor((lon + 180.0) / deg);
+    f32 g, l; bool w;
+    sampleGround(world, r, c, g, l, w);
+    if (w) return l;
     f32 best = kNoWater;
-    for (i64 dr = -1; dr <= 2; ++dr)          // 4 × 4 Zellen ringsum: Ufer gehören dazu
-        for (i64 dc = -1; dc <= 2; ++dc) {
-            f32 g, l; bool w;
+    for (i64 dr = -1; dr <= 1; ++dr)
+        for (i64 dc = -1; dc <= 1; ++dc) {
             sampleGround(world, r + dr, c + dc, g, l, w);
-            if (w) best = std::max(best, l);
+            if (w) best = best == kNoWater ? l : std::min(best, l);
         }
     return best;
 }
@@ -322,9 +326,12 @@ void TerrainTile::build(WorldData& world, const WorldOrigin& o) {
             for (i32 j = 0; j < V; ++j) {
                 const i32 ni = (i32)std::lround(i * step), nj = (i32)std::lround(j * step);
                 f32 level = cellL(ni, nj);
-                if (level == kNoWater)
+                if (level == kNoWater)   // Ufer: niedrigster Nachbarspiegel (nie über dem Hang)
                     for (i32 di = -1; di <= 1; ++di)
-                        for (i32 dj = -1; dj <= 1; ++dj) level = std::max(level, cellL(ni + di, nj + dj));
+                        for (i32 dj = -1; dj <= 1; ++dj) {
+                            const f32 l = cellL(ni + di, nj + dj);
+                            if (l != kNoWater) level = level == kNoWater ? l : std::min(level, l);
+                        }
                 lv[(size_t)i * V + j] = level;
                 WaterVertex& w = m_waterVerts[(size_t)i * V + j];
                 f32 l3[3][3];
