@@ -3,6 +3,7 @@
 #include "core/Platform.h"
 #include "renderer/Renderer.h"
 #include "renderer/Shaders.h"
+#include "renderer/Texture.h"
 #include "camera/Camera.h"
 #include "character/Character.h"
 #include "character/GnomeModel.h"
@@ -209,6 +210,9 @@ int main(int /*argc*/, char** /*argv*/) {
     auto u_shadowParams= bgfx::createUniform("u_shadowParams",bgfx::UniformType::Vec4);
     auto u_shadowRange = bgfx::createUniform("u_shadowRange", bgfx::UniformType::Vec4);
     auto s_shadowMap   = bgfx::createUniform("s_shadowMap",   bgfx::UniformType::Sampler);
+    auto u_skyPole     = bgfx::createUniform("u_skyPole",     bgfx::UniformType::Vec4);
+    auto s_moonTex     = bgfx::createUniform("s_moonTex",     bgfx::UniformType::Sampler);
+    auto s_starTex     = bgfx::createUniform("s_starTex",     bgfx::UniformType::Sampler);
     // Himmel: ein Dreieck über den ganzen Bildschirm
     bgfx::VertexLayout skyLayout;
     skyLayout.begin().add(bgfx::Attrib::Position, 3, bgfx::AttribType::Float).end();
@@ -222,6 +226,20 @@ int main(int /*argc*/, char** /*argv*/) {
     bgfx::FrameBufferHandle shadowFb = bgfx::createFrameBuffer(1, &shadowTex, false);
     const bool shadowsOk = bgfx::isValid(shadowFb) && !std::getenv("WG_NOSHADOW");
     wg::setShadowMap(s_shadowMap, shadowTex);
+    // gemalte Felstextur (Steine und Felswände)
+    auto s_rockTex = bgfx::createUniform("s_rockTex", bgfx::UniformType::Sampler);
+    bgfx::TextureHandle rockTex = wg::loadTextureMipmapped(assets + "/textures/rock.jpg");
+    wg::setRockTexture(s_rockTex, rockTex);
+    bgfx::TextureHandle moonTex = wg::loadTextureMipmapped(assets + "/textures/moon.jpg", BGFX_SAMPLER_U_CLAMP | BGFX_SAMPLER_V_CLAMP);
+    bgfx::TextureHandle starTex = wg::loadTextureMipmapped(assets + "/textures/stars.png", BGFX_SAMPLER_V_CLAMP);
+    auto s_mountainTex = bgfx::createUniform("s_mountainTex", bgfx::UniformType::Sampler);
+    auto s_grassTex    = bgfx::createUniform("s_grassTex",    bgfx::UniformType::Sampler);
+    bgfx::TextureHandle mountainTex = wg::loadTextureMipmapped(assets + "/textures/mountain.jpg");
+    bgfx::TextureHandle grassTex    = wg::loadTextureMipmapped(assets + "/textures/grass.jpg");
+    wg::setGroundTextures(s_mountainTex, mountainTex, s_grassTex, grassTex);
+    auto s_waterTex = bgfx::createUniform("s_waterTex", bgfx::UniformType::Sampler);
+    bgfx::TextureHandle waterTex = wg::loadTextureMipmapped(assets + "/textures/water.jpg");
+    wg::setWaterTexture(s_waterTex, waterTex);
 
     // Standhöhe an einer Stelle: exakt der feine Boden, im Wasser schwimmend
     auto standY = [&](f32 x, f32 z) {
@@ -441,6 +459,7 @@ int main(int /*argc*/, char** /*argv*/) {
             clouds.update(dt, camera.position(), groundM * origin.heightScale);
         }
 
+        if (worldReady) { double la, lo; origin.toLatLon(player.position(), la, lo); dayNight.latitude = la; }
         dayNight.update(dt);
 
         // ── Zeichnen ─────────────────────────────────────────
@@ -471,7 +490,9 @@ int main(int /*argc*/, char** /*argv*/) {
             const float zen[4] = { z.r, z.g, z.b, 1.f }, hor[4] = { hz.r, hz.g, hz.b, 1.f };
             const float sd[4] = { dayNight.sunDir.x, dayNight.sunDir.y, dayNight.sunDir.z, dayNight.sunVisible };
             const float md[4] = { dayNight.moonDir.x, dayNight.moonDir.y, dayNight.moonDir.z, dayNight.moonVisible };
-            const float sp[4] = { dayNight.stars, dayNight.sunset, 0.f, 0.f };
+            const float sp[4] = { dayNight.stars, dayNight.sunset, dayNight.siderealAngle, timeSec };
+            const float pole[4] = { dayNight.celestialPole.x, dayNight.celestialPole.y, dayNight.celestialPole.z, 0.f };
+            bgfx::setUniform(u_skyPole, pole);
             bgfx::setUniform(u_skyZenith, zen);
             bgfx::setUniform(u_fogColor, hor);
             bgfx::setUniform(u_sunDir, sd);
@@ -479,6 +500,8 @@ int main(int /*argc*/, char** /*argv*/) {
             bgfx::setUniform(u_skyParams, sp);
             if (!std::getenv("WG_NOSKY")) {
                 bgfx::setVertexBuffer(0, skyVb);
+                if (bgfx::isValid(moonTex)) bgfx::setTexture(0, s_moonTex, moonTex);
+                if (bgfx::isValid(starTex)) bgfx::setTexture(1, s_starTex, starTex);
                 bgfx::setState(BGFX_STATE_WRITE_RGB | BGFX_STATE_WRITE_A);
                 bgfx::submit(VIEW_FAR, skyProgram);
             }
@@ -650,6 +673,8 @@ int main(int /*argc*/, char** /*argv*/) {
     for (auto u : { u_skyZenith, u_sunDir, u_moonDir, u_skyParams, u_shadowMtx, u_shadowParams, u_shadowRange, s_shadowMap })
         bgfx::destroy(u);
     bgfx::destroy(skyVb);
+    for (auto u : { s_rockTex, s_mountainTex, s_grassTex, s_waterTex, u_skyPole, s_moonTex, s_starTex }) bgfx::destroy(u);
+    for (auto t : { rockTex, mountainTex, grassTex, waterTex, moonTex, starTex }) if (bgfx::isValid(t)) bgfx::destroy(t);
     if (bgfx::isValid(shadowFb)) bgfx::destroy(shadowFb);   // zerstört auch die Schattentextur
     renderer.shutdown();
     window.shutdown();

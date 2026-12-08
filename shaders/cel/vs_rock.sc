@@ -1,5 +1,5 @@
 $input a_position, a_normal, a_color0, a_texcoord1
-$output v_normal, v_color0, v_info, v_worldPos
+$output v_normal, v_color0, v_info, v_worldPos, v_flow
 
 // ─────────────────────────────────────────────────────────────
 //  Steine: wie Figuren beleuchtet (fs_char), aber in der Ferne
@@ -22,6 +22,10 @@ void main()
     v_worldPos  = wp;
     v_normal    = a_normal;
     v_color0    = a_color0;
+    // je Stein anders: Maßstab (mal näher, mal weiter weg) und Versatz/Drehung
+    float h1 = fract(sin(dot(c.xz, vec2(12.9898, 78.233))) * 43758.5453);
+    float h2 = fract(sin(dot(c.xz, vec2(39.3468, 11.135))) * 24634.6345);
+    v_flow      = vec2(mix(0.16, 0.55, h1), h2);
     v_info      = vec2(a_position.y - c.y, a_color0.a);   // Höhe über dem Fuß, Moos ja/nein
     gl_Position = mul(u_viewProj, vec4(wp, 1.0));
 }

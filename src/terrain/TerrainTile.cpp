@@ -145,7 +145,9 @@ void sampleGround(WorldData& world, i64 row, i64 col, f32& ground, f32& level, b
     f32 h;
     world.sample(row, col, h, water);
     level  = water ? h : kNoWater;
-    ground = water ? h - kWaterDepth : h;
+    // Flüsse und Seen: tiefes Bett, damit das Wasser nach dem Glätten der
+    // Hänge sichtbar bleibt (statt nur als dünne Linie)
+    ground = water ? h - kRiverDepth : h;
     // Meer: echter Meeresgrund (flach am Strand, tief draußen)
     if (water && h == 0.f && world.hasOceanDepth()) {
         const f32 d = world.oceanDepth(row, col);

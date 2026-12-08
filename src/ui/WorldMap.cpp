@@ -114,7 +114,7 @@ WorldMap::Image WorldMap::paint(WorldData* world, f64 lat0, f64 lon0, f64 lat1, 
             if (!fine) {   // schnell: Weltkarte im Überblick
                 bool water = false;
                 hgt[k] = cellHeightAt(*world, lat, lon, &water);
-                if (water) { depth[k] = 6.f; ocean[k] = hgt[k] + kWaterDepth == 0.f; }
+                if (water) { depth[k] = 6.f; ocean[k] = hgt[k] < 0.f; }
                 continue;
             }
             const f64 xm = lon * 111320.0 * cosMid, zm = lat * 111320.0;

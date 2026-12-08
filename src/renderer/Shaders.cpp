@@ -40,15 +40,38 @@ namespace wg {
 
 namespace {
 bgfx::UniformHandle g_shadowSampler = BGFX_INVALID_HANDLE;
+bgfx::UniformHandle g_rockSampler = BGFX_INVALID_HANDLE;
+bgfx::TextureHandle g_rockTex = BGFX_INVALID_HANDLE;
+bgfx::UniformHandle g_texSampler[2] = { BGFX_INVALID_HANDLE, BGFX_INVALID_HANDLE };
+bgfx::TextureHandle g_tex[2] = { BGFX_INVALID_HANDLE, BGFX_INVALID_HANDLE };
 bgfx::TextureHandle g_shadowTex = BGFX_INVALID_HANDLE;
 bool g_shadowOn = true;
 } // namespace
 
 void setShadowMap(bgfx::UniformHandle sampler, bgfx::TextureHandle tex) { g_shadowSampler = sampler; g_shadowTex = tex; }
 void enableShadowBinding(bool on) { g_shadowOn = on; }
+void setRockTexture(bgfx::UniformHandle sampler, bgfx::TextureHandle tex) { g_rockSampler = sampler; g_rockTex = tex; }
+bgfx::UniformHandle g_waterSampler = BGFX_INVALID_HANDLE;
+bgfx::TextureHandle g_waterTex = BGFX_INVALID_HANDLE;
+void setWaterTexture(bgfx::UniformHandle sampler, bgfx::TextureHandle tex) { g_waterSampler = sampler; g_waterTex = tex; }
+void bindWaterTexture() {
+    if (bgfx::isValid(g_waterSampler) && bgfx::isValid(g_waterTex)) bgfx::setTexture(5, g_waterSampler, g_waterTex);
+}
+
+void setGroundTextures(bgfx::UniformHandle mountainSampler, bgfx::TextureHandle mountain,
+                       bgfx::UniformHandle grassSampler, bgfx::TextureHandle grass) {
+    g_texSampler[0] = mountainSampler; g_tex[0] = mountain;
+    g_texSampler[1] = grassSampler;    g_tex[1] = grass;
+}
 void bindShadowMap() {
+    bindWaterTexture();
+    for (int i = 0; i < 2; ++i)
+        if (bgfx::isValid(g_texSampler[i]) && bgfx::isValid(g_tex[i]))
+            bgfx::setTexture((uint8_t)(2 + i), g_texSampler[i], g_tex[i]);   // Bergboden (2), Grasboden (3)
     if (g_shadowOn && bgfx::isValid(g_shadowSampler) && bgfx::isValid(g_shadowTex))
         bgfx::setTexture(4, g_shadowSampler, g_shadowTex);
+    if (bgfx::isValid(g_rockSampler) && bgfx::isValid(g_rockTex))
+        bgfx::setTexture(1, g_rockSampler, g_rockTex);   // Felstextur (Gelände, Steine)
 }
 
 namespace {

@@ -21,6 +21,7 @@ uniform vec4 u_fogParams;
 uniform vec4 u_holeRect;
 uniform vec4 u_time;
 uniform vec4 u_skyZenith;
+SAMPLER2D(s_waterTex, 5);   // gemalte Wasseroberfläche
 
 float hash12(vec2 p)
 {
@@ -95,6 +96,15 @@ void main()
     col = mix(col, dark,  smoothstep(0.55, 0.80, tD));
     col = mix(col, abyss, smoothstep(0.78, 1.0, tD));
     float d1 = smoothstep(0.0, 2.5, depth);
+    // gemalte Wasserstruktur (Vorlage): zwei Lagen, die mit der Strömung
+    // bzw. langsam gegeneinander treiben → Lichtnetz und weiche Flecken
+    vec2  wuv0 = (p + o0) * 0.045 + vec2(t * 0.006, t * 0.004);
+    vec2  wuv1 = (p + o1) * 0.031 - vec2(t * 0.005, -t * 0.007);
+    vec3  wt   = mix(texture2DBias(s_waterTex, wuv0, 0.6).rgb, texture2DBias(s_waterTex, wuv1, 0.6).rgb, 0.5);
+    float wl   = dot(wt, vec3(0.299, 0.587, 0.114));
+    col *= 0.82 + 0.45 * wl / 0.52;                                   // Struktur ins Wasser malen
+    col += smoothstep(0.62, 0.85, wl) * 0.18 * (1.0 - smoothstep(20.0, 300.0, depth));   // helle Lichtlinien
+
     // helle Lichtstreifen im Flachwasser (wie Sonnenkringel am Grund)
     float band0 = vnoise((p + o0) * 0.18 + vec2(0.07, -0.05) * tw) + vnoise((p + o0) * 0.41 - vec2(0.03, 0.09) * tw) * 0.6;
     float band1 = vnoise((p + o1) * 0.18 + vec2(0.07, -0.05) * tw) + vnoise((p + o1) * 0.41 - vec2(0.03, 0.09) * tw) * 0.6;

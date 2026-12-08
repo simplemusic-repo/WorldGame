@@ -13,7 +13,15 @@ namespace wg {
 // entsteht, ist das Binden ausgeschaltet.
 void setShadowMap(bgfx::UniformHandle sampler, bgfx::TextureHandle tex);
 void enableShadowBinding(bool on);
+// Felstextur für Gelände und Steine (Stufe 1), wird mit bindShadowMap() gebunden
+void setRockTexture(bgfx::UniformHandle sampler, bgfx::TextureHandle tex);
+// Bodentexturen: Bergboden (Stufe 2) und Grasboden (Stufe 3)
+void setGroundTextures(bgfx::UniformHandle mountainSampler, bgfx::TextureHandle mountain,
+                       bgfx::UniformHandle grassSampler, bgfx::TextureHandle grass);
 void bindShadowMap();
+// gemalte Wassertextur (Stufe 5 im Wasser-Shader), wird mit bindShadowMap() gebunden
+void setWaterTexture(bgfx::UniformHandle sampler, bgfx::TextureHandle tex);
+void bindWaterTexture();
 
 
 bgfx::ProgramHandle createTerrainProgram();

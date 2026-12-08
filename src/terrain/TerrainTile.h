@@ -42,7 +42,8 @@ struct WaterVertex {
 
 // Wasserzellen bekommen einen Grund unter dem Wasserspiegel → das Ufer
 // entsteht dort, wo das Gelände die Wasserfläche schneidet (weich, unregelmäßig)
-constexpr f32 kWaterDepth = 8.f;   // m
+constexpr f32 kWaterDepth = 8.f;
+constexpr f32 kRiverDepth = 24.f;   // Bett von Flüssen und Seen (m)   // m
 constexpr f32 kNoWater    = -1e9f;
 
 struct TileKey {

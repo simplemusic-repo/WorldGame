@@ -1,4 +1,4 @@
-$input v_normal, v_color0, v_info, v_worldPos
+$input v_normal, v_color0, v_info, v_worldPos, v_flow
 
 // ─────────────────────────────────────────────────────────────
 //  Steine im BotW-Stil – Textur wird hier erzeugt (kein Bild nötig):
@@ -10,6 +10,7 @@ $input v_normal, v_color0, v_info, v_worldPos
 
 #include <bgfx_shader.sh>
 #include "wg_common.sh"
+#include "wg_rock.sh"
 
 uniform vec4 u_lightDir;
 uniform vec4 u_lightColor;
@@ -63,14 +64,9 @@ void main()
 
     vec3 base = v_color0.rgb;
 
-    // ── gemalte BotW-Steinoberfläche (dreiseitig projiziert, nie gestreckt) ──
-    vec3  bw = pow(abs(n), vec3_splat(4.0));
-    bw /= (bw.x + bw.y + bw.z);
-    // große, weiche Flecken
-    float big = wg_fbm(q.yz * 0.45) * bw.x + wg_fbm(q.xz * 0.45 + 7.0) * bw.y + wg_fbm(q.xy * 0.45 + 3.0) * bw.z;
-    // weiche Pinselstriche
-    float stroke = wg_strokes(q.yz * 3.0) * bw.x + wg_strokes(q.xz * 3.0 + 5.0) * bw.y + wg_strokes(q.xy * 3.0 + 9.0) * bw.z;
-    vec3  col = base * (0.88 + 0.22 * big + 0.08 * (stroke - 0.5));
+    // ── Felstextur (gemalt), je Stein anders skaliert, versetzt, gedreht ──
+    vec3  tex = wg_rockTex(q, n, v_flow.x, v_flow.y);
+    vec3  col = tex * (base / 0.72) * 1.05;
     // warme (rosa-beige) und kühle (graublaue) Partien wie gemalt
     float tint = wg_noise(q.xz * 0.12 + q.y * 0.07);
     col *= mix(vec3(0.96, 0.98, 1.03), vec3(1.05, 1.00, 0.96), tint);

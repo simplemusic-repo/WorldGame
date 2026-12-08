@@ -10,10 +10,7 @@
 #include <vector>
 #include <glm/gtc/matrix_transform.hpp>
 
-#define STB_IMAGE_IMPLEMENTATION
-#define STBI_ONLY_JPEG
-#define STBI_ONLY_PNG
-#include <stb_image.h>
+#include "renderer/Texture.h"
 
 namespace wg {
 
@@ -117,34 +114,8 @@ bool GnomeModel::load(const std::string& dir, const std::string& id) {
     }
 
     // Farbtextur + Mipmaps (scharf und ruhig, auch wenn die Figur klein ist)
-    const std::vector<u8> jpg = readFile(dir + "/models/" + id + "_color.jpg");
-    int w = 0, h = 0, n = 0;
-    stbi_uc* px = jpg.empty() ? nullptr : stbi_load_from_memory(jpg.data(), (int)jpg.size(), &w, &h, &n, 4);
-    if (px) {
-        std::vector<u8> all(px, px + (size_t)w * h * 4);
-        std::vector<u8> level(all);
-        int lw = w, lh = h, levels = 1;
-        while (lw > 1 || lh > 1) {
-            const int nw = std::max(lw / 2, 1), nh = std::max(lh / 2, 1);
-            std::vector<u8> next((size_t)nw * nh * 4);
-            for (int y = 0; y < nh; ++y)
-                for (int x = 0; x < nw; ++x)
-                    for (int c = 0; c < 4; ++c) {
-                        const int x0 = std::min(x * 2, lw - 1), x1 = std::min(x * 2 + 1, lw - 1);
-                        const int y0 = std::min(y * 2, lh - 1), y1 = std::min(y * 2 + 1, lh - 1);
-                        const int s = level[((size_t)y0 * lw + x0) * 4 + c] + level[((size_t)y0 * lw + x1) * 4 + c]
-                                    + level[((size_t)y1 * lw + x0) * 4 + c] + level[((size_t)y1 * lw + x1) * 4 + c];
-                        next[((size_t)y * nw + x) * 4 + c] = (u8)((s + 2) / 4);
-                    }
-            all.insert(all.end(), next.begin(), next.end());
-            level.swap(next);
-            lw = nw; lh = nh; ++levels;
-        }
-        stbi_image_free(px);
-        m_tex = bgfx::createTexture2D((u16)w, (u16)h, true, 1, bgfx::TextureFormat::RGBA8,
-                                      BGFX_SAMPLER_U_CLAMP | BGFX_SAMPLER_V_CLAMP,
-                                      bgfx::copy(all.data(), (u32)all.size()));
-    } else {
+    m_tex = loadTextureMipmapped(dir + "/models/" + id + "_color.jpg", BGFX_SAMPLER_U_CLAMP | BGFX_SAMPLER_V_CLAMP);
+    if (!bgfx::isValid(m_tex)) {
         WG_LOG_WARN("Textur der Figur fehlt: %s/models/%s_color.jpg", dir.c_str(), id.c_str());
         const u32 grey = 0xFFB0B0B0u;
         m_tex = bgfx::createTexture2D(1, 1, false, 1, bgfx::TextureFormat::RGBA8, 0, bgfx::copy(&grey, 4));

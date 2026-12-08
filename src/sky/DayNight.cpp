@@ -14,12 +14,22 @@ void DayNight::update(f32 dt) {
     time += dt / dayLength;
     time -= std::floor(time);
 
-    // Sonnenbahn: Aufgang im Osten (+x), mittags hoch im Süden (+z), Untergang im Westen
-    const f32 th = 2.f * kPi * (time - 0.25f);
-    const f32 tilt = 62.f * kPi / 180.f;   // Mittagshöhe der Sonne
-    sunDir  = glm::normalize(glm::vec3(std::cos(th), std::sin(th) * std::sin(tilt), std::sin(th) * std::cos(tilt)));
-    // Mond: gegenüber, etwas versetzt
-    moonDir = glm::normalize(-sunDir + glm::vec3(0.15f, 0.12f, -0.2f));
+    // Himmelskugel für den Ort auf der Erde: Breite φ, Stundenwinkel H,
+    // Deklination δ → lokale Richtung (x = Osten, y = oben, z = Süden).
+    // Die Sonne steht (vereinfacht, Tagundnachtgleiche) auf δ = 0, der Mond
+    // ihr gegenüber (Vollmond). Dieselbe Drehung gilt für die Sterne.
+    const f64 phi = latitude * kPi / 180.0;
+    auto sky = [&](f64 H, f64 dec) {
+        const f64 up = std::sin(phi) * std::sin(dec) + std::cos(phi) * std::cos(dec) * std::cos(H);
+        const f64 north = std::cos(phi) * std::sin(dec) - std::sin(phi) * std::cos(dec) * std::cos(H);
+        const f64 east = -std::cos(dec) * std::sin(H);
+        return glm::normalize(glm::vec3((f32)east, (f32)up, (f32)-north));
+    };
+    const f64 Hsun = 2.0 * kPi * (time - 0.5);          // Mittag: Sonne im Meridian
+    siderealAngle = (f32)Hsun;                          // Sonne bei Rektaszension 0
+    sunDir  = sky(Hsun, 0.0);
+    moonDir = sky(Hsun - kPi, 0.09);                    // gegenüber, leicht versetzt
+    celestialPole = glm::normalize(glm::vec3(0.f, (f32)std::sin(phi), (f32)-std::cos(phi)));
 
     const f32 se = sunDir.y, me = moonDir.y;
     const f32 day    = sstep(-0.10f, 0.18f, se);           // 0 Nacht … 1 Tag

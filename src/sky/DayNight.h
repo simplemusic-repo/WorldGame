@@ -17,6 +17,7 @@ class DayNight {
 public:
     f32 dayLength = 3600.f;   // Sekunden pro Tag
     f32 time = 0.36f;         // 0 = Mitternacht, 0.25 = Sonnenaufgang, 0.5 = Mittag
+    f64 latitude = 47.75;     // Breitengrad des Beobachters (Sonnenbahn, Sterne, Mond)
 
     void update(f32 dt);
 
@@ -28,6 +29,9 @@ public:
     glm::vec3 skyZenith{ 0.4f, 0.7f, 0.95f }, skyHorizon{ 0.62f, 0.83f, 0.96f };
     f32 sunVisible = 1.f, moonVisible = 0.f, stars = 0.f, sunset = 0.f;
     f32 shadowStrength = 0.6f;
+    // Himmelskugel: Richtung zum Himmelsnordpol und Sternzeit (Drehwinkel des Himmels)
+    glm::vec3 celestialPole{ 0, 0.74f, -0.67f };
+    f32 siderealAngle = 0.f;   // rad
 
     [[nodiscard]] f32 hours() const { return time * 24.f; }
 };

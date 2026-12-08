@@ -14,6 +14,7 @@ $input v_normal, v_color0, v_info, v_worldPos
 
 #include <bgfx_shader.sh>
 #include "wg_common.sh"
+#include "wg_rock.sh"
 
 uniform vec4 u_lightDir;    // xyz = Richtung, in die das Licht fällt
 uniform vec4 u_lightColor;  // rgb = Sonnen-/Mondfarbe, a = Umgebungslicht
@@ -70,6 +71,14 @@ void main()
     float tint = wg_noise(q * 0.0009 + vec2(17.0, 5.0));
     col *= mix(vec3(0.95, 1.0, 1.03), vec3(1.05, 1.0, 0.94), tint);
 
+    // Grasboden-Textur: Muster aus dem Bild, Farbe aus der Vegetation
+    {
+        vec3  gt  = wg_groundTex(q, 0.16, 0.0);
+        vec3  avg = vec3(0.42, 0.47, 0.23);             // Mittelwert der Grastextur
+        vec3  tinted = gt / avg * v_color0.rgb;
+        col = mix(col, tinted * (0.92 + 0.16 * big), 0.85 * midW);
+    }
+
     if (water)
     {
         col = vec3(0.80, 0.74, 0.54) * (0.9 + 0.2 * mid);   // Seegrund: Sand
@@ -97,12 +106,18 @@ void main()
         float layer = r1 * 0.55 + r2 * 0.35 + r3 * 0.10 * nearW;
         vec3  rockC = mix(vec3(0.44, 0.42, 0.40), vec3(0.74, 0.71, 0.67), smoothstep(0.25, 0.75, layer));
         rockC = mix(rockC, vec3(0.62, 0.58, 0.52), (wg_noise(q * 0.004) - 0.5) * 0.4 + 0.2);       // warme Zonen
+        // Felswände mit der gemalten Felstextur (zwei Maßstäbe, nah sichtbar)
+        vec3 rockT = wg_rockTex(v_worldPos, n, 0.07, fract(wg_noise(q * 0.0005) * 3.0));
+        rockC = mix(rockC, rockT * (0.85 + 0.25 * big), 0.75 * midW);
         rockC = mix(rockC, vec3(0.40, 0.48, 0.30), smoothstep(0.55, 0.30, r2) * 0.22);              // Moos in Spalten
         // Nach oben immer kahler: erst lückige Matten, dann Geröll, dann Fels
         float bare   = smoothstep(tree - 150.0, tree + 700.0, h + wob * 350.0);
         float patchy = wg_fbm(q * 0.012 + vec2(13.0, 4.0));
         float bareA  = clamp(bare * (0.65 + 0.7 * patchy), 0.0, 1.0);
         vec3  scree  = mix(vec3(0.57, 0.54, 0.49), vec3(0.69, 0.65, 0.59), small) * (0.94 + 0.12 * mid);
+        // Bergboden-Textur (Geröll, Steinplatten, Moos) für kahle Hänge
+        vec3  mtex   = wg_groundTex(q, 0.11, 1.0) * 1.12;
+        scree = mix(scree, mtex, 0.85 * midW);
         col = mix(col, scree, smoothstep(0.15, 0.65, bareA));
         col = mix(col, rockC, smoothstep(0.55, 0.95, bareA + (mid - 0.5) * 0.35));
         // Fels an steilen Hängen, ausgefranste Grenze
@@ -110,7 +125,7 @@ void main()
         float rock  = smoothstep(0.26, 0.40, rockN);
         // heller Grasrand oben an Felskanten (wie gemalt)
         float rim = smoothstep(0.16, 0.26, rockN) * (1.0 - rock);
-        col = mix(col, col * 1.18 + vec3(0.03, 0.05, 0.0), rim * 0.6);
+        col = mix(col, col * 1.10 + vec3(0.02, 0.03, 0.0), rim * 0.35);
         col = mix(col, rockC, rock);
         // Schnee, rutscht an Steilwänden ab, Rand ausgefranst
         float s = smoothstep(snow - 80.0, snow + 80.0, h + wob2 * 150.0) * (1.0 - smoothstep(0.50, 0.70, slope + wob2 * 0.1));
