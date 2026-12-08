@@ -4,6 +4,7 @@
 #include "renderer/Renderer.h"
 #include "renderer/Shaders.h"
 #include "renderer/Frustum.h"
+#include "core/GraphicsSettings.h"
 #include "renderer/Texture.h"
 #include "camera/Camera.h"
 #include "character/Character.h"
@@ -91,6 +92,10 @@ int main(int /*argc*/, char** /*argv*/) {
     renCfg.debug  = true;
     auto handles = window.nativeHandles();
     if (!renderer.init(handles.nativeWindow, handles.nativeDisplay, renCfg)) return 1;
+    // Grafikeinstellungen (gespeichert im Benutzerordner; sonst Stufe 7)
+    wg::GraphicsSettings gfx;
+    if (!gfx.load()) gfx.applyPreset(7);
+    renderer.setResetFlags(gfx.resetFlags());
 
     wg::Camera camera;
     camera.homogeneousDepth = bgfx::getCaps()->homogeneousDepth;
@@ -150,6 +155,8 @@ int main(int /*argc*/, char** /*argv*/) {
     if (char* base = SDL_GetBasePath()) { assets = (fs::path(base) / "assets").string(); SDL_free(base); }
     hero.load(assets, heroes[0].id);
     menu.init(assets);
+    menu.graphics = &gfx;
+    if (std::getenv("WG_MENUTEST")) menu.openGraphics();
     {
         std::vector<std::string> names;
         for (const Hero& h : heroes) names.push_back(h.name);
@@ -158,6 +165,7 @@ int main(int /*argc*/, char** /*argv*/) {
 
     wg::DetailPatch detail;       // feiner Boden um die Figur
     wg::GrassField  grass;        // wogendes Gras um die Figur
+    grass.setQuality(gfx.grassDensity(), gfx.grassRadius());
     wg::UiRenderer  ui;
     wg::WorldMap    worldMap;     // Minikarte + Weltkarte (M)
     wg::RockField   rocks;        // Steine und Felsbrocken
@@ -193,6 +201,7 @@ int main(int /*argc*/, char** /*argv*/) {
     auto u_fogColor   = bgfx::createUniform("u_fogColor",   bgfx::UniformType::Vec4);
     auto u_fogParams  = bgfx::createUniform("u_fogParams",  bgfx::UniformType::Vec4);
     auto u_holeRect   = bgfx::createUniform("u_holeRect",   bgfx::UniformType::Vec4);
+    auto u_quality    = bgfx::createUniform("u_quality",    bgfx::UniformType::Vec4);   // x = Boden, y = Wasser
     const float noHole[4] = { 1e30f, 1e30f, -1e30f, -1e30f };
 
     const u32 skyRgba = 0x9DD3F5ff;   // nur bis der Himmel gezeichnet ist
@@ -223,13 +232,23 @@ int main(int /*argc*/, char** /*argv*/) {
     const float skyTri[9] = { -1.f, -1.f, 0.f, 3.f, -1.f, 0.f, -1.f, 3.f, 0.f };
     bgfx::VertexBufferHandle skyVb = bgfx::createVertexBuffer(bgfx::copy(skyTri, sizeof(skyTri)), skyLayout);
     // Schattenkarte (Tiefe mit Hardware-Vergleich)
-    constexpr u16 kShadowSize = 2048;
+    // Größe nach den Grafikeinstellungen; „Aus“ = winzige Karte, Durchgang entfällt
+    u16 kShadowSize = 2048;
     constexpr f32 kShadowHalf = 40.f;   // Schatten im Umkreis von ~40 m um die Figur
-    bgfx::TextureHandle shadowTex = bgfx::createTexture2D(kShadowSize, kShadowSize, false, 1, bgfx::TextureFormat::D16,
-        BGFX_TEXTURE_RT | BGFX_SAMPLER_COMPARE_LEQUAL | BGFX_SAMPLER_U_CLAMP | BGFX_SAMPLER_V_CLAMP);
-    bgfx::FrameBufferHandle shadowFb = bgfx::createFrameBuffer(1, &shadowTex, false);
-    const bool shadowsOk = bgfx::isValid(shadowFb) && !std::getenv("WG_NOSHADOW");
-    wg::setShadowMap(s_shadowMap, shadowTex);
+    bgfx::TextureHandle shadowTex = BGFX_INVALID_HANDLE;
+    bgfx::FrameBufferHandle shadowFb = BGFX_INVALID_HANDLE;
+    bool shadowsOk = false;
+    auto makeShadowMap = [&](u16 size) {
+        if (bgfx::isValid(shadowFb)) bgfx::destroy(shadowFb);   // zerstört auch die Textur
+        const u16 sz = size > 0 ? size : 16;
+        kShadowSize = sz;
+        shadowTex = bgfx::createTexture2D(sz, sz, false, 1, bgfx::TextureFormat::D16,
+            BGFX_TEXTURE_RT | BGFX_SAMPLER_COMPARE_LEQUAL | BGFX_SAMPLER_U_CLAMP | BGFX_SAMPLER_V_CLAMP);
+        shadowFb = bgfx::createFrameBuffer(1, &shadowTex, true);
+        shadowsOk = size > 0 && bgfx::isValid(shadowFb) && !std::getenv("WG_NOSHADOW");
+        wg::setShadowMap(s_shadowMap, shadowTex);
+    };
+    makeShadowMap(gfx.shadowMapSize());
     // gemalte Felstextur (Steine und Felswände)
     auto s_rockTex = bgfx::createUniform("s_rockTex", bgfx::UniformType::Sampler);
     bgfx::TextureHandle rockTex = wg::loadTextureMipmapped(assets + "/textures/rock.jpg");
@@ -342,6 +361,12 @@ int main(int /*argc*/, char** /*argv*/) {
                 break;
             case wg::GameMenu::Action::SelectCharacter:
                 hero.load(assets, heroes[menu.selectedCharacter].id);
+                break;
+            case wg::GameMenu::Action::GraphicsChanged:   // sofort übernehmen und merken
+                renderer.setResetFlags(gfx.resetFlags());
+                if (gfx.shadowMapSize() != (shadowsOk ? kShadowSize : 0)) makeShadowMap(gfx.shadowMapSize());
+                grass.setQuality(gfx.grassDensity(), gfx.grassRadius());
+                gfx.save();
                 break;
             case wg::GameMenu::Action::ToggleDisplayMode:
                 menu.fullscreen = !menu.fullscreen;
@@ -474,9 +499,9 @@ int main(int /*argc*/, char** /*argv*/) {
                 f32 top;
                 if (rocks.surfaceAt(x, z, 0.f, top) && top > g && top < player.position().y + 0.5f) g = top;
                 return g;
-            }, dt, player.airborne());
+            }, dt, player.airborne() || player.swimming());
             hero.update(dt, control ? player.fwdSpeed() : 0.f, control ? player.sideSpeed() : 0.f,
-                        player.runSpeed, player.airborne());
+                        player.runSpeed, player.airborne(), player.swimming());
             player.applyCamera(camera, world, origin);
         } else if (!worldMap.isOpen() && !uiBlocks) {
             const bool fast = window.keyDown(SDL_SCANCODE_LSHIFT) || window.keyDown(SDL_SCANCODE_RSHIFT);
@@ -523,7 +548,7 @@ int main(int /*argc*/, char** /*argv*/) {
 
         renderer.setViewClear(VIEW_FAR, skyRgba);
         renderer.setViewRect(VIEW_FAR, 0, 0, vw, vh);
-        renderer.setViewTransform(VIEW_FAR, view, proj(2000.f, 330000.f));   // flaches Land verschwindet ab ~150 km im Dunst, Gipfel reichen weiter
+        renderer.setViewTransform(VIEW_FAR, view, proj(2000.f, gfx.viewDistance()));   // flaches Land verschwindet ab ~150 km im Dunst, Gipfel reichen weiter
         bgfx::setViewMode(VIEW_FAR, bgfx::ViewMode::Sequential);              // Himmel zuerst, dann Landschaft
         bgfx::touch(VIEW_FAR);
 
@@ -610,7 +635,9 @@ int main(int /*argc*/, char** /*argv*/) {
             const float lc[4] = { dayNight.lightColor.r, dayNight.lightColor.g, dayNight.lightColor.b, dayNight.ambient };
             const glm::vec3 cp = camera.position();
             const float cpos[4] = { cp.x, cp.y, cp.z, 0.f };
-            const float fogP[4] = { 2500.f, 150000.f, 1.0f, 0.f };   // Dunst ab 2,5 km, am Horizont dicht
+            const float fogP[4] = { 2500.f, gfx.viewDistance() * 0.455f, 1.0f, 0.f };   // Dunst ab 2,5 km, zur Sichtweite dicht
+            const float qual[4] = { (f32)gfx.terrain, (f32)gfx.water, 0.f, 0.f };
+            bgfx::setUniform(u_quality, qual);
             bgfx::setUniform(u_lightDir, ld);
             bgfx::setUniform(u_lightColor, lc);
             bgfx::setUniform(u_camPos, cpos);
@@ -624,7 +651,7 @@ int main(int /*argc*/, char** /*argv*/) {
             // Ferne: Landschaft, Wasser, darüber die Wolken
             tiles.drawAll(terrainProgram, VIEW_FAR);
             if (bgfx::isValid(waterProgram)) tiles.drawWaterAll(waterProgram, VIEW_FAR);
-            clouds.draw(VIEW_FAR, cloudProgram, u_cloud, camera.position());
+            if (gfx.clouds) clouds.draw(VIEW_FAR, cloudProgram, u_cloud, camera.position());
 
             // Nähe: grobe Kacheln (mit Loch für den feinen Boden)
             if (!flying && detail.valid()) {
@@ -638,7 +665,7 @@ int main(int /*argc*/, char** /*argv*/) {
                 detail.draw(VIEW_NEAR, terrainProgram);
                 const glm::vec3 pp = player.position();
                 const float up[4] = { pp.x, pp.y, pp.z, 0.9f };
-                const float gf[4] = { 0.f, wg::GrassField::fadeEnd(), 0, 0 };
+                const float gf[4] = { 0.f, grass.fadeEnd(), 0, 0 };
                 const float rf[4] = { wg::RockField::fadeStart(), wg::RockField::fadeEnd(), 0, 0 };
                 bgfx::setUniform(u_player, up);
                 bgfx::setUniform(u_grassFade, gf);
@@ -721,7 +748,7 @@ int main(int /*argc*/, char** /*argv*/) {
         bgfx::destroy(u);
     if (bgfx::isValid(terrainProgram)) bgfx::destroy(terrainProgram);
     if (bgfx::isValid(charProgram))    bgfx::destroy(charProgram);
-    for (auto u : { u_lightDir, u_lightColor, u_camPos, u_fogColor, u_fogParams, u_holeRect })
+    for (auto u : { u_lightDir, u_lightColor, u_camPos, u_fogColor, u_fogParams, u_holeRect, u_quality })
         bgfx::destroy(u);
     for (auto p : { skyProgram, shadowSkinProgram, shadowRockProgram })
         if (bgfx::isValid(p)) bgfx::destroy(p);

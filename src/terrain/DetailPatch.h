@@ -4,6 +4,7 @@
 
 #include <bgfx/bgfx.h>
 #include <glm/glm.hpp>
+#include <future>
 #include <vector>
 
 // ─────────────────────────────────────────────────────────────
@@ -64,6 +65,16 @@ public:
 
 private:
     [[nodiscard]] f32 fadeWeight(f32 x, f32 z) const;
+    static f32 fadeAt(glm::vec2 c, f32 x, f32 z);
+    struct Built {
+        glm::vec2 c{ 0.f };
+        std::vector<TerrainVertex> verts;
+        std::vector<WaterVertex>   water;
+        bool anyWater = false;
+    };
+    static Built compute(glm::vec2 c, WorldData& world, const WorldOrigin& origin);
+    void upload(Built& r);
+    std::future<Built> m_job;   // Neuberechnung im Hintergrund
 
     glm::vec2 m_center{ 1e30f };
     bgfx::VertexBufferHandle m_vbh = BGFX_INVALID_HANDLE;

@@ -34,7 +34,10 @@ struct GrassVertex {
 class GrassField {
 public:
     static constexpr f32 kChunk  = 12.f;   // m
-    static constexpr i32 kRadius = 6;      // Stücke in jede Richtung (±78 m)
+    static constexpr i32 kRadius = 6;      // höchstens so viele Stücke in jede Richtung (±78 m)
+    // Grafikeinstellung: Dichte 0…1 und Reichweite (Stücke je Richtung); baut neu
+    void setQuality(f32 density, i32 radius);
+    [[nodiscard]] f32 density() const { return m_density; }
 
     ~GrassField();
     void release();   // vor dem Abschalten der Grafik / beim Ortswechsel
@@ -45,7 +48,7 @@ public:
     [[nodiscard]] i32 chunkCount() const { return (i32)m_chunks.size(); }
     [[nodiscard]] u32 bladeCount() const { return m_blades; }
     // Entfernung, ab der das Gras vollständig ausgeblendet ist (m)
-    static constexpr f32 fadeEnd() { return kRadius * kChunk - 6.f; }
+    [[nodiscard]] f32 fadeEnd() const { return m_radius * kChunk - 6.f; }
 
 private:
     struct Chunk {
@@ -64,6 +67,8 @@ private:
 
     std::unordered_map<i64, Chunk> m_chunks;
     u32 m_blades = 0;
+    i32 m_radius = kRadius;
+    f32 m_density = 1.f;
 };
 
 } // namespace wg

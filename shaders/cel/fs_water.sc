@@ -24,7 +24,8 @@ uniform vec4 u_skyZenith;
 SAMPLER2D(s_waterTex, 5);   // gemalte Wasseroberfläche
 SAMPLER2D(s_depthTex, 6);
 SAMPLER2D(s_foamTex, 11);   // Schaumnetz für Uferwellen   // Meerestiefe (Wurzel-Code), je Bildpunkt
-uniform vec4 u_geo;         // Breite/Länge des Ursprungs, 1/(m je Grad) für Breite und Länge
+uniform vec4 u_geo;
+uniform vec4 u_quality;     // y = Wasserqualität (0 einfach … 2 hoch)         // Breite/Länge des Ursprungs, 1/(m je Grad) für Breite und Länge
 
 float hash12(vec2 p)
 {
@@ -126,7 +127,9 @@ void main()
     // bzw. langsam gegeneinander treiben → Lichtnetz und weiche Flecken
     vec2  wuv0 = (p + o0) * 0.045 + vec2(t * 0.006, t * 0.004);
     vec2  wuv1 = (p + o1) * 0.031 - vec2(t * 0.005, -t * 0.007);
-    vec3  wt   = mix(texture2DBias(s_waterTex, wuv0, 0.6).rgb, texture2DBias(s_waterTex, wuv1, 0.6).rgb, 0.5);
+    float wq   = u_quality.y;
+    vec3  wt   = wq > 0.5 ? mix(texture2DBias(s_waterTex, wuv0, 0.6).rgb, texture2DBias(s_waterTex, wuv1, 0.6).rgb, 0.5)
+                          : vec3(0.40, 0.55, 0.60);
     float wl   = dot(wt, vec3(0.299, 0.587, 0.114));
     col *= 0.90 + 0.22 * wl / 0.52;                                   // Struktur ins Wasser malen
     col += smoothstep(0.62, 0.85, wl) * 0.10 * (1.0 - smoothstep(20.0, 300.0, depth));   // helle Lichtlinien
@@ -155,7 +158,7 @@ void main()
     float up   = clamp(Rv.y, 0.0, 1.0);
     vec3  skyR = mix(u_fogColor.rgb, u_skyZenith.rgb, pow(up, 0.55));
     vec2  cuv  = (v_worldPos.xz + Rv.xz / max(Rv.y, 0.05) * 3500.0) / 9000.0 + vec2(t * 0.001, 0.0);
-    float cl   = smoothstep(0.55, 0.85, vnoise(cuv) * 0.6 + vnoise(cuv * 2.3) * 0.4);
+    float cl   = wq > 1.5 ? smoothstep(0.55, 0.85, vnoise(cuv) * 0.6 + vnoise(cuv * 2.3) * 0.4) : 0.0;
     skyR = mix(skyR, mix(u_fogColor.rgb, vec3_splat(1.0), 0.6) * (u_lightColor.rgb * 0.8 + u_lightColor.a * 0.5), cl * 0.55);
     skyR *= vec3(0.70, 0.85, 1.0);   // Spiegelung blau getönt: Wasser bleibt blau
     float fres = 0.04 + 0.96 * pow(1.0 - max(dot(n, V), 0.0), 5.0);
@@ -165,7 +168,7 @@ void main()
     vec3  R    = reflect(-L, n);
     // Sonnenglitzern: viele kleine Funkeln statt eines großen Flecks
     float spec = pow(max(dot(R, V), 0.0), 220.0);
-    float spark = smoothstep(0.55, 0.85, vnoise(p * 0.9 + vec2(t * 0.8, -t * 0.5)) * vnoise(p * 2.3 - vec2(t * 0.4, t * 0.9)) * 2.2);
+    float spark = wq < 1.5 ? 0.0 : smoothstep(0.55, 0.85, vnoise(p * 0.9 + vec2(t * 0.8, -t * 0.5)) * vnoise(p * 2.3 - vec2(t * 0.4, t * 0.9)) * 2.2);
     col += spec * (0.35 + 1.2 * spark) * u_lightColor.rgb;
 
     // ── Ufer: Wellen laufen an, Gischt als feines Netz (wie gemalt) ──
@@ -177,7 +180,7 @@ void main()
     float crest = smoothstep(0.70, 0.92, wave) * (1.0 - smoothstep(0.92, 1.0, wave));
     // Schaumnetz, treibt mit den Wellen Richtung Strand und löst sich auf
     vec2  fuv  = p * 0.21 + vec2(t * 0.013, -t * 0.009);
-    float lace = texture2D(s_foamTex, fuv).r * 0.65 + texture2D(s_foamTex, p * 0.37 - vec2(t * 0.02, t * 0.011)).r * 0.5;
+    float lace = wq > 0.5 ? texture2D(s_foamTex, fuv).r * 0.65 + texture2D(s_foamTex, p * 0.37 - vec2(t * 0.02, t * 0.011)).r * 0.5 : 0.5;
     float wob  = vnoise(p * 0.5 + vec2(0.0, t * 0.15)) * 0.25;
     float edge = 1.0 - smoothstep(0.04 + wob * 0.2, 0.22 + wob * 0.4, dS);   // Saum an der Wasserlinie
     float foam = clamp(edge * (0.55 + 0.6 * lace) + crest * near * smoothstep(0.35, 0.8, lace), 0.0, 1.0);

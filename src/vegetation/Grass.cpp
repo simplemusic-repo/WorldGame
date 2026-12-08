@@ -1,5 +1,6 @@
 #include "renderer/Shaders.h"
 #include "Grass.h"
+#include <SDL.h>
 #include "renderer/Frustum.h"
 #include "terrain/DetailPatch.h"
 #include "world/WorldData.h"
@@ -137,7 +138,7 @@ GrassField::Chunk GrassField::build(i32 cx, i32 cz, i32 lod, WorldData& world, c
         for (int gx = 0; gx <= 4; ++gx)
             maxLush = std::max(maxLush, lushAt(x0 + gx * kChunk * 0.25f, z0 + gz * kChunk * 0.25f));
     const f32 lushBoost = 1.f + 4.5f * maxLush;
-    const i32 tries = (i32)(kChunk * kChunk * std::min(maxD * 1.15f, kMaxDensity) * 1.75f * lushBoost);
+    const i32 tries = (i32)(kChunk * kChunk * std::min(maxD * 1.15f, kMaxDensity) * 1.75f * lushBoost * m_density);
 
     // Bodenhöhe einmal auf einem feinen Raster (0,5 m) ausrechnen und dann
     // nur noch interpolieren – viel schneller bei dichtem Gras
@@ -235,7 +236,7 @@ void GrassField::update(const glm::vec3& focus, WorldData& world, const WorldOri
     // zu weit entfernte Stücke freigeben
     for (auto it = m_chunks.begin(); it != m_chunks.end();) {
         const i32 cx = (i32)(it->first >> 32), cz = (i32)(u32)(it->first & 0xFFFFFFFF);
-        if (std::abs(cx - fcx) > kRadius + 1 || std::abs(cz - fcz) > kRadius + 1) {
+        if (std::abs(cx - fcx) > m_radius + 1 || std::abs(cz - fcz) > m_radius + 1) {
             m_blades -= it->second.blades;
             destroy(it->second);
             it = m_chunks.erase(it);
@@ -243,11 +244,15 @@ void GrassField::update(const glm::vec3& focus, WorldData& world, const WorldOri
     }
 
     // fehlende Stücke bauen bzw. Detailstufe anpassen – nah zuerst,
-    // höchstens 3 pro Bild (kein Ruckeln)
+    // mit Zeitbudget je Bild (höchstens ~2 ms) → kein Ruckeln
+    if (m_density <= 0.f) return;
+    const u64 t0 = SDL_GetPerformanceCounter();
+    const f64 budget = 0.002 * (f64)SDL_GetPerformanceFrequency();
     i32 built = 0;
-    for (i32 r = 0; r <= kRadius && built < 4; ++r)
-        for (i32 dz = -r; dz <= r && built < 4; ++dz)
-            for (i32 dx = -r; dx <= r && built < 4; ++dx) {
+    auto more = [&] { return built == 0 || (f64)(SDL_GetPerformanceCounter() - t0) < budget; };
+    for (i32 r = 0; r <= m_radius && more(); ++r)
+        for (i32 dz = -r; dz <= r && more(); ++dz)
+            for (i32 dx = -r; dx <= r && more(); ++dx) {
                 if (std::max(std::abs(dx), std::abs(dz)) != r) continue;
                 const i64 k = key(fcx + dx, fcz + dz);
                 const i32 lod = lodFor(r);
@@ -272,6 +277,15 @@ void GrassField::draw(bgfx::ViewId view, bgfx::ProgramHandle program) const {
         bindShadowMap();
         bgfx::submit(view, program);
     }
+}
+
+void GrassField::setQuality(f32 density, i32 radius) {
+    radius = std::clamp(radius, 1, kRadius);
+    if (density == m_density && radius == m_radius) return;
+    m_density = density; m_radius = radius;
+    for (auto& [k, c] : m_chunks) destroy(c);   // neu bauen
+    m_chunks.clear();
+    m_blades = 0;
 }
 
 } // namespace wg

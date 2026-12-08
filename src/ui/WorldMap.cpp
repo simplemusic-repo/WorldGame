@@ -107,6 +107,23 @@ WorldMap::Image WorldMap::paint(WorldData* world, f64 lat0, f64 lon0, f64 lat1, 
     static const f64 kReliefWl[]  = { 3200, 1200, 450, 170, 65 };
     static const f32 kReliefAmp[] = { 1.0f, 0.5f, 0.24f, 0.11f, 0.05f };
 
+    // Flüsse: liegt im Bereich eines Pixels eine Fluss-/Seezelle? (mehrere
+    // Stichproben je Pixel, damit schmale Flüsse auch weit herausgezoomt
+    // als feine Linie sichtbar bleiben)
+    const f64 pxCells = std::abs(dlat) / cellDeg;
+    const int sub = (int)std::clamp(std::ceil(pxCells), 1.0, 5.0);
+    auto riverIn = [&](f64 la, f64 lo) {
+        for (int a = 0; a < sub; ++a)
+            for (int b = 0; b < sub; ++b) {
+                const f64 sla = la + ((a + 0.5) / sub - 0.5) * dlat * 1.2;
+                const f64 slo = lo + ((b + 0.5) / sub - 0.5) * dlon * 1.2;
+                f32 hh; bool ww;
+                world->sample((i64)std::floor((90.0 - sla) / cellDeg), (i64)std::floor((slo + 180.0) / cellDeg), hh, ww);
+                if (ww && hh != 0.f) return true;   // Wasser über Meereshöhe = Fluss/See
+            }
+        return false;
+    };
+
     parallelRows(h, [&](u32 j) {
         const f64 lat = lat0 + (j + 0.5) * dlat;
         std::unordered_map<i64, f32> levelCache;   // je Zeile (jeder Rechenkern hat seine eigene)
@@ -117,6 +134,7 @@ WorldMap::Image WorldMap::paint(WorldData* world, f64 lat0, f64 lon0, f64 lat1, 
                 bool water = false;
                 hgt[k] = cellHeightAt(*world, lat, lon, &water);
                 if (water) { depth[k] = 6.f; ocean[k] = hgt[k] < 0.f; }
+                else if (riverIn(lat, lon)) depth[k] = 1.5f;   // Fluss im Pixel → sichtbar
                 continue;
             }
             const f64 xm = lon * 111320.0 * cosMid, zm = lat * 111320.0;
@@ -135,6 +153,7 @@ WorldMap::Image WorldMap::paint(WorldData* world, f64 lat0, f64 lon0, f64 lat1, 
                 const f32 shore = g + groundBumpsAt(*world, lat, lon, g);
                 if (shore < level) { depth[k] = level - shore; ocean[k] = level == 0.f; }
             }
+            if (depth[k] < 0.f && pxCells > 0.6 && riverIn(lat, lon)) depth[k] = 1.2f;   // schmaler Fluss
         }
     });
 

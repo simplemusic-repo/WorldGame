@@ -121,10 +121,40 @@ def main(src, outdir, mid="gnome"):
     flank = (np.abs(P[:, 0]) < shx - 0.015) & (P[:, 1] < shy - 0.01)
     for k in (BONES.index("upperArmL"), BONES.index("upperArmR"), BONES.index("foreArmL"), BONES.index("foreArmR")):
         D[flank, k] = 1e3
+    # Neben dem herabhängenden Arm: was zwischen Arm-Achse und Körper liegt und
+    # nach AUSSEN zeigt (Normale), ist Jacke/Flanke → nie Arm. Nur die Innenseite
+    # des Arms zeigt zum Körper. So bleibt der Körper beim Armheben unverändert.
+    (ex, ey) = cfg["elbow"]; (hdx, hdy) = cfg["hand"]
+    for sgn, ua, fa in ((1, "upperArmL", "foreArmL"), (-1, "upperArmR", "foreArmR")):
+        x = P[:, 0] * sgn; y = P[:, 1]; nx = N[:, 0] * sgn
+        # Achse des Arms in dieser Höhe (Schulter → Ellbogen → Hand)
+        axU = shx + (shy - y) / max(shy - ey, 1e-3) * (ex - shx)
+        axF = ex + (ey - y) / max(ey - hdy, 1e-3) * (hdx - ex)
+        ax = np.where(y > ey, axU, axF)
+        # Hand mit Fingern (bis unter den Handpunkt) bleibt Arm
+        hy0, hy1 = hdy + 0.03, hdy - 0.12
+        ty = np.clip((hy0 - y) / (hy0 - hy1), 0, 1)
+        dHand = np.sqrt((x - hdx) ** 2 + (y - (hy0 + (hy1 - hy0) * ty)) ** 2)
+        body = (y < shy - 0.03) & (y > hdy - 0.10) & (x < ax - 0.03) & (nx > 0.1) & (dHand > 0.065)
+        # tiefer innen (unterhalb des Ellbogens): Rock, Taschen, Rollen gehören zum Körper
+        body |= (y < ey - 0.04) & (y > hdy - 0.10) & (x < ax - 0.05) & (dHand > 0.05)
+        for k in (BONES.index(ua), BONES.index(fa)):
+            D[body, k] = 1e3
+        print(f"Seite {sgn}: {int(body.sum())} Punkte der Flanke vom Arm gelöst")
     # Kopf bekommt alles oberhalb des Halses fest, nichts darunter außer dem Bart
     hr = cfg["headRigid"]
     D[P[:, 1] > hr, :] = 1e3; D[P[:, 1] > hr, 2] = 0.0
     W = 1.0 / np.maximum(D, 0.004) ** 6
+    # Unterhalb der Schulter nie zwischen Arm und Körper mischen (sonst ziehen
+    # sich Fäden/Spitzen, wenn der Arm sich hebt): jeder Punkt gehört ganz
+    # zum Arm oder ganz zum Körper
+    arm = np.zeros(len(BONES), bool)
+    for nme in ("upperArmL", "foreArmL", "upperArmR", "foreArmR"): arm[BONES.index(nme)] = True
+    below = P[:, 1] < shy - 0.05
+    domArm = arm[np.argmax(W, 1)]
+    W[np.ix_(below & domArm, ~arm)] = 0.0
+    W[np.ix_(below & ~domArm, arm)] = 0.0
+    W = np.maximum(W, 1e-12)
     order = np.argsort(-W, axis=1)[:, :4]
     w4 = np.take_along_axis(W, order, 1)
     w4 /= w4.sum(1, keepdims=True)

@@ -36,6 +36,8 @@ public:
                           const glm::mat4& proj);
 
     void reset(u32 width, u32 height);
+    // VSync/Kantenglättung ändern (Grafikeinstellungen)
+    void setResetFlags(u32 flags) { m_resetFlags = flags; reset(m_width, m_height); }
 
     [[nodiscard]] bgfx::RendererType::Enum backendType() const;
     [[nodiscard]] const char* backendName()              const;

@@ -44,7 +44,8 @@ public:
     [[nodiscard]] f32  sideSpeed() const { return m_sideSpeed; }  // seitlich (m/s, + = links)
     [[nodiscard]] f32  heading()  const { return m_heading; }
     [[nodiscard]] f32  floorY()   const { return m_groundY; }   // Boden unter der Figur
-    [[nodiscard]] bool airborne() const { return !m_grounded; }
+    [[nodiscard]] bool airborne() const { return !m_grounded && !m_swimming; }
+    [[nodiscard]] bool swimming() const { return m_swimming; }
 
     const DetailPatch* ground = nullptr;   // feiner Boden (falls vorhanden)
     const RockField*   rocks  = nullptr;   // Steine: fest, man kann draufspringen
@@ -71,6 +72,9 @@ private:
     f32 m_camDist  = 7.0f;
     f32 m_camDistTarget = 4.5f;
     bool m_walkMode = false;   // „/“: Gehen statt Laufen
+    bool m_swimming = false;   // im tiefen Wasser
+    f32  m_swimSink = 0.74f;   // so tief liegt die Figur unter der Oberfläche
+    f32  m_bobT = 0.f;
 };
 
 } // namespace wg

@@ -1,5 +1,7 @@
 #include "renderer/Shaders.h"
 #include "DetailPatch.h"
+#include <chrono>
+#include <future>
 #include "world/WorldData.h"
 
 #include <algorithm>
@@ -58,8 +60,46 @@ f32 groundDetailAt(f64 lat, f64 lon) {
 
 // Bodenwellen, die unter Wasser mit der Tiefe verschwinden: am Ufer
 // unregelmäßig, draußen ein glatter Grund (keine Inseln mitten im See)
+// Wüste (weich zwischen den Zellen gemischt): 1 = Sandwüste, 0 = keine
+f32 desertWeight(const WorldData& world, f64 lat, f64 lon) {
+    const f64 cd = world.info().cellDeg;
+    const f64 fr = (90.0 - lat) / cd - 0.5, fc = (lon + 180.0) / cd - 0.5;
+    const f64 r0 = std::floor(fr), c0 = std::floor(fc);
+    const f32 v = (f32)(fr - r0), u = (f32)(fc - c0);
+    auto w = [&](f64 rr, f64 cc) {
+        const Vegetation g = vegetationAt(world, 90.0 - (rr + 0.5) * cd, -180.0 + (cc + 0.5) * cd);
+        return g == Vegetation::Desert ? 1.f : g == Vegetation::DryScrub ? 0.35f : 0.f;
+    };
+    const f32 a = w(r0, c0), b = w(r0, c0 + 1), c = w(r0 + 1, c0), d = w(r0 + 1, c0 + 1);
+    return (a + (b - a) * u) + ((c + (d - c) * u) - (a + (b - a) * u)) * v;
+}
+
+// Sandverwehungen: geschwungene Dünenrücken quer zum Wind (sanfte Luv-,
+// etwas steilere Leeseite, Kamm weich gerundet), nur hier und da
+f32 duneAt(f64 x, f64 z) {
+    // Wind aus Westsüdwest; Kämme durch Rauschen verbogen → nie gerade
+    const f64 wx = 0.93, wz = 0.37;
+    const f64 warp = noise2(x / 180.0 + 3.1, z / 180.0 - 7.7) * 38.0 + noise2(x / 55.0, z / 55.0 + 9.0) * 9.0;
+    const f64 along = (x * wx + z * wz + warp) / 70.0;                 // Abstand der Kämme ~70 m
+    f32 f = (f32)(along - std::floor(along));
+    // schiefes Profil: 0 … 0,7 ansteigend, 0,7 … 1 abfallend, rund
+    const f32 rise = f < 0.7f ? f / 0.7f : (1.f - f) / 0.3f;
+    const f32 prof = rise * rise * (3.f - 2.f * rise);
+    // Stärke wechselt großflächig: viele Flächen fast flach, manche Felder hoch
+    const f32 patch = std::clamp((noise2(x / 420.0 - 11.0, z / 420.0 + 5.0) + 0.45f) * 1.6f, 0.f, 1.f);
+    const f32 len = 0.6f + 0.4f * (noise2(x / 90.0 + 41.0, z / 90.0 - 2.0) + 0.7f) / 1.4f;   // Kämme mal kürzer
+    return prof * patch * len * 6.0f;   // bis ~5 m hoch
+}
+
 f32 groundBumpsAt(WorldData& world, f64 lat, f64 lon, f32 smoothM) {
     f32 gd = groundDetailAt(lat, lon);
+    {   // Wüste: Verwehungen
+        const f32 dw = desertWeight(world, lat, lon);
+        if (dw > 0.001f) {
+            const f64 z = -lat * 111320.0, x = lon * 111320.0 * std::cos(lat * 3.14159265358979 / 180.0);
+            gd += duneAt(x, z) * dw;
+        }
+    }
     const f64 deg = world.info().cellDeg;
     (void)deg;
     // derselbe Wasserspiegel wie Wasserfläche und Karte (auch in Ufernähe),
@@ -126,6 +166,8 @@ f32 detailedHeight(WorldData& world, const WorldOrigin& o, f32 x, f32 z, f32 wei
 DetailPatch::~DetailPatch() { release(); }
 
 void DetailPatch::release() {
+    if (m_job.valid()) m_job.wait();   // Hintergrund-Rechnung erst beenden
+    if (m_job.valid()) m_job.get();
     if (bgfx::isValid(m_vbh)) bgfx::destroy(m_vbh);
     if (bgfx::isValid(m_ibh)) bgfx::destroy(m_ibh);
     if (bgfx::isValid(m_waterVbh)) bgfx::destroy(m_waterVbh);
@@ -135,8 +177,10 @@ void DetailPatch::release() {
     m_center = glm::vec2(1e30f);   // beim nächsten update() neu bauen
 }
 
-f32 DetailPatch::fadeWeight(f32 x, f32 z) const {
-    const f32 edge = std::min(kHalf - std::abs(x - m_center.x), kHalf - std::abs(z - m_center.y));
+f32 DetailPatch::fadeWeight(f32 x, f32 z) const { return fadeAt(m_center, x, z); }
+
+f32 DetailPatch::fadeAt(glm::vec2 c, f32 x, f32 z) {
+    const f32 edge = std::min(kHalf - std::abs(x - c.x), kHalf - std::abs(z - c.y));
     const f32 t = std::clamp(edge / kFade, 0.f, 1.f);
     return t * t * (3.f - 2.f * t);
 }
@@ -158,10 +202,9 @@ f32 DetailPatch::groundY(f32 x, f32 z, WorldData& world, const WorldOrigin& o) c
     return detailedHeight(world, o, x, z, inside ? fadeWeight(x, z) : 0.f, nullptr);
 }
 
-void DetailPatch::update(const glm::vec3& focus, WorldData& world, const WorldOrigin& o) {
-    const glm::vec2 c(std::round(focus.x / kSpacing) * kSpacing, std::round(focus.z / kSpacing) * kSpacing);
-    if (valid() && glm::length(c - m_center) < 150.f) return;
-    m_center = c;
+// Netz auf der CPU berechnen (läuft im Hintergrund, ohne Grafik-Aufrufe)
+DetailPatch::Built DetailPatch::compute(glm::vec2 c, WorldData& world, const WorldOrigin& o) {
+    auto fadeWeight = [&](f32 x, f32 z) { return fadeAt(c, x, z); };
 
     constexpr i32 V = kQuads + 1;
     std::vector<f32> h((size_t)V * V);
@@ -208,8 +251,6 @@ void DetailPatch::update(const glm::vec3& focus, WorldData& world, const WorldOr
 
 
     // Wasserfläche (Wasserspiegel je Zelle zwischenspeichern – viele Punkte teilen sich Zellen)
-    if (bgfx::isValid(m_waterVbh)) bgfx::destroy(m_waterVbh);
-    m_waterVbh = BGFX_INVALID_HANDLE;
     std::vector<WaterVertex> wv((size_t)V * V);
     const f64 deg = world.info().cellDeg;
     std::unordered_map<i64, f32> levelCache;
@@ -268,6 +309,18 @@ void DetailPatch::update(const glm::vec3& focus, WorldData& world, const WorldOr
                     verts[k].abgr = (verts[k].abgr & 0x00FFFFFFu) | shoreAlpha((nearL - h[k]) / o.heightScale);
             }
     }
+    Built r;
+    r.c = c; r.verts = std::move(verts); r.water = std::move(wv); r.anyWater = anyWater;
+    return r;
+}
+
+// Fertiges Netz auf die Grafikkarte laden und übernehmen
+void DetailPatch::upload(Built& r) {
+    constexpr i32 V = kQuads + 1;
+    m_center = r.c;
+    auto& verts = r.verts; auto& wv = r.water; const bool anyWater = r.anyWater;
+    if (bgfx::isValid(m_waterVbh)) bgfx::destroy(m_waterVbh);
+    m_waterVbh = BGFX_INVALID_HANDLE;
     if (bgfx::isValid(m_vbh)) bgfx::destroy(m_vbh);
     m_vbh = bgfx::createVertexBuffer(
         bgfx::copy(verts.data(), (u32)(verts.size() * sizeof(TerrainVertex))), TerrainVertex::layout);
@@ -286,6 +339,27 @@ void DetailPatch::update(const glm::vec3& focus, WorldData& world, const WorldOr
             }
         m_ibh = bgfx::createIndexBuffer(bgfx::copy(idx.data(), (u32)(idx.size() * sizeof(u16))));
     }
+}
+
+
+void DetailPatch::update(const glm::vec3& focus, WorldData& world, const WorldOrigin& o) {
+    // fertig gerechnetes Netz übernehmen
+    if (m_job.valid() && m_job.wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
+        Built r = m_job.get();
+        upload(r);
+    }
+    const glm::vec2 c(std::round(focus.x / kSpacing) * kSpacing, std::round(focus.z / kSpacing) * kSpacing);
+    if (valid() && glm::length(c - m_center) < 150.f) return;
+    if (!valid()) {   // erstes Mal (oder nach dem Teleport): sofort
+        if (m_job.valid()) m_job.wait();
+        if (m_job.valid()) m_job.get();
+        Built r = compute(c, world, o);
+        upload(r);
+        return;
+    }
+    // sonst im Hintergrund neu rechnen – das Spiel läuft ohne Ruckler weiter
+    if (!m_job.valid())
+        m_job = std::async(std::launch::async, [c, &world, o] { return compute(c, world, o); });
 }
 
 void DetailPatch::drawWater(bgfx::ViewId view, bgfx::ProgramHandle program) const {

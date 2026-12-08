@@ -1,6 +1,7 @@
 #include "GameMenu.h"
 #include "UiRenderer.h"
 #include "core/Window.h"
+#include "core/GraphicsSettings.h"
 
 #include <algorithm>
 #include <cmath>
@@ -229,7 +230,11 @@ void GameMenu::init(const std::string& assets) {
     };
     m_settings = {
         { "",       Action::ToggleDisplayMode, Page::Settings, false },
+        { "Grafik", Action::None,              Page::Graphics, false },
         { "Zurück", Action::None,              Page::Main,     true  },
+    };
+    m_graphicsBtns = {
+        { "Zurück", Action::None, Page::Settings, false },
     };
     m_keys = {
         { "Zurück", Action::None, Page::Main, false },
@@ -256,12 +261,14 @@ void GameMenu::shutdown() {
 
 void GameMenu::open()  { m_open = true; m_page = m_nextPage = Page::Main; m_pageFade = 1.f; m_focus = -1; m_lastMx = m_lastMy = -1.f; }
 void GameMenu::close() { m_open = false; }
+void GameMenu::openGraphics() { open(); m_page = m_nextPage = Page::Graphics; }
 
 std::vector<GameMenu::Button>& GameMenu::buttons() {
     switch (m_page) {
     case Page::Settings:   return m_settings;
     case Page::Keys:       return m_keys;
     case Page::Characters: return m_chars;
+    case Page::Graphics:   return m_graphicsBtns;
     default:               return m_main;
     }
 }
@@ -286,19 +293,39 @@ const char* kKeys[][2] = {
 };
 constexpr int kKeyRows = (int)(sizeof(kKeys) / sizeof(kKeys[0]));
 constexpr f32 kBtnH = 58.f, kBtnGap = 12.f, kGroupGap = 20.f, kTopPad = 78.f, kBottomPad = 42.f, kRowH = 33.f;
+
+// Seite „Grafik“: Einzelwerte (Name, Auswahl, Zeiger auf den Wert)
+struct GRow { const char* name; std::vector<const char*> opts; int GraphicsSettings::* val; };
+const std::vector<GRow>& gRows() {
+    static const std::vector<GRow> rows = {
+        { "Schatten",      { "Aus", "Niedrig", "Mittel", "Hoch", "Sehr hoch" }, &GraphicsSettings::shadows },
+        { "Gras",          { "Aus", "Licht", "Mittel", "Dicht", "Sehr dicht" }, &GraphicsSettings::grass },
+        { "Gras-Reichweite", { "Nah", "Mittel", "Weit" },                        &GraphicsSettings::grassRange },
+        { "Bodendetails",  { "Niedrig", "Mittel", "Hoch" },                     &GraphicsSettings::terrain },
+        { "Wasser",        { "Einfach", "Mittel", "Hoch" },                     &GraphicsSettings::water },
+        { "Sichtweite",    { "Nah", "Mittel", "Weit", "Sehr weit" },            &GraphicsSettings::view },
+        { "Wolken",        { "Aus", "An" },                                     &GraphicsSettings::clouds },
+        { "Kantenglättung", { "Aus", "2x", "4x" },                              &GraphicsSettings::aa },
+        { "VSync",         { "Aus", "An" },                                     &GraphicsSettings::vsync },
+    };
+    return rows;
+}
+constexpr f32 kGRowH = 46.f, kGSliderH = 86.f;
 } // namespace
 
 f32 GameMenu::targetHeight(Page p, f32 s) const {
-    const auto& b = p == Page::Main ? m_main : p == Page::Settings ? m_settings : p == Page::Keys ? m_keys : m_chars;
+    const auto& b = p == Page::Main ? m_main : p == Page::Settings ? m_settings : p == Page::Keys ? m_keys
+                  : p == Page::Graphics ? m_graphicsBtns : m_chars;
     f32 h = kTopPad + kBottomPad;
     if (p == Page::Keys) h += kKeyRows * kRowH + 18.f;
+    if (p == Page::Graphics) h += kGSliderH + (f32)gRows().size() * kGRowH + 18.f;
     for (size_t i = 0; i < b.size(); ++i) h += kBtnH + (i ? kBtnGap : 0.f) + (b[i].gapBefore ? kGroupGap : 0.f);
     return h * s;
 }
 
 void GameMenu::layout(u32 sw, u32 sh, f32& px, f32& py, f32& pw, f32& ph, f32& s) const {
     s = (f32)sh / 1080.f;
-    pw = (m_page == Page::Keys ? 540.f : 400.f) * s;
+    pw = (m_page == Page::Keys ? 540.f : m_page == Page::Graphics ? 640.f : 400.f) * s;
     ph = m_panelH > 0.f ? m_panelH : targetHeight(m_page, s);
     px = ((f32)sw - pw) * 0.5f;
     py = ((f32)sh - ph) * 0.5f + (1.f - m_anim) * 24.f * s;   // gleitet beim Öffnen leicht nach oben
@@ -307,7 +334,8 @@ void GameMenu::layout(u32 sw, u32 sh, f32& px, f32& py, f32& pw, f32& ph, f32& s
 glm::vec4 GameMenu::buttonRect(size_t i, f32 px, f32 py, f32 pw, f32 s) const {
     auto& self = const_cast<GameMenu&>(*this);
     const auto& b = self.buttons();
-    f32 y = py + kTopPad * s + (m_page == Page::Keys ? (kKeyRows * kRowH + 18.f) * s : 0.f);
+    f32 y = py + kTopPad * s + (m_page == Page::Keys ? (kKeyRows * kRowH + 18.f) * s : 0.f)
+          + (m_page == Page::Graphics ? (kGSliderH + (f32)gRows().size() * kGRowH + 18.f) * s : 0.f);
     for (size_t k = 0; k <= i; ++k) {
         if (b[k].gapBefore) y += kGroupGap * s;
         if (k < i) y += (kBtnH + kBtnGap) * s;
@@ -331,6 +359,15 @@ GameMenu::Action GameMenu::handleInput(Window& win, u32 sw, u32 sh) {
     // Maus wählt nur, wenn sie bewegt wird (sonst stört sie die Tastatur)
     const bool moved = m_lastMx >= 0.f && (mx != m_lastMx || my != m_lastMy);   // erstes Bild nach dem Öffnen zählt nicht
     m_lastMx = mx; m_lastMy = my;
+    if (m_page == Page::Graphics && graphics) {
+        const Action ga = graphicsInput(win, mx, my, px, py, pw, s, moved);
+        if (ga != Action::None) return ga;
+        if (m_gFocus < graphicsRows()) {   // Zeile gewählt: Knöpfe nur per Maus
+            if (win.leftClicked() && over >= 0 && b[(size_t)over].target != m_page) { m_nextPage = b[(size_t)over].target; m_focus = -1; }
+            return Action::None;
+        }
+        m_focus = 0;
+    }
     if (over >= 0 && moved) m_focus = over;
     const int n = (int)b.size();
     if (win.keyPressed(SDL_SCANCODE_DOWN) || win.keyPressed(SDL_SCANCODE_S)) m_focus = (m_focus + 1 + n) % n;
@@ -363,7 +400,11 @@ void GameMenu::update(f32 dt) {
 
     const f32 s = 1.f;   // Höhe in 1080p-Einheiten nachführen, Umrechnung beim Zeichnen
     (void)s;
-    for (auto* list : { &m_main, &m_settings, &m_keys, &m_chars })
+    for (int i = 0; i < 16; ++i) {
+        const bool hot = m_page == Page::Graphics && i == m_gFocus;
+        m_gHover[i] += ((hot ? 1.f : 0.f) - m_gHover[i]) * (1.f - std::exp(-dt * 16.f));
+    }
+    for (auto* list : { &m_main, &m_settings, &m_keys, &m_chars, &m_graphicsBtns })
         for (size_t i = 0; i < list->size(); ++i) {
             Button& b = (*list)[i];
             const bool hot = list == &buttons() && (int)i == m_focus;
@@ -401,7 +442,7 @@ void GameMenu::draw(UiRenderer& ui, u32 sw, u32 sh) {
     title.color = { 0.26f, 0.14f, 0.05f, a };
     title.outline = { 1.f, 0.93f, 0.70f, 0.55f };
     title.outlineWidth = 0.06f;
-    const char* titles[] = { "Spielmenü", "Einstellungen", "Tasten", "Figur" };
+    const char* titles[] = { "Spielmenü", "Einstellungen", "Tasten", "Figur", "Grafik" };
     m_title.drawCentered(ui, px + pw * 0.5f, py - th * 0.42f + th * 0.5f, 34.f * s, titles[(int)m_page], title);
 
     const f32 ca = a * m_pageFade;   // Inhalt blendet beim Seitenwechsel
@@ -411,6 +452,8 @@ void GameMenu::draw(UiRenderer& ui, u32 sw, u32 sh) {
     label.outlineWidth = 0.16f;
     label.shadowOffset = { 0.f, 2.5f * s };
     label.shadow = { 0.f, 0.f, 0.f, 0.35f };
+
+    if (m_page == Page::Graphics && graphics) drawGraphics(ui, px, py, pw, s, ca);
 
     if (m_page == Page::Keys) {
         TextStyle k = label;
@@ -448,6 +491,117 @@ void GameMenu::draw(UiRenderer& ui, u32 sw, u32 sh) {
             text = "· " + text + " ·";
         }
         m_text.drawCentered(ui, g.x + g.z * 0.5f, g.y + g.w * 0.5f, 26.f * s * grow, text, label);
+    }
+}
+
+// ── Seite „Grafik“ ───────────────────────────────────────────
+int GameMenu::graphicsRows() const { return 1 + (int)gRows().size(); }
+
+glm::vec4 GameMenu::graphicsRowRect(int i, f32 px, f32 py, f32 pw, f32 s) const {
+    const f32 x = px + 46.f * s, w = pw - 92.f * s;
+    if (i == 0) return { x, py + kTopPad * s, w, kGSliderH * s };
+    return { x, py + (kTopPad + kGSliderH + (f32)(i - 1) * kGRowH) * s, w, kGRowH * s };
+}
+
+GameMenu::Action GameMenu::graphicsInput(Window& win, f32 mx, f32 my, f32 px, f32 py, f32 pw, f32 s, bool moved) {
+    GraphicsSettings& g = *graphics;
+    const int rows = graphicsRows();
+    // Maus über einer Zeile → wählen
+    int over = -1;
+    for (int i = 0; i < rows; ++i) {
+        const glm::vec4 r = graphicsRowRect(i, px, py, pw, s);
+        if (mx >= r.x && mx <= r.x + r.z && my >= r.y && my <= r.y + r.w) over = i;
+    }
+    if (over >= 0 && moved) m_gFocus = over;
+    if (win.keyPressed(SDL_SCANCODE_DOWN) || win.keyPressed(SDL_SCANCODE_S)) m_gFocus = std::min(m_gFocus + 1, rows);
+    if (win.keyPressed(SDL_SCANCODE_UP)   || win.keyPressed(SDL_SCANCODE_W)) m_gFocus = std::max(m_gFocus - 1, 0);
+    if (m_gFocus >= rows) return Action::None;   // „Zurück“-Knopf: normale Behandlung
+
+    int step = 0;
+    if (win.keyPressed(SDL_SCANCODE_RIGHT) || win.keyPressed(SDL_SCANCODE_D)) step = 1;
+    if (win.keyPressed(SDL_SCANCODE_LEFT)  || win.keyPressed(SDL_SCANCODE_A)) step = -1;
+
+    // Qualitätsregler: klicken oder ziehen
+    const glm::vec4 sr = graphicsRowRect(0, px, py, pw, s);
+    const f32 tx0 = sr.x + 30.f * s, tx1 = sr.x + sr.z - 30.f * s, ty = sr.y + sr.w * 0.62f;
+    if (win.leftClicked() && over == 0) m_dragSlider = true;
+    if (!win.mouseButtonDown(1)) m_dragSlider = false;
+    if (m_dragSlider) {
+        (void)ty;
+        const int p = std::clamp((int)std::lround((mx - tx0) / (tx1 - tx0) * 9.f) + 1, 1, 10);
+        if (p != g.preset) { g.applyPreset(p); m_gFocus = 0; return Action::GraphicsChanged; }
+        return Action::None;
+    }
+    if (m_gFocus == 0) {
+        if (step) {
+            const int cur = g.preset > 0 ? g.preset : 7;
+            g.applyPreset(std::clamp(cur + step, 1, 10));
+            return Action::GraphicsChanged;
+        }
+        return Action::None;
+    }
+    // Einzelwert: Pfeile links/rechts im Wertefeld anklicken
+    const GRow& row = gRows()[(size_t)(m_gFocus - 1)];
+    if (win.leftClicked() && over == m_gFocus) {
+        const glm::vec4 r = graphicsRowRect(m_gFocus, px, py, pw, s);
+        const f32 mid = r.x + r.z * 0.70f;
+        step = mx < mid ? -1 : 1;
+    }
+    if (step) {
+        int& v = g.*(row.val);
+        const int n = (int)row.opts.size();
+        const int nv = std::clamp(v + step, 0, n - 1);
+        if (nv != v) { v = nv; g.preset = 0; return Action::GraphicsChanged; }
+    }
+    return Action::None;
+}
+
+void GameMenu::drawGraphics(UiRenderer& ui, f32 px, f32 py, f32 pw, f32 s, f32 ca) {
+    const GraphicsSettings& g = *graphics;
+    TextStyle lab;
+    lab.color = { 1.f, 0.94f, 0.80f, ca };
+    lab.outline = { 0.10f, 0.05f, 0.02f, 0.9f };
+    lab.outlineWidth = 0.14f;
+    TextStyle val = lab;
+    val.color = { 1.f, 0.84f, 0.45f, ca };
+
+    // Qualitätsregler (10 Stufen)
+    {
+        const glm::vec4 r = graphicsRowRect(0, px, py, pw, s);
+        const f32 h = m_gHover[0];
+        if (h > 0.01f)
+            ui.nineSlice(r.x - 10 * s, r.y - 4 * s, r.z + 20 * s, r.w + 8 * s, m_glow, { 128, 64 }, 30.f, 26.f * s,
+                         { 1.f, 0.84f, 0.40f, 0.35f * h * ca });
+        m_text.draw(ui, r.x + 6 * s, r.y + 6 * s, 25.f * s, "Grafikqualität", lab);
+        const std::string q = g.preset > 0 ? "Stufe " + std::to_string(g.preset) : std::string("Eigene");
+        m_text.draw(ui, r.x + r.z - 6 * s - m_text.measure(q, 25.f * s), r.y + 6 * s, 25.f * s, q, val);
+        const f32 tx0 = r.x + 30.f * s, tx1 = r.x + r.z - 30.f * s, ty = r.y + r.w * 0.62f;
+        // Schiene aus Messing, Kerben je Stufe
+        ui.rect(tx0, ty - 4 * s, tx1 - tx0, 8 * s, { 0.20f, 0.12f, 0.06f, 0.9f * ca });
+        ui.rect(tx0, ty - 2 * s, tx1 - tx0, 3 * s, { 0.85f, 0.66f, 0.30f, 0.9f * ca });
+        for (int k = 0; k < 10; ++k) {
+            const f32 x = tx0 + (tx1 - tx0) * (f32)k / 9.f;
+            ui.rect(x - 1.5f * s, ty - 10 * s, 3 * s, 20 * s, { 0.85f, 0.66f, 0.30f, 0.8f * ca });
+        }
+        if (g.preset > 0) {
+            const f32 x = tx0 + (tx1 - tx0) * (f32)(g.preset - 1) / 9.f;
+            ui.image({ x, ty }, glm::vec2(34.f * s), m_time * 0.6f, m_gear, { 1, 1, 1, ca });   // Zahnrad als Knopf
+        }
+    }
+    // Einzelwerte
+    for (size_t i = 0; i < gRows().size(); ++i) {
+        const GRow& row = gRows()[i];
+        const glm::vec4 r = graphicsRowRect((int)i + 1, px, py, pw, s);
+        const f32 h = m_gHover[i + 1];
+        if (h > 0.01f)
+            ui.nineSlice(r.x - 10 * s, r.y, r.z + 20 * s, r.w, m_glow, { 128, 64 }, 30.f, 22.f * s,
+                         { 1.f, 0.84f, 0.40f, 0.35f * h * ca });
+        const f32 cy = r.y + r.w * 0.5f - 12.f * s;
+        m_text.draw(ui, r.x + 6 * s, cy, 23.f * s, row.name, lab);
+        const int v = std::clamp(g.*(row.val), 0, (int)row.opts.size() - 1);
+        const std::string t = std::string("<   ") + row.opts[(size_t)v] + "   >";
+        const f32 vx = r.x + r.z * 0.70f;
+        m_text.drawCentered(ui, vx, r.y + r.w * 0.5f, 23.f * s, t, val);
     }
 }
 

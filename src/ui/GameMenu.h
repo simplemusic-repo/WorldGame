@@ -19,10 +19,11 @@ namespace wg {
 
 class UiRenderer;
 class Window;
+struct GraphicsSettings;
 
 class GameMenu {
 public:
-    enum class Action { None, Resume, OpenMap, Quit, ToggleDisplayMode, SelectCharacter };
+    enum class Action { None, Resume, OpenMap, Quit, ToggleDisplayMode, SelectCharacter, GraphicsChanged };
 
     ~GameMenu();
     void init(const std::string& assetsDir);
@@ -30,6 +31,7 @@ public:
 
     void open();
     void close();
+    void openGraphics();   // direkt die Grafik-Seite (Test: WG_MENUTEST)
     [[nodiscard]] bool isOpen() const { return m_open; }
     [[nodiscard]] bool visible() const { return m_anim > 0.001f; }
 
@@ -46,8 +48,11 @@ public:
 
     Font& textFont() { return m_text; }
 
+    // Grafikeinstellungen (Seite „Grafik“); Änderungen melden GraphicsChanged
+    GraphicsSettings* graphics = nullptr;
+
 private:
-    enum class Page { Main, Settings, Keys, Characters };
+    enum class Page { Main, Settings, Keys, Characters, Graphics };
     struct Button { std::string label; Action action; Page target; bool gapBefore; f32 hover = 0.f; int value = 0; };
     std::vector<Button>& buttons();
     void layout(u32 sw, u32 sh, f32& px, f32& py, f32& pw, f32& ph, f32& s) const;
@@ -65,7 +70,15 @@ private:
     f32  m_pageFade = 1.f;    // Seitenwechsel weich überblenden
     f32  m_panelH = 0.f;      // Panelhöhe gleitet weich zur Zielhöhe
     int  m_focus = 0;         // per Tastatur gewählter Knopf
-    std::vector<Button> m_main, m_settings, m_keys, m_chars;
+    std::vector<Button> m_main, m_settings, m_keys, m_chars, m_graphicsBtns;
+    // Seite „Grafik“: Zeilen (0 = Qualitätsregler, danach Einzelwerte)
+    int  m_gFocus = 0;
+    f32  m_gHover[16] = {};
+    bool m_dragSlider = false;
+    int  graphicsRows() const;
+    glm::vec4 graphicsRowRect(int i, f32 px, f32 py, f32 pw, f32 s) const;
+    Action graphicsInput(Window& win, f32 mx, f32 my, f32 px, f32 py, f32 pw, f32 s, bool moved);
+    void drawGraphics(UiRenderer& ui, f32 px, f32 py, f32 pw, f32 s, f32 ca);
     f32  m_lastMx = -1.f, m_lastMy = -1.f;
 };
 

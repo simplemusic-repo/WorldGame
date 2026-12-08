@@ -63,8 +63,10 @@ void main()
     // alle Steine: in der Ferne weich eingeblendet (gestreutes Verwerfen),
     // nichts wächst oder bewegt sich beim Näherkommen
     {
-        float vis = 1.0 - smoothstep(u_rockFade.x, u_rockFade.y, length(v_worldPos.xz - u_player.xz));
-        float dith = fract(sin(dot(floor(gl_FragCoord.xy), vec2(12.9898, 78.233))) * 43758.5453);
+        // nur ganz am Rand der Reichweite, Muster fest am Stein (wandert nicht mit)
+        float vis = 1.0 - smoothstep(u_rockFade.y - 18.0, u_rockFade.y, length(v_worldPos.xz - u_player.xz));
+        vec3  cell = floor(v_worldPos * 6.0);
+        float dith = fract(sin(dot(cell, vec3(12.9898, 78.233, 37.719))) * 43758.5453);
         if (dith > vis) discard;
     }
     vec3 n  = normalize(v_normal);

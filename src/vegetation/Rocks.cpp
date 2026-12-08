@@ -1,5 +1,6 @@
 #include "renderer/Shaders.h"
 #include "Rocks.h"
+#include <SDL.h>
 #include "renderer/Frustum.h"
 #include "terrain/DetailPatch.h"
 #include "world/WorldData.h"
@@ -185,11 +186,19 @@ RockField::Chunk RockField::build(i32 cx, i32 cz, WorldData& world, const WorldO
         const f32 n = dens * kChunk * kChunk;
         return (i32)n + (rng.f() < n - std::floor(n) ? 1 : 0);
     };
-    const i32 nSmall = count(st.small), nBig = count(st.big);
+    // Steine liegen in Ansammlungen (hier und da ein Feld), dazwischen
+    // größtenteils kahl – nicht gleichmäßig verstreut
+    auto cluster = [](f32 x, f32 z) {
+        const f32 n = gradientNoise(x / 38.0 + 7.3, z / 38.0 - 1.9) + 0.45f * gradientNoise(x / 11.0 - 3.0, z / 11.0 + 8.0);
+        const f32 t = std::clamp((n - 0.28f) / 0.30f, 0.f, 1.f);
+        return 0.02f + 0.98f * t * t * (3.f - 2.f * t);
+    };
+    const i32 nSmall = count(st.small * 3.f), nBig = count(st.big * 2.f);
     for (i32 i = 0; i < nSmall + nBig; ++i) {
         if (v.size() > 65535 - 2 * 273 * 4) break;
         const bool big = i >= nSmall;
         const f32 x = x0 + rng.f() * kChunk, z = z0 + rng.f() * kChunk;
+        if (rng.f() > cluster(x, z) * (big ? 1.f : 1.f)) { rng.next(); rng.next(); continue; }
         const f32 y = detailedHeight(world, o, x, z, 1.f, nullptr);
         f32 size = big ? 1.2f + 1.8f * rng.f() : 0.12f + 0.3f * rng.f() * rng.f();
         if (waterY != kNoWater && y < waterY - size * 0.3f) { rng.next(); continue; }
@@ -244,10 +253,14 @@ void RockField::update(const glm::vec3& focus, WorldData& world, const WorldOrig
             it = m_chunks.erase(it);
         } else ++it;
     }
+    // mit Zeitbudget je Bild (~1,5 ms) → kein Ruckeln
+    const u64 t0 = SDL_GetPerformanceCounter();
+    const f64 budget = 0.0015 * (f64)SDL_GetPerformanceFrequency();
     i32 built = 0;
-    for (i32 r = 0; r <= kRadius && built < 3; ++r)
-        for (i32 dz = -r; dz <= r && built < 3; ++dz)
-            for (i32 dx = -r; dx <= r && built < 3; ++dx) {
+    auto more = [&] { return built == 0 || (f64)(SDL_GetPerformanceCounter() - t0) < budget; };
+    for (i32 r = 0; r <= kRadius && more(); ++r)
+        for (i32 dz = -r; dz <= r && more(); ++dz)
+            for (i32 dx = -r; dx <= r && more(); ++dx) {
                 if (std::max(std::abs(dx), std::abs(dz)) != r) continue;
                 const i64 k = key(fcx + dx, fcz + dz);
                 if (m_chunks.count(k)) continue;

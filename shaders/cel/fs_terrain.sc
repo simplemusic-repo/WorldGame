@@ -22,6 +22,7 @@ uniform vec4 u_camPos;      // xyz = Kameraposition
 uniform vec4 u_fogColor;    // rgb = Dunstfarbe (= Himmel am Horizont)
 uniform vec4 u_fogParams;   // x = Beginn (m), y = Ende (m), z = Stärke
 uniform vec4 u_holeRect;    // xmin, zmin, xmax, zmax: hier liegt das feine Bodennetz
+uniform vec4 u_quality;     // x = Bodendetails (0 niedrig … 2 hoch), y = Wasser
 
 float snowLine(float alat)
 {
@@ -62,6 +63,7 @@ void main()
     float wob2 = wg_fbm(q * 0.013 + vec2(7.0, 3.0)) - 0.5;
 
     vec3 col = v_color0.rgb;
+    float tq  = u_quality.x;   // Bodendetails aus den Grafikeinstellungen
     float hb  = 0.5;    // gemalte Höhe (für das Relief der Normalen)
     float wet = 0.0;    // feucht glänzend (Fels)
     float snowA = 0.0;  // Schnee (glatt: kein Relief)
@@ -79,7 +81,7 @@ void main()
 
     // Grasboden-Textur: Muster aus dem Bild, Farbe aus der Vegetation
     {
-        vec3  gt  = wg_groundTex(q, 0.16, 0.0);
+        vec3  gt  = tq > 0.5 ? wg_groundTex(q, 0.16, 0.0) : vec3(0.42, 0.47, 0.23);
         vec3  avg = vec3(0.42, 0.47, 0.23);             // Mittelwert der Grastextur
         vec3  tinted = gt / avg * v_color0.rgb;
         col = mix(col, tinted * (0.92 + 0.16 * big), 0.85 * midW);
@@ -116,9 +118,9 @@ void main()
         rockC = mix(rockC, vec3(0.62, 0.58, 0.52), (wg_noise(q * 0.004) - 0.5) * 0.4 + 0.2);       // warme Zonen
         // Felswände mit der gemalten Felstextur (zwei Maßstäbe, nah sichtbar)
         // größer aufgetragen (Fels ~35 m, Bergboden ~22 m je Wiederholung)
-        vec3 rockT = wg_rockTex(v_worldPos, n, 0.028, fract(wg_noise(q * 0.0005) * 3.0));
+        vec3 rockT = tq > 0.5 ? wg_rockTex(v_worldPos, n, 0.028, fract(wg_noise(q * 0.0005) * 3.0)) : rockC;
         // Detail beim Nahekommen: dieselbe Textur sehr fein darüber
-        if (nearW > 0.0)
+        if (nearW > 0.0 && tq > 1.5)
         {
             vec3 rockD = wg_rockTex(v_worldPos, n, 0.21, fract(wg_noise(q * 0.0007) * 5.0 + 0.3));
             rockT *= mix(vec3_splat(1.0), rockD / max(dot(rockD, vec3(0.333)), 0.05) * 0.55 + 0.45, nearW * 0.7);
@@ -131,20 +133,20 @@ void main()
         float bareA  = clamp(bare * (0.65 + 0.7 * patchy), 0.0, 1.0);
         vec3  scree  = mix(vec3(0.57, 0.54, 0.49), vec3(0.69, 0.65, 0.59), small) * (0.94 + 0.12 * mid);
         // Bergboden-Textur (Geröll, Steinplatten, Moos) für kahle Hänge
-        vec3  mtex   = wg_groundTex(q, 0.045, 1.0) * 1.12;
-        if (nearW > 0.0)
+        vec3  mtex   = (tq > 0.5 ? wg_groundTex(q, 0.045, 1.0) : vec3(0.515, 0.478, 0.402)) * 1.12;
+        if (nearW > 0.0 && tq > 1.5)
         {
             vec3 mdet = wg_groundTex(q, 0.33, 1.0);
             mtex *= mix(vec3_splat(1.0), mdet / max(dot(mdet, vec3(0.333)), 0.05) * 0.5 + 0.5, nearW * 0.7);
         }
         // stellenweise feiner Kies statt Bergboden (weich nach Höhe gemischt)
-        vec3  grav   = wg_top2(q, 0.11, 1.0);
+        vec3  grav   = tq > 0.5 ? wg_top2(q, 0.11, 1.0) : vec3(0.50, 0.46, 0.40);
         float gravL  = dot(grav, vec3(0.299, 0.587, 0.114));
         float gravA  = smoothstep(0.0, 0.25, wg_fbm(q * 0.007 + vec2(41.0, 6.0)) - 0.48 + (gravL - 0.45) * 0.4);
         mtex = mix(mtex, grav * 1.05, gravA * 0.9);
         float mtexL  = dot(mtex, vec3(0.299, 0.587, 0.114));
         // Felsplatten: auf flacheren kahlen Stellen und im Fels (von oben gesehen)
-        vec3  slab   = wg_top2(q, 0.045, 0.0);
+        vec3  slab   = tq > 0.5 ? wg_top2(q, 0.045, 0.0) : vec3(0.55, 0.53, 0.50);
         float slabL  = dot(slab, vec3(0.299, 0.587, 0.114));
         float slabF  = 1.0 - smoothstep(0.30, 0.55, slope);
         float slabM  = smoothstep(0.0, 0.2, wg_fbm(q * 0.0055 + vec2(8.0, 29.0)) - 0.45 + (slabL - 0.5) * 0.5);
@@ -170,6 +172,7 @@ void main()
 
         // Geröllfelder: zufällig verteilt, bevorzugt an kahlen und mäßig steilen
         // Hängen; am Rand ragen zuerst die großen Steine heraus (Höhenmischung)
+        if (tq > 0.5)
         {
             vec3  gt2   = wg_screeTex(q, 0.085);
             gt2 = wg_macroTint(gt2, mac, macA * 0.6);
@@ -213,7 +216,7 @@ void main()
     bool  water = wW > 0.5;
 
     // Relief aus den Texturen (nah stark, fern aus → kein Flimmern)
-    n = wg_bump(n, v_worldPos, hb, (0.28 * nearW + 0.10 * midW) * (1.0 - snowA * 0.8));
+    if (tq > 0.5) n = wg_bump(n, v_worldPos, hb, (0.28 * nearW + 0.10 * midW) * (1.0 - snowA * 0.8) * min(tq * 0.5, 1.0));
 
     // Licht: weich (umhüllend), dazu Himmelslicht von oben und Schatten
     vec3  L     = normalize(-u_lightDir.xyz);

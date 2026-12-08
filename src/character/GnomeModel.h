@@ -31,7 +31,7 @@ public:
 
     // Geschwindigkeit der Figur (m/s) in Blickrichtung und seitlich (+ = links),
     // runSpeed = normales Lauftempo
-    void update(f32 dt, f32 fwdSpeed, f32 sideSpeed, f32 runSpeed, bool airborne);
+    void update(f32 dt, f32 fwdSpeed, f32 sideSpeed, f32 runSpeed, bool airborne, bool swimming = false);
     // world: Position + Blickrichtung der Figur; groundY: Boden für den Schatten
     void draw(bgfx::ViewId view, bgfx::ProgramHandle skinProgram, bgfx::ProgramHandle shadowProgram,
               const glm::mat4& world, f32 groundY);
@@ -76,6 +76,9 @@ private:
     f32 m_pace = 0.f;       // Tempo relativ zum Laufen (0 … ~1,6)
     f32 m_air = 0.f;        // 0 = am Boden … 1 = in der Luft
     f32 m_jumpT = 0.f;      // Zeit seit dem Absprung (Sprung-Animation)
+    f32 m_swim = 0.f;       // 0 = an Land … 1 = schwimmt
+    f32 m_swimMove = 0.f;   // schwimmt vorwärts (statt Wassertreten)
+    f32 m_swimT = 0.f;      // Schwimmtakt
     // inverse Kinematik (Modelleinheiten, weich nachgeführt)
     f32 m_ikPelvis = 0.f, m_ikRaiseL = 0.f, m_ikRaiseR = 0.f;
     // Bodenneigung unter jedem Fuß (Bogenmaß; Pitch + = Spitze bergauf, Roll + = außen höher)

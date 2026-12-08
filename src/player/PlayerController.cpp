@@ -85,7 +85,8 @@ void PlayerController::update(Window& win, f32 dt, WorldData& world, const World
     if (autoWalk) { m_autoRun = true; m_walkMode = std::strcmp(autoWalk, "walk") == 0; }
     const bool sprint = win.keyDown(SDL_SCANCODE_LSHIFT) || win.keyDown(SDL_SCANCODE_RSHIFT)
                      || (autoWalk && std::strcmp(autoWalk, "sprint") == 0);
-    const f32 speed = sprint ? runSpeed * sprintScale : (m_walkMode ? walkSpeed : runSpeed);
+    f32 speed = sprint ? runSpeed * sprintScale : (m_walkMode ? walkSpeed : runSpeed);
+    if (m_swimming) speed = std::min(speed, 2.6f) * (sprint ? 1.3f : 1.f);   // schwimmen ist langsamer
     const glm::vec3 before = m_pos;
     m_pos += move * speed * dt;
     // Steine sind fest: zu hohe Brocken versperren den Weg (man gleitet daran
@@ -118,7 +119,7 @@ void PlayerController::update(Window& win, f32 dt, WorldData& world, const World
     m_camYaw = wrapAngle(m_camYaw);
 
     // ── Springen + Boden ──────────────────────────────────────
-    if (m_grounded && win.keyPressed(SDL_SCANCODE_SPACE)) { m_vy = 8.0f; m_grounded = false; }   // ~1,8 m hoch
+    if (m_grounded && !m_swimming && win.keyPressed(SDL_SCANCODE_SPACE)) { m_vy = 8.0f; m_grounded = false; }   // ~1,8 m hoch
     m_vy -= 18.f * dt;
     m_pos.y += m_vy * dt;
     f32 g = groundY(world, origin, m_pos, ground);
@@ -138,10 +139,19 @@ void PlayerController::update(Window& win, f32 dt, WorldData& world, const World
         }
     }
     m_groundY = g;
-    // Im Wasser: Figur treibt mit dem Kopf über Wasser (vorerst statt Schwimmanimation)
+    // Wasser: flach → waten (man steht auf dem Grund), tief → schwimmen
+    // (Figur treibt an der Oberfläche; schwimmend liegt sie flacher im Wasser)
+    m_swimming = false;
     if (ground) {
         const f32 w = ground->waterY(m_pos.x, m_pos.z, world, origin);
-        if (w != kNoWater && w - 0.55f > g) { g = w - 0.55f; m_groundY = w; }
+        if (w != kNoWater && w - g > 0.78f) {
+            m_swimming = true;
+            const f32 target = m_speed > 0.3f ? 0.42f : 0.74f;          // Kopf/Schultern über Wasser
+            m_swimSink += (target - m_swimSink) * (1.f - std::exp(-dt * 3.f));
+            const f32 bob = 0.03f * std::sin(m_bobT += dt * 2.1f);       // sanftes Auf und Ab
+            g = w - m_swimSink + bob;
+            m_groundY = w;
+        }
     }
     if (m_pos.y <= g) { m_pos.y = g; m_vy = 0.f; m_grounded = true; }
     else if (m_grounded && m_pos.y - g < 0.4f) { m_pos.y = g; m_vy = 0.f; }  // bergab am Boden bleiben
