@@ -136,7 +136,10 @@ void PlayerController::applyCamera(Camera& cam, WorldData& world, const WorldOri
     for (int k = 1; k <= 24; ++k) {
         const f32 d = m_camDist * (f32)k / 24.f;
         const glm::vec3 p = target - look * d;
-        if (p.y < groundY(world, origin, p, ground) + 0.35f) { dist = std::max(d - m_camDist / 24.f, 0.6f); break; }
+        f32 gy = groundY(world, origin, p, ground);
+        f32 rt;   // auch Felsen versperren die Sicht
+        if (rocks && rocks->surfaceAt(p.x, p.z, 0.f, rt)) gy = std::max(gy, rt);
+        if (p.y < gy + 0.35f) { dist = std::max(d - m_camDist / 24.f, 0.6f); break; }
     }
     glm::vec3 eye = target - look * dist;
     eye.y = std::max(eye.y, groundY(world, origin, eye, ground) + 0.3f);   // nicht in den Boden

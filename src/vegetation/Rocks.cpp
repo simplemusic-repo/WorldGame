@@ -55,7 +55,8 @@ u32 pack(const glm::vec3& c) {
 // Ein Stein wie in BotW: gerundeter Vieleck-Brocken (große, flache Facetten
 // mit weichen Kanten), leicht eingesunken. Gibt die Kollisionsform zurück.
 RockField::Collider addRock(std::vector<RockVertex>& v, std::vector<u16>& idx, Rng& rng,
-                            const glm::vec3& base, f32 size, const glm::vec3& col, f32 moss) {
+                            const glm::vec3& base, f32 size, const glm::vec3& col, f32 moss,
+                            glm::vec2 grad = { 0.f, 0.f }, f32 sink = 0.f) {
     constexpr int R = 12, S = 20;
     const bool big = size > 0.8f;
     const glm::vec3 scale(size * (0.85f + 0.3f * rng.f()),
@@ -76,7 +77,10 @@ RockField::Collider addRock(std::vector<RockVertex>& v, std::vector<u16>& idx, R
         cutD[k] = 0.80f + 0.14f * rng.f();
     }
     const f32 ph1 = rng.f() * 6.f, ph2 = rng.f() * 6.f;
-    const glm::vec3 center = base + glm::vec3(0.f, scale.y * 0.40f, 0.f);   // gut eingesunken (wie gewachsen)
+    // gut eingesunken (wie gewachsen); am Hang tief im Berg → nur eine Wölbung schaut heraus
+    const glm::vec3 center = base + glm::vec3(0.f, scale.y * (0.40f - sink), 0.f);
+    // Boden unter einem Punkt (Hangebene) – für Fußfarbe und Ausblenden
+    auto groundAt = [&](const glm::vec3& p) { return base.y + grad.x * (p.x - base.x) + grad.y * (p.z - base.z); };
 
     const u16 b0 = (u16)v.size();
     std::vector<glm::vec3> pts((R + 1) * (S + 1));
@@ -113,10 +117,13 @@ RockField::Collider addRock(std::vector<RockVertex>& v, std::vector<u16>& idx, R
             n = l > 1e-6f ? n / l : glm::vec3(0, 1, 0);
             if (glm::dot(n, p - center) < 0.f) n = -n;
             // unten dunkler (Erde, Schatten am Boden), oben heller
-            const f32 up = std::clamp((p.y - base.y) / (scale.y * 1.5f), 0.f, 1.f);
+            const f32 gy = groundAt(p);
+            const f32 up = std::clamp((p.y - gy) / (scale.y * 1.5f), 0.f, 1.f);
             const glm::vec3 c = col * (0.70f + 0.36f * std::sqrt(up));
-            const u32 packed = (pack(c) & 0x00FFFFFFu) | ((u32)(std::clamp(moss, 0.f, 1.f) * 255.f) << 24);
-            v.push_back({ p.x, p.y, p.z, n.x, n.y, n.z, packed, center.x, base.y, center.z });
+            // Alpha: oberstes Bit = Moos, Rest = Größe in Viertelmetern (Texturmaßstab)
+            const u32 sizeQ = (u32)std::clamp(std::max(scale.x, scale.z) * 4.f, 0.f, 127.f);
+            const u32 packed = (pack(c) & 0x00FFFFFFu) | (((moss > 0.5f ? 128u : 0u) | sizeQ) << 24);
+            v.push_back({ p.x, p.y, p.z, n.x, n.y, n.z, packed, center.x, gy, center.z });
         }
     for (int r = 0; r < R; ++r)
         for (int s = 0; s < S; ++s) {
@@ -178,10 +185,21 @@ RockField::Chunk RockField::build(i32 cx, i32 cz, WorldData& world, const WorldO
         const bool big = i >= nSmall;
         const f32 x = x0 + rng.f() * kChunk, z = z0 + rng.f() * kChunk;
         const f32 y = detailedHeight(world, o, x, z, 1.f, nullptr);
-        const f32 size = big ? 1.2f + 1.8f * rng.f() : 0.12f + 0.3f * rng.f() * rng.f();
+        f32 size = big ? 1.2f + 1.8f * rng.f() : 0.12f + 0.3f * rng.f() * rng.f();
         if (waterY != kNoWater && y < waterY - size * 0.3f) { rng.next(); continue; }
+        // Hangneigung: am Berg werden große Brocken zu mächtigen Felsrücken,
+        // die tief im Hang stecken (bis ~10× so groß, nur die Wölbung sichtbar)
+        const f32 e = 1.5f;
+        const glm::vec2 grad((detailedHeight(world, o, x + e, z, 1.f, nullptr) - detailedHeight(world, o, x - e, z, 1.f, nullptr)) / (2.f * e),
+                             (detailedHeight(world, o, x, z + e, 1.f, nullptr) - detailedHeight(world, o, x, z - e, 1.f, nullptr)) / (2.f * e));
+        const f32 g = glm::length(grad);
+        const f32 sl = std::clamp((g - 0.18f) / 0.5f, 0.f, 1.f);
+        const f32 slopeF = sl * sl * (3.f - 2.f * sl);
+        const f32 grow = rng.f();
+        if (big) size *= 1.f + slopeF * (1.5f + 4.5f * grow * grow);
+        const f32 sink = big ? slopeF * (0.45f + 0.15f * rng.f()) : slopeF * 0.25f;
         const glm::vec3 c = rockBase * (0.85f + 0.3f * rng.f());
-        ch.colliders.push_back(addRock(v, idx, rng, { x, y, z }, size, c, moss));
+        ch.colliders.push_back(addRock(v, idx, rng, { x, y, z }, size, c, moss, grad, sink));
         // Große Brocken haben oft kleine Begleiter
         if (big) {
             const i32 extra = (i32)(rng.f() * 3.f);

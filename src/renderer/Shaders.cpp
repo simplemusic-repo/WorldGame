@@ -67,8 +67,29 @@ void setGroundTextures(bgfx::UniformHandle mountainSampler, bgfx::TextureHandle 
     g_texSampler[0] = mountainSampler; g_tex[0] = mountain;
     g_texSampler[1] = grassSampler;    g_tex[1] = grass;
 }
+bgfx::UniformHandle g_macroSampler = BGFX_INVALID_HANDLE;
+bgfx::TextureHandle g_macroTex = BGFX_INVALID_HANDLE;
+void setMacroTexture(bgfx::UniformHandle sampler, bgfx::TextureHandle tex) { g_macroSampler = sampler; g_macroTex = tex; }
+bgfx::UniformHandle g_screeSampler = BGFX_INVALID_HANDLE;
+bgfx::TextureHandle g_screeTex = BGFX_INVALID_HANDLE;
+void setScreeTexture(bgfx::UniformHandle sampler, bgfx::TextureHandle tex) { g_screeSampler = sampler; g_screeTex = tex; }
+bgfx::UniformHandle g_stageSampler[16];
+bgfx::TextureHandle g_stageTex[16];
+bool g_stageInit = false;
+void setStageTexture(uint8_t stage, bgfx::UniformHandle sampler, bgfx::TextureHandle tex) {
+    if (!g_stageInit) {
+        for (int i = 0; i < 16; ++i) { g_stageSampler[i] = BGFX_INVALID_HANDLE; g_stageTex[i] = BGFX_INVALID_HANDLE; }
+        g_stageInit = true;
+    }
+    if (stage < 16) { g_stageSampler[stage] = sampler; g_stageTex[stage] = tex; }
+}
 void bindShadowMap() {
     bindWaterTexture();
+    if (g_stageInit)
+        for (uint8_t i = 0; i < 16; ++i)
+            if (bgfx::isValid(g_stageSampler[i]) && bgfx::isValid(g_stageTex[i])) bgfx::setTexture(i, g_stageSampler[i], g_stageTex[i]);
+    if (bgfx::isValid(g_screeSampler) && bgfx::isValid(g_screeTex)) bgfx::setTexture(8, g_screeSampler, g_screeTex);
+    if (bgfx::isValid(g_macroSampler) && bgfx::isValid(g_macroTex)) bgfx::setTexture(7, g_macroSampler, g_macroTex);
     for (int i = 0; i < 2; ++i)
         if (bgfx::isValid(g_texSampler[i]) && bgfx::isValid(g_tex[i]))
             bgfx::setTexture((uint8_t)(2 + i), g_texSampler[i], g_tex[i]);   // Bergboden (2), Grasboden (3)

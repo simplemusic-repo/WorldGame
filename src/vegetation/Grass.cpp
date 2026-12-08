@@ -125,7 +125,18 @@ GrassField::Chunk GrassField::build(i32 cx, i32 cz, i32 lod, WorldData& world, c
     // Detailstufen liegen dieselben Büschel an denselben Stellen
     // (fern = Teilmenge von nah), der Shader blendet stufenlos aus.
     const u32 chunkSeed = (u32)(cx * 73856093) ^ (u32)(cz * 19349663) ^ 0x5bd1e995u;
-    const i32 tries = (i32)(kChunk * kChunk * std::min(maxD * 1.15f, kMaxDensity) * 1.75f);
+    // Sattes Dickicht: an manchen Stellen ~5× so dicht, weich eingemischt
+    auto lushAt = [](f32 x, f32 z) {
+        const f32 a = groundDetail(x * 0.075 + 1201.0, z * 0.075 - 377.0) / 8.f;
+        const f32 b = groundDetail(x * 0.21 - 55.0, z * 0.21 + 913.0) / 8.f;
+        return sstep(0.62f, 0.95f, a * 0.8f + b * 0.2f);
+    };
+    f32 maxLush = 0.f;
+    for (int gz = 0; gz <= 4; ++gz)
+        for (int gx = 0; gx <= 4; ++gx)
+            maxLush = std::max(maxLush, lushAt(x0 + gx * kChunk * 0.25f, z0 + gz * kChunk * 0.25f));
+    const f32 lushBoost = 1.f + 4.5f * maxLush;
+    const i32 tries = (i32)(kChunk * kChunk * std::min(maxD * 1.15f, kMaxDensity) * 1.75f * lushBoost);
 
     // Bodenhöhe einmal auf einem feinen Raster (0,5 m) ausrechnen und dann
     // nur noch interpolieren – viel schneller bei dichtem Gras
@@ -156,7 +167,7 @@ GrassField::Chunk GrassField::build(i32 cx, i32 cz, i32 lod, WorldData& world, c
         if (thin >= kLodDensity[lod]) continue;         // in dieser Detailstufe nicht nötig
         // Büschel und lichtere Stellen: Dichte schwankt natürlich
         const f32 clump = groundDetail(x * 3.1 + 711.0, z * 3.1 - 413.0) / 8.f;   // ~0..1,5
-        if (rng.f() > std::clamp(clump * 1.1f - 0.1f, 0.f, 1.f)) continue;
+        if (rng.f() > std::clamp(clump * 1.1f - 0.1f + 0.8f * lushAt(x, z), 0.f, 1.f)) continue;   // im Dickicht kaum Lücken
 
         // örtliche Dichte: weich zwischen Vegetationszonen, lückig zur
         // Baumgrenze hin, nichts an steilen Felswänden → keine Graskanten
@@ -170,12 +181,14 @@ GrassField::Chunk GrassField::build(i32 cx, i32 cz, i32 lod, WorldData& world, c
         const f32 steep = sstep(0.6f, 1.0f, std::sqrt(gx * gx + gz * gz));
         // Dichte schwankt natürlich: Flecken mit sattem, dichtem Gras und lichtere Stellen
         const f32 patch = std::clamp((groundDetail(x * 0.55 + 333.0, z * 0.55 - 71.0) / 8.f - 0.45f) * 2.2f, 0.3f, 1.75f);
-        const f32 local = st.density * patch / (std::min(maxD * 1.15f, kMaxDensity) * 1.75f) * std::pow(1.f - bare, 1.5f) * (1.f - steep);
+        const f32 lush  = lushAt(x, z);
+        const f32 local = st.density * patch * (1.f + 4.5f * lush) / (std::min(maxD * 1.15f, kMaxDensity) * 1.75f * lushBoost)
+                        * std::pow(1.f - bare, 1.5f) * (1.f - steep);
         if (rng.f() > local) continue;
         if (waterY != kNoWater && y < waterY + 0.05f) continue;   // kein Gras unter Wasser
 
         const glm::vec3 clumpCol = groundTint(x, z, baseCol);
-        const f32 clumpH = st.height * (0.6f + 0.8f * rng.f()) * (0.75f + 0.5f * clump);
+        const f32 clumpH = st.height * (0.6f + 0.8f * rng.f()) * (0.75f + 0.5f * clump) * (1.f + 0.35f * lush);
 
         for (i32 b = 0; b < bladesPerClump; ++b) {
             const f32 bx = x + (rng.f() - 0.5f) * 0.12f, bz = z + (rng.f() - 0.5f) * 0.12f;

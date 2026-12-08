@@ -240,6 +240,21 @@ int main(int /*argc*/, char** /*argv*/) {
     bgfx::TextureHandle mountainTex = wg::loadTextureMipmapped(assets + "/textures/mountain.jpg");
     bgfx::TextureHandle grassTex    = wg::loadTextureMipmapped(assets + "/textures/grass.jpg");
     wg::setGroundTextures(s_mountainTex, mountainTex, s_grassTex, grassTex);
+    // Farbkarte für Berge (km-Maßstab): Dunkelheit, Farbton, Nässe
+    auto s_macroTex = bgfx::createUniform("s_macroTex", bgfx::UniformType::Sampler);
+    bgfx::TextureHandle macroTex = wg::loadTextureMipmapped(assets + "/textures/macro.png");
+    wg::setMacroTexture(s_macroTex, macroTex);
+    // Geröll an Berghängen (Stufe 8)
+    auto s_screeTex = bgfx::createUniform("s_screeTex", bgfx::UniformType::Sampler);
+    bgfx::TextureHandle screeTex = wg::loadTextureMipmapped(assets + "/textures/scree.jpg");
+    wg::setScreeTexture(s_screeTex, screeTex);
+    // Felsplatten (Stufe 9) und feiner Kies (Stufe 10) für Berge
+    auto s_slabTex   = bgfx::createUniform("s_slabTex",   bgfx::UniformType::Sampler);
+    auto s_gravelTex = bgfx::createUniform("s_gravelTex", bgfx::UniformType::Sampler);
+    bgfx::TextureHandle slabTex   = wg::loadTextureMipmapped(assets + "/textures/slabs.jpg");
+    bgfx::TextureHandle gravelTex = wg::loadTextureMipmapped(assets + "/textures/gravel.jpg");
+    wg::setStageTexture(9,  s_slabTex,   slabTex);
+    wg::setStageTexture(10, s_gravelTex, gravelTex);
     auto s_waterTex = bgfx::createUniform("s_waterTex", bgfx::UniformType::Sampler);
     bgfx::TextureHandle waterTex = wg::loadTextureMipmapped(assets + "/textures/water.jpg");
     wg::setWaterTexture(s_waterTex, waterTex);
@@ -686,9 +701,9 @@ int main(int /*argc*/, char** /*argv*/) {
     for (auto u : { u_skyZenith, u_sunDir, u_moonDir, u_skyParams, u_shadowMtx, u_shadowParams, u_shadowRange, s_shadowMap })
         bgfx::destroy(u);
     bgfx::destroy(skyVb);
-    for (auto u : { s_rockTex, s_mountainTex, s_grassTex, s_waterTex, u_skyPole, s_moonTex, s_starTex, u_geo, s_depthTex }) bgfx::destroy(u);
+    for (auto u : { s_rockTex, s_mountainTex, s_grassTex, s_waterTex, u_skyPole, s_moonTex, s_starTex, u_geo, s_depthTex, s_macroTex, s_screeTex, s_slabTex, s_gravelTex }) bgfx::destroy(u);
     if (bgfx::isValid(depthTex)) bgfx::destroy(depthTex);
-    for (auto t : { rockTex, mountainTex, grassTex, waterTex, moonTex, starTex }) if (bgfx::isValid(t)) bgfx::destroy(t);
+    for (auto t : { rockTex, mountainTex, grassTex, waterTex, moonTex, starTex, macroTex, screeTex, slabTex, gravelTex }) if (bgfx::isValid(t)) bgfx::destroy(t);
     if (bgfx::isValid(shadowFb)) bgfx::destroy(shadowFb);   // zerstört auch die Schattentextur
     renderer.shutdown();
     window.shutdown();

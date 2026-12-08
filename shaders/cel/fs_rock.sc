@@ -67,6 +67,10 @@ void main()
     // ── Felstextur (gemalt), je Stein anders skaliert, versetzt, gedreht ──
     vec3  tex = wg_rockTex(q, n, v_flow.x, v_flow.y);
     vec3  col = tex * (base / 0.72) * 1.05;
+    // Farbkarte wie am Berg: grau bis dunkel, warm oder kühl
+    vec3  mac = wg_macro(q.xz);
+    col = wg_macroTint(col, mac, 0.45);
+    float hb  = dot(tex, vec3(0.299, 0.587, 0.114));
     // warme (rosa-beige) und kühle (graublaue) Partien wie gemalt
     float tint = wg_noise(q.xz * 0.12 + q.y * 0.07);
     col *= mix(vec3(0.96, 0.98, 1.03), vec3(1.05, 1.00, 0.96), tint);
@@ -76,7 +80,7 @@ void main()
 
     // Moos auf den Oberseiten, ausgefranst
     float mossN = fbm3(q * 1.6 + vec3(2.0, 8.0, 1.0));
-    float moss  = v_color0.a * smoothstep(0.45, 0.85, n.y + (mossN - 0.5) * 0.9) * smoothstep(0.35, 0.6, mossN);
+    float moss  = v_info.y * smoothstep(0.45, 0.85, n.y + (mossN - 0.5) * 0.9) * smoothstep(0.35, 0.6, mossN);
     col = mix(col, vec3(0.42, 0.58, 0.24) * (0.85 + 0.3 * mossN), moss * 0.85);
 
     // Fuß wie aus einem Guss mit der Landschaft: Gras/Moos bzw. Sand
@@ -85,6 +89,8 @@ void main()
     vec3  earth = v_info.y > 0.5 ? vec3(0.42, 0.56, 0.27) : vec3(0.78, 0.69, 0.50);
     col = mix(col, earth * (0.85 + 0.3 * mossN), foot * 0.85);
 
+    // Relief aus der Textur
+    n = wg_bump(n, p, hb, 0.35 / max(v_flow.x, 0.05) * 0.2);
     // Licht: weich, mit Himmelsaufhellung von oben
     float ndl   = dot(n, L);
     float sh    = wg_shadow(p);

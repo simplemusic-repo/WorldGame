@@ -20,6 +20,12 @@ void setGroundTextures(bgfx::UniformHandle mountainSampler, bgfx::TextureHandle 
                        bgfx::UniformHandle grassSampler, bgfx::TextureHandle grass);
 void bindShadowMap();
 // gemalte Wassertextur (Stufe 5 im Wasser-Shader), wird mit bindShadowMap() gebunden
+// Farbkarte für Berge (Stufe 7), wird mit bindShadowMap() gebunden
+void setMacroTexture(bgfx::UniformHandle sampler, bgfx::TextureHandle tex);
+// Geröll-Textur (Stufe 8), wird mit bindShadowMap() gebunden
+void setScreeTexture(bgfx::UniformHandle sampler, bgfx::TextureHandle tex);
+// weitere Textur auf einer festen Stufe (Berge: 9 = Felsplatten, 10 = Kies), mit bindShadowMap() gebunden
+void setStageTexture(uint8_t stage, bgfx::UniformHandle sampler, bgfx::TextureHandle tex);
 void setWaterTexture(bgfx::UniformHandle sampler, bgfx::TextureHandle tex);
 void bindWaterTexture();
 // Meerestiefe als Textur (Stufe 6): Wasserfarbe je Bildpunkt statt je Ecke → keine Linien

@@ -61,3 +61,64 @@ vec3 wg_groundTex(vec2 xz, float scale, float which)
     float l = dot(c, vec3(0.299, 0.587, 0.114));
     return mix(c, vec3_splat(l), 0.12);
 }
+
+// ── Farbkarte für Berge (km-Maßstab, nahtlos): r = dunkel, g = Farbton, b = Nässe ──
+SAMPLER2D(s_macroTex, 7);
+vec3 wg_macro(vec2 xz)
+{
+    vec3 a = texture2D(s_macroTex, xz / 2600.0).rgb;
+    vec3 b = texture2D(s_macroTex, vec2(xz.x * 0.8 + xz.y * 0.6, -xz.x * 0.6 + xz.y * 0.8) / 730.0 + vec2(0.31, 0.67)).rgb;
+    return mix(a, b, 0.4);
+}
+// Fels/Geröll umfärben: hellgrau … dunkelgrau/fast schwarz, warm oder kühl
+vec3 wg_macroTint(vec3 c, vec3 m, float amount)
+{
+    float l    = dot(c, vec3(0.299, 0.587, 0.114));
+    vec3  grey = vec3_splat(l);
+    float dk   = smoothstep(0.15, 0.95, m.r);
+    vec3  t    = mix(grey * 1.05, grey * vec3(0.30, 0.31, 0.34), dk);    // dunkles Gestein
+    t *= mix(vec3(1.07, 1.0, 0.90), vec3(0.90, 0.97, 1.08), m.g);         // warm ↔ kühl
+    return mix(c, t, amount);
+}
+// Relief aus einem Helligkeitswert (gemalte Höhen) → Normale beulen
+// (Flächengradient über Bildschirmableitungen, für jede Projektion gültig)
+vec3 wg_bump(vec3 n, vec3 wp, float hgt, float amount)
+{
+    vec3  dpx = dFdx(wp);
+    vec3  dpy = dFdy(wp);
+    float hx  = dFdx(hgt);
+    float hy  = dFdy(hgt);
+    vec3  r1  = cross(dpy, n);
+    vec3  r2  = cross(n, dpx);
+    float det = dot(dpx, r1);
+    vec3  g   = sign(det) * (hx * r1 + hy * r2);
+    return normalize(abs(det) * n - g * amount);
+}
+
+// ── Geröll an Berghängen (von oben projiziert, zwei Lagen gegen Wiederholung) ──
+SAMPLER2D(s_screeTex, 8);
+vec3 wg_screeTex(vec2 xz, float scale)
+{
+    vec3 a = texture2DBias(s_screeTex, xz * scale, 0.6).rgb;
+    vec3 b = texture2DBias(s_screeTex, vec2(xz.x * 0.6 - xz.y * 0.8, xz.x * 0.8 + xz.y * 0.6) * scale * 0.71 + vec2(0.43, 0.19), 0.6).rgb;
+    float m = smoothstep(0.35, 0.65, wg_noise(xz * 0.021 + vec2(5.0, 2.0)));
+    vec3 c = mix(a, b, m);
+    float l = dot(c, vec3(0.299, 0.587, 0.114));
+    return mix(c, vec3_splat(l), 0.15);
+}
+
+// ── Felsplatten und feiner Kies (von oben projiziert, zwei Lagen) ──
+SAMPLER2D(s_slabTex, 9);
+SAMPLER2D(s_gravelTex, 10);
+vec3 wg_top2(vec2 xz, float scale, float which)
+{
+    vec2 o1 = xz * scale;
+    vec2 o2 = vec2(xz.x * 0.8 + xz.y * 0.6, -xz.x * 0.6 + xz.y * 0.8) * scale * 0.67 + vec2(0.29, 0.53);
+    float m = smoothstep(0.35, 0.65, wg_noise(xz * 0.017 + vec2(which * 9.0, 3.0)));
+    vec3 a, b;
+    if (which > 0.5) { a = texture2DBias(s_gravelTex, o1, 0.6).rgb; b = texture2DBias(s_gravelTex, o2, 0.6).rgb; }
+    else             { a = texture2DBias(s_slabTex,   o1, 0.6).rgb; b = texture2DBias(s_slabTex,   o2, 0.6).rgb; }
+    vec3 c = mix(a, b, m);
+    float l = dot(c, vec3(0.299, 0.587, 0.114));
+    return mix(c, vec3_splat(l), 0.15);
+}
