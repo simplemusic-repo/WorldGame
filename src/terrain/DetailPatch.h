@@ -30,6 +30,8 @@ f32 smoothHeightAt(WorldData& world, f64 lat, f64 lon);
 f32 groundDetail(f64 x, f64 z);
 // dieselben Bodenwellen an einem Ort der Erde (Meter, ≥ 0)
 f32 groundDetailAt(f64 lat, f64 lon);
+// wie oben, aber unter Wasser mit der Tiefe auslaufend (smoothM = weiche Höhe in Metern)
+f32 groundBumpsAt(WorldData& world, f64 lat, f64 lon, f32 smoothM);
 // Bodenhöhe (Welt-y) mit glattem Untergrund + Unebenheiten; weight 0 = grobes Gelände
 f32 detailedHeight(WorldData& world, const WorldOrigin& o, f32 x, f32 z, f32 weight, bool* water);
 // Bodenfarbe mit natürlichen Farbflecken (RGB 0..255)

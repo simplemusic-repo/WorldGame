@@ -1,5 +1,5 @@
 $input a_position, a_normal, a_color0, a_texcoord1
-$output v_normal, v_color0, v_worldPos
+$output v_normal, v_color0, v_info, v_worldPos
 
 // ─────────────────────────────────────────────────────────────
 //  Steine: wie Figuren beleuchtet (fs_char), aber in der Ferne
@@ -22,5 +22,6 @@ void main()
     v_worldPos  = wp;
     v_normal    = a_normal;
     v_color0    = a_color0;
+    v_info      = vec2(a_position.y - c.y, a_color0.a);   // Höhe über dem Fuß, Moos ja/nein
     gl_Position = mul(u_viewProj, vec4(wp, 1.0));
 }

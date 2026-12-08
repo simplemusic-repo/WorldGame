@@ -20,6 +20,7 @@ uniform vec4 u_fogColor;
 uniform vec4 u_fogParams;
 uniform vec4 u_holeRect;
 uniform vec4 u_time;
+uniform vec4 u_skyZenith;
 
 float hash12(vec2 p)
 {
@@ -112,8 +113,16 @@ void main()
 
     col *= u_lightColor.rgb * 0.75 + vec3_splat(u_lightColor.a) * 0.45;   // Tageszeit
     // Himmel spiegelt sich bei flachem Blick
-    float fres = pow(1.0 - max(dot(n, V), 0.0), 4.0);
-    col = mix(col, u_fogColor.rgb * 1.05, fres * 0.55);
+    // Spiegelung: Himmel (Verlauf wie oben) und weiche Wolken im Wasser,
+    // flimmernd durch die Wellen, stärker bei flachem Blick (Fresnel)
+    vec3  Rv   = reflect(-V, normalize(n + vec3(0.0, 2.0, 0.0)));
+    float up   = clamp(Rv.y, 0.0, 1.0);
+    vec3  skyR = mix(u_fogColor.rgb, u_skyZenith.rgb, pow(up, 0.55));
+    vec2  cuv  = (v_worldPos.xz + Rv.xz / max(Rv.y, 0.05) * 3500.0) / 9000.0 + vec2(t * 0.001, 0.0);
+    float cl   = smoothstep(0.55, 0.85, vnoise(cuv) * 0.6 + vnoise(cuv * 2.3) * 0.4);
+    skyR = mix(skyR, mix(u_fogColor.rgb, vec3_splat(1.0), 0.6) * (u_lightColor.rgb * 0.8 + u_lightColor.a * 0.5), cl * 0.55);
+    float fres = 0.04 + 0.96 * pow(1.0 - max(dot(n, V), 0.0), 5.0);
+    col = mix(col, skyR, clamp(fres * 0.9 + 0.12, 0.0, 0.85));
 
     // Sonnenglitzern in harten Stufen (Comic-Look)
     vec3  R    = reflect(-L, n);

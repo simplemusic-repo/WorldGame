@@ -69,6 +69,9 @@ void WorldMap::shutdown() {
     if (m_worldJob.valid()) m_worldJob.wait();
     if (m_miniJob.valid())  m_miniJob.wait();
     if (m_detailJob.valid()) m_detailJob.wait();
+    if (m_tileJob.valid()) m_tileJob.wait();
+    for (auto& [k, t] : m_tiles) if (bgfx::isValid(t.tex)) bgfx::destroy(t.tex);
+    m_tiles.clear();
     for (auto* t : { &m_worldTex, &m_miniTex, &m_detTex, &m_detPrevTex })
         if (bgfx::isValid(*t)) { bgfx::destroy(*t); *t = BGFX_INVALID_HANDLE; }
     if (bgfx::isValid(m_mapProgram)) bgfx::destroy(m_mapProgram);
@@ -127,7 +130,7 @@ WorldMap::Image WorldMap::paint(WorldData* world, f64 lat0, f64 lon0, f64 lat1, 
                             : (levelCache[key] = waterLevelAt(*world, lat, lon));
             if (level != kNoWater) {
                 // Ufer genau wie in der Welt: weicher Boden + dieselben Bodenwellen
-                const f32 shore = g + groundDetailAt(lat, lon);
+                const f32 shore = g + groundBumpsAt(*world, lat, lon, g);
                 if (shore < level) { depth[k] = level - shore; ocean[k] = level == 0.f; }
             }
         }
@@ -245,8 +248,21 @@ void WorldMap::update(f64 lat, f64 lon, f32 dt) {
         // Fein nachmalen: beim Zoomen sofort für das Ziel (fertig, bevor der
         // Zoom ankommt), beim Ziehen sobald kurz Ruhe ist
         m_stableTime = m_dragging ? 0.f : m_stableTime + dt;
-        if (m_stableTime > 0.08f) requestDetail();
+        (void)m_stableTime;   // feines Nachmalen übernehmen jetzt die Kartenkacheln
     }
+
+    // Kartenkacheln: offen → sichtbarer Ausschnitt (+ eine Stufe drumherum),
+    // zu → schon einmal rund um die Figur vorausberechnen
+    m_wanted.clear();
+    if (m_open) {
+        wantView(m_cLat, m_cLon, m_zoomTarget, 0, false);
+        wantView(m_cLat, m_cLon, m_zoomTarget, -1, false);
+        wantView(m_cLat, m_cLon, m_zoomTarget, 1, true);
+    } else {
+        for (f64 z = 24.0; z <= 400.0; z *= 2.0) wantView(lat, lon, z, 0, true);
+        for (f64 z = 6.0; z <= 12.0; z *= 2.0) wantView(lat, lon, z, 0, true);
+    }
+    serviceTiles(dt);
 
     // Minikarte neu malen, wenn die Figur sich vom Bildmittelpunkt entfernt hat
     const f64 kmLat = 111.32, kmLon = 111.32 * std::max(std::cos(lat * 3.14159265 / 180.0), 0.05);
@@ -263,6 +279,77 @@ void WorldMap::update(f64 lat, f64 lon, f32 dt) {
         });
         m_miniPending = true;
         m_miniPendingKm = paintKm;
+    }
+}
+
+u64 WorldMap::tileKey(int level, i64 tx, i64 ty) {
+    const i64 nx = (i64)2 << level;
+    tx = ((tx % nx) + nx) % nx;
+    return ((u64)level << 56) | ((u64)ty << 28) | (u64)tx;
+}
+
+int WorldMap::levelForZoom(f64 zoom) const {
+    const f64 rw = m_rw > 10.f ? m_rw : 960.0;
+    const f64 pixDeg = (360.0 / zoom) / rw;              // Grad pro Bildschirmpixel
+    const int l = (int)std::ceil(std::log2(180.0 / (256.0 * pixDeg)));
+    return std::clamp(l, 2, 14);
+}
+
+void WorldMap::wantView(f64 cLat, f64 cLon, f64 zoom, int levelOffset, bool centerOnly) {
+    const int L = std::clamp(levelForZoom(zoom) + levelOffset, 2, 14);
+    const f64 T = 180.0 / (f64)(1 << L);
+    const f64 hl = 180.0 / zoom * 1.1, hb = 90.0 / zoom * 1.1;
+    i64 x0 = (i64)std::floor((cLon - hl + 180.0) / T), x1 = (i64)std::floor((cLon + hl + 180.0) / T);
+    i64 y0 = (i64)std::floor((90.0 - std::min(cLat + hb, 90.0)) / T), y1 = (i64)std::floor((90.0 - std::max(cLat - hb, -90.0)) / T);
+    y1 = std::min<i64>(y1, (1 << L) - 1);
+    const i64 cx = (i64)std::floor((cLon + 180.0) / T), cy = (i64)std::floor((90.0 - cLat) / T);
+    if (centerOnly) { x0 = cx - 1; x1 = cx + 1; y0 = std::max<i64>(cy - 1, 0); y1 = std::min<i64>(cy + 1, (1 << L) - 1); }
+    // von der Mitte nach außen
+    std::vector<std::pair<i64, u64>> list;
+    for (i64 ty = std::max<i64>(y0, 0); ty <= y1; ++ty)
+        for (i64 tx = x0; tx <= x1; ++tx)
+            list.push_back({ (tx - cx) * (tx - cx) + (ty - cy) * (ty - cy), tileKey(L, tx, ty) });
+    std::sort(list.begin(), list.end());
+    for (auto& [d, k] : list) m_wanted.push_back(k);
+}
+
+void WorldMap::serviceTiles(f32 dt) {
+    ++m_frame;
+    if (ready(m_tileJob)) {
+        auto [key, img] = m_tileJob.get();
+        MapTile t;
+        t.tex = bgfx::createTexture2D((u16)img.w, (u16)img.h, false, 1, bgfx::TextureFormat::RGBA8,
+                                      BGFX_SAMPLER_U_CLAMP | BGFX_SAMPLER_V_CLAMP,
+                                      bgfx::copy(img.px.data(), (u32)(img.px.size() * 4)));
+        t.lastUse = m_frame;
+        m_tiles[key] = t;
+    }
+    for (auto& [k, t] : m_tiles) t.fade = std::min(t.fade + dt / 0.25f, 1.f);
+    // nächste fehlende Kachel malen (alle Rechenkerne malen eine Kachel)
+    if (!m_tileJob.valid() && worldReady()) {
+        for (u64 k : m_wanted) {
+            if (m_tiles.count(k)) { m_tiles[k].lastUse = m_frame; continue; }
+            const int L = (int)(k >> 56);
+            const i64 ty = (i64)((k >> 28) & 0xFFFFFFF), tx = (i64)(k & 0xFFFFFFF);
+            const f64 T = 180.0 / (f64)(1 << L), px = T / 256.0;
+            // 1 Pixel Rand rundum → keine Nähte in der Schattierung
+            const f64 lat0 = 90.0 - ty * T + px, lon0 = -180.0 + tx * T - px;
+            WorldData* w = m_world;
+            m_tileJob = std::async(std::launch::async, [=] {
+                return std::make_pair(k, paint(w, lat0, lon0, lat0 - T - 2 * px, lon0 + T + 2 * px, 258, 258, true));
+            });
+            break;
+        }
+    }
+    // Speicher begrenzen: am längsten unbenutzte Kacheln freigeben
+    constexpr size_t kMaxTiles = 220;
+    while (m_tiles.size() > kMaxTiles) {
+        auto old = m_tiles.begin();
+        for (auto it = m_tiles.begin(); it != m_tiles.end(); ++it)
+            if (it->second.lastUse < old->second.lastUse) old = it;
+        if (old->second.lastUse + 2 >= m_frame) break;   // alles gerade sichtbar
+        if (bgfx::isValid(old->second.tex)) bgfx::destroy(old->second.tex);
+        m_tiles.erase(old);
     }
 }
 
@@ -454,11 +541,35 @@ void WorldMap::drawMap(UiRenderer& ui, u32 sw, u32 sh, f64 lat, f64 lon, f32 ang
             bgfx::setUniform(u_detail, ud);
             ui.rectCustom(x, y, w, h, { 1, 1, 1, alpha }, uv0, uv1, m_mapProgram, m_worldTex, s_detail, det);
         };
-        if (m_detFade < 1.f && bgfx::isValid(m_detPrevTex)) {
-            pass(m_detPrevTex, m_detPrev, 1.f, 1.f);       // altes Detail
-            pass(m_detTex, m_det, 1.f, m_detFade);        // neues blendet darüber ein
-        } else {
-            pass(m_detTex, m_det, m_detFade, 1.f);
+        (void)zoomFade;
+        pass(BGFX_INVALID_HANDLE, m_det, 0.f, 1.f);   // ganze Welt als Grundlage
+        // Kacheln von grob nach fein darüber (jeweils weich eingeblendet)
+        const int Lmax = levelForZoom(m_zoom);
+        const f64 hl2 = 180.0 / m_zoom, hb2 = 90.0 / m_zoom;
+        const f64 vLon0 = m_cLon - hl2, vLon1 = m_cLon + hl2, vLat0 = m_cLat + hb2, vLat1 = m_cLat - hb2;
+        for (int L = std::max(2, Lmax - 5); L <= Lmax; ++L) {
+            const f64 T = 180.0 / (f64)(1 << L);
+            const i64 tx0 = (i64)std::floor((vLon0 + 180.0) / T), tx1 = (i64)std::floor((vLon1 + 180.0) / T);
+            const i64 ty0 = std::max<i64>((i64)std::floor((90.0 - vLat0) / T), 0);
+            const i64 ty1 = std::min<i64>((i64)std::floor((90.0 - vLat1) / T), (1 << L) - 1);
+            for (i64 ty = ty0; ty <= ty1; ++ty)
+                for (i64 tx = tx0; tx <= tx1; ++tx) {
+                    auto it = m_tiles.find(tileKey(L, tx, ty));
+                    if (it == m_tiles.end()) continue;
+                    it->second.lastUse = m_frame;
+                    // Kachel in Grad (ungewickelt) → Bildschirm, am Kartenrand abschneiden
+                    const f64 a0 = -180.0 + tx * T, a1 = a0 + T, b0 = 90.0 - ty * T, b1 = b0 - T;
+                    const f64 c0 = std::max(a0, vLon0), c1 = std::min(a1, vLon1);
+                    const f64 d0 = std::min(b0, vLat0), d1 = std::max(b1, vLat1);
+                    if (c1 <= c0 || d0 <= d1) continue;
+                    const f32 sx0 = x + (f32)((c0 - vLon0) / (vLon1 - vLon0)) * w, sx1 = x + (f32)((c1 - vLon0) / (vLon1 - vLon0)) * w;
+                    const f32 sy0 = y + (f32)((vLat0 - d0) / (vLat0 - vLat1)) * h, sy1 = y + (f32)((vLat0 - d1) / (vLat0 - vLat1)) * h;
+                    const f32 in = 1.f / 258.f, sc = 256.f / 258.f;
+                    const glm::vec2 t0(in + sc * (f32)((c0 - a0) / T), in + sc * (f32)((b0 - d0) / T));
+                    const glm::vec2 t1(in + sc * (f32)((c1 - a0) / T), in + sc * (f32)((b0 - d1) / T));
+                    const f32 fa = it->second.fade;
+                    ui.rect(sx0, sy0, sx1 - sx0, sy1 - sy0, { 1, 1, 1, fa * fa * (3.f - 2.f * fa) }, it->second.tex, t0, t1);
+                }
         }
     } else {
         ui.rect(x, y, w, h, { 0.16f, 0.36f, 0.55f, 1 });

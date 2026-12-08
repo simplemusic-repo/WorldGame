@@ -7,6 +7,8 @@
 #include <glm/glm.hpp>
 #include <thread>
 #include <vector>
+#include <unordered_map>
+#include <utility>
 
 // ─────────────────────────────────────────────────────────────
 //  WorldMap.h  –  Minikarte (oben rechts) und Weltkarte (Taste M)
@@ -98,6 +100,18 @@ private:
     bgfx::ProgramHandle m_mapProgram = BGFX_INVALID_HANDLE;
     bgfx::UniformHandle u_map = BGFX_INVALID_HANDLE, u_detail = BGFX_INVALID_HANDLE, s_detail = BGFX_INVALID_HANDLE;
     bool m_dragging = false;
+
+    // ── Kartenkacheln (wie bei Online-Karten): je Zoomstufe 256-px-Kacheln,
+    // im Hintergrund vorausberechnet und zwischengespeichert → scharf sofort
+    struct MapTile { bgfx::TextureHandle tex = BGFX_INVALID_HANDLE; u64 lastUse = 0; f32 fade = 0.f; };
+    std::unordered_map<u64, MapTile> m_tiles;
+    std::future<std::pair<u64, Image>> m_tileJob;
+    u64 m_frame = 0;
+    std::vector<u64> m_wanted;   // gewünschte Kacheln dieses Bildes (wichtigste zuerst)
+    static u64 tileKey(int level, i64 tx, i64 ty);
+    [[nodiscard]] int levelForZoom(f64 zoom) const;
+    void wantView(f64 cLat, f64 cLon, f64 zoom, int levelOffset, bool centerOnly);
+    void serviceTiles(f32 dt);
     f32  m_lastX = 0, m_lastY = 0;
     glm::dvec2 m_cursor{ 0.0 };
 };

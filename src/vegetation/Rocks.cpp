@@ -5,6 +5,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdlib>
 #include <vector>
 
 namespace wg {
@@ -75,7 +76,7 @@ RockField::Collider addRock(std::vector<RockVertex>& v, std::vector<u16>& idx, R
         cutD[k] = 0.80f + 0.14f * rng.f();
     }
     const f32 ph1 = rng.f() * 6.f, ph2 = rng.f() * 6.f;
-    const glm::vec3 center = base + glm::vec3(0.f, scale.y * 0.55f, 0.f);   // etwas eingesunken
+    const glm::vec3 center = base + glm::vec3(0.f, scale.y * 0.40f, 0.f);   // gut eingesunken (wie gewachsen)
 
     const u16 b0 = (u16)v.size();
     std::vector<glm::vec3> pts((R + 1) * (S + 1));
@@ -190,6 +191,15 @@ RockField::Chunk RockField::build(i32 cx, i32 cz, WorldData& world, const WorldO
                 ch.colliders.push_back(addRock(v, idx, rng, { ex, detailedHeight(world, o, ex, ez, 1.f, nullptr), ez },
                                                size * (0.2f + 0.25f * rng.f()), c * 0.95f, moss));
             }
+        }
+    }
+    // Test (WG_ROCKTEST): Brocken direkt vor dem Startpunkt, für Bildvergleiche
+    if (cx == 0 && cz == 0 && std::getenv("WG_ROCKTEST")) {
+        Rng tr(77u);
+        for (int k = 0; k < 3; ++k) {
+            const f32 rx = 4.f + k * 3.2f, rz = 7.f + (k % 2) * 2.f;
+            ch.colliders.push_back(addRock(v, idx, tr, { rx, detailedHeight(world, o, rx, rz, 1.f, nullptr), rz },
+                                           1.3f + 0.3f * k, rockBase * (0.95f + 0.05f * k), moss));
         }
     }
     if (idx.empty()) return ch;

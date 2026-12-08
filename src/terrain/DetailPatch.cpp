@@ -56,6 +56,21 @@ f32 groundDetailAt(f64 lat, f64 lon) {
     return groundDetail(x, z);
 }
 
+// Bodenwellen, die unter Wasser mit der Tiefe verschwinden: am Ufer
+// unregelmäßig, draußen ein glatter Grund (keine Inseln mitten im See)
+f32 groundBumpsAt(WorldData& world, f64 lat, f64 lon, f32 smoothM) {
+    f32 gd = groundDetailAt(lat, lon);
+    const f64 deg = world.info().cellDeg;
+    f32 g, l; bool w;
+    sampleGround(world, (i64)std::floor((90.0 - lat) / deg), (i64)std::floor((lon + 180.0) / deg), g, l, w);
+    if (w) {
+        const f32 below = l - smoothM;                       // so tief liegt der Grund unter dem Spiegel
+        const f32 t = std::clamp(below / 6.f, 0.f, 1.f);
+        gd *= 1.f - t * t * (3.f - 2.f * t);
+    }
+    return gd;
+}
+
 glm::vec3 groundTint(f64 x, f64 z, const glm::vec3& base) {
     // fleckige Grüntöne + vereinzelt trockenere, gelbliche Stellen (wie gemalt)
     const f32 a = noise2(x / 45.0 + 101.0, z / 45.0 - 33.0);    // -0.7 … 0.7
@@ -98,7 +113,7 @@ f32 detailedHeight(WorldData& world, const WorldOrigin& o, f32 x, f32 z, f32 wei
     }
     // auch unter Wasser glätten und wellen → Ufer werden weich und unregelmäßig
     const f32 sm = smoothHeightAt(world, lat, lon) * o.heightScale;
-    const f32 gd = groundDetailAt(lat, lon);
+    const f32 gd = groundBumpsAt(world, lat, lon, sm / o.heightScale);
     if (weight >= 1.f) return sm + gd;
     // am Rand exakt in die Oberfläche der Gelände-Kacheln übergehen (keine Naht)
     const f32 tri = terrainHeightAt(world, lat, lon) * o.heightScale;

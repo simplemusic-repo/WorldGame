@@ -1,4 +1,4 @@
-$input v_normal, v_color0, v_worldPos
+$input v_normal, v_color0, v_info, v_worldPos
 
 // ─────────────────────────────────────────────────────────────
 //  Steine im BotW-Stil – Textur wird hier erzeugt (kein Bild nötig):
@@ -63,28 +63,31 @@ void main()
 
     vec3 base = v_color0.rgb;
 
-    // große, weiche Farbflecken
-    float blot = fbm3(q * 0.9);
-    vec3  col  = base * (0.90 + 0.18 * blot);
-    // kühle und warme Zonen wie gemalt
-    float tint = vnoise3(q * 0.35 + vec3(7.0, 3.0, 1.0));
-    col *= mix(vec3(0.96, 0.98, 1.03), vec3(1.04, 0.99, 0.95), tint);
-
-    // feine Risse (schmale dunkle Linien)
-    float cr   = fbm3(q * 2.6 + vec3(3.0, 1.0, 5.0));
-    float crack = 1.0 - smoothstep(0.0, 0.03, abs(cr - 0.5));
-    col *= 1.0 - crack * 0.18;
-
-    // kleine Löcher und helle Splitter
-    float pit = vnoise3(q * 9.0);
-    col *= 1.0 - smoothstep(0.82, 0.92, pit) * 0.25;
-    float chip = vnoise3(q * 6.0 + vec3(11.0, 0.0, 4.0));
-    col += smoothstep(0.86, 0.95, chip) * 0.06;
+    // ── gemalte BotW-Steinoberfläche (dreiseitig projiziert, nie gestreckt) ──
+    vec3  bw = pow(abs(n), vec3_splat(4.0));
+    bw /= (bw.x + bw.y + bw.z);
+    // große, weiche Flecken
+    float big = wg_fbm(q.yz * 0.45) * bw.x + wg_fbm(q.xz * 0.45 + 7.0) * bw.y + wg_fbm(q.xy * 0.45 + 3.0) * bw.z;
+    // weiche Pinselstriche
+    float stroke = wg_strokes(q.yz * 3.0) * bw.x + wg_strokes(q.xz * 3.0 + 5.0) * bw.y + wg_strokes(q.xy * 3.0 + 9.0) * bw.z;
+    vec3  col = base * (0.88 + 0.22 * big + 0.08 * (stroke - 0.5));
+    // warme (rosa-beige) und kühle (graublaue) Partien wie gemalt
+    float tint = wg_noise(q.xz * 0.12 + q.y * 0.07);
+    col *= mix(vec3(0.96, 0.98, 1.03), vec3(1.05, 1.00, 0.96), tint);
+    // Oberseiten heller (Licht vom Himmel), Unterseiten und Fuß dunkler
+    col *= 0.86 + 0.20 * smoothstep(-0.4, 0.9, n.y);
+    col *= mix(0.78, 1.0, smoothstep(0.0, 0.8, v_info.x));
 
     // Moos auf den Oberseiten, ausgefranst
     float mossN = fbm3(q * 1.6 + vec3(2.0, 8.0, 1.0));
     float moss  = v_color0.a * smoothstep(0.45, 0.85, n.y + (mossN - 0.5) * 0.9) * smoothstep(0.35, 0.6, mossN);
     col = mix(col, vec3(0.42, 0.58, 0.24) * (0.85 + 0.3 * mossN), moss * 0.85);
+
+    // Fuß wie aus einem Guss mit der Landschaft: Gras/Moos bzw. Sand
+    // kriecht unregelmäßig am Stein hoch
+    float foot  = 1.0 - smoothstep(0.0, 0.45, v_info.x + (fbm3(q * 2.2) - 0.5) * 0.35);
+    vec3  earth = v_info.y > 0.5 ? vec3(0.42, 0.56, 0.27) : vec3(0.78, 0.69, 0.50);
+    col = mix(col, earth * (0.85 + 0.3 * mossN), foot * 0.85);
 
     // Licht: weich, mit Himmelsaufhellung von oben
     float ndl   = dot(n, L);

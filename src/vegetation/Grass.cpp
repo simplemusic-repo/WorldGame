@@ -51,6 +51,28 @@ GrassStyle styleFor(Vegetation v) {   // Büschel (je 3 Halme) pro m², mittlere
     }
 }
 
+// Dichte/Höhe weich zwischen den Vegetationszellen überblenden → keine Kanten
+GrassStyle styleAt(const WorldData& w, f64 lat, f64 lon) {
+    const f64 cd = w.hasVegetation() ? 180.0 / w.info().vegH : 180.0 / w.info().climateH;
+    const f64 fr = (90.0 - lat) / cd - 0.5, fc = (lon + 180.0) / cd - 0.5;
+    const f64 r = std::floor(fr), c = std::floor(fc);
+    const f32 v = (f32)(fr - r), u = (f32)(fc - c);
+    auto at = [&](f64 rr, f64 cc) { return styleFor(vegetationAt(w, 90.0 - (rr + 0.5) * cd, -180.0 + (cc + 0.5) * cd)); };
+    const GrassStyle a = at(r, c), b = at(r, c + 1), e = at(r + 1, c), d = at(r + 1, c + 1);
+    auto mixs = [](f32 p, f32 q, f32 t) { return p + (q - p) * t; };
+    return { mixs(mixs(a.density, b.density, u), mixs(e.density, d.density, u), v),
+             mixs(mixs(a.height, b.height, u), mixs(e.height, d.height, u), v) };
+}
+
+f32 snowLineM(f64 alat) {   // wie im Gelände-Shader
+    if (alat < 30.0) return (f32)(5000.0 + (4600.0 - 5000.0) * alat / 30.0);
+    if (alat < 45.0) return (f32)(4600.0 + (2900.0 - 4600.0) * (alat - 30.0) / 15.0);
+    if (alat < 60.0) return (f32)(2900.0 + (1500.0 - 2900.0) * (alat - 45.0) / 15.0);
+    if (alat < 70.0) return (f32)(1500.0 + (300.0 - 1500.0) * (alat - 60.0) / 10.0);
+    return (f32)(300.0 + (-100.0 - 300.0) * (alat - 70.0) / 20.0);
+}
+f32 sstep(f32 a, f32 b, f32 x) { const f32 t = std::clamp((x - a) / (b - a), 0.f, 1.f); return t * t * (3.f - 2.f * t); }
+
 u32 pack(const glm::vec3& c) {
     auto b = [](f32 v) { return (u32)std::clamp(v, 0.f, 255.f); };
     return 0xFF000000u | b(c.b) << 16 | b(c.g) << 8 | b(c.r);
@@ -79,12 +101,19 @@ GrassField::Chunk GrassField::build(i32 cx, i32 cz, i32 lod, WorldData& world, c
     const f32 x0 = cx * kChunk, z0 = cz * kChunk;
     f64 lat, lon;
     o.toLatLon({ x0 + kChunk * 0.5f, 0.f, z0 + kChunk * 0.5f }, lat, lon);
-    const GrassStyle st = styleFor(vegetationAt(world, lat, lon));
-    if (st.density <= 0.f) return ch;
+    // irgendwo im Stück Gras? (sonst sofort fertig)
+    f32 maxD = 0.f;
+    for (int k = 0; k < 4; ++k) {
+        f64 la, lo;
+        o.toLatLon({ x0 + (k & 1) * kChunk, 0.f, z0 + (k >> 1) * kChunk }, la, lo);
+        maxD = std::max(maxD, styleAt(world, la, lo).density);
+    }
+    if (maxD <= 0.01f) return ch;
+    constexpr f32 kMaxDensity = 20.f;
 
     // BotW-Grün: Bodenfarbe Richtung hell-gelbgrün verschoben
     const glm::vec3 baseCol = glm::mix(terrainColorAt(world, lat, lon), glm::vec3(150, 200, 82), 0.45f);
-    const f32 snow = 5000.f - (f32)std::abs(lat) * 45.f;   // grob: kein Gras weit oben
+    const f32 tree = snowLineM(std::abs(lat)) - 900.f;   // Baumgrenze: darüber wird es kahl (wie im Shader)
     const f32 waterY = waterLevelAt(world, lat, lon) == kNoWater ? kNoWater
                      : waterLevelAt(world, lat, lon) * o.heightScale;
 
@@ -96,7 +125,7 @@ GrassField::Chunk GrassField::build(i32 cx, i32 cz, i32 lod, WorldData& world, c
     // Detailstufen liegen dieselben Büschel an denselben Stellen
     // (fern = Teilmenge von nah), der Shader blendet stufenlos aus.
     const u32 chunkSeed = (u32)(cx * 73856093) ^ (u32)(cz * 19349663) ^ 0x5bd1e995u;
-    const i32 tries = (i32)(kChunk * kChunk * st.density * 1.3f);
+    const i32 tries = (i32)(kChunk * kChunk * std::min(maxD * 1.15f, kMaxDensity) * 1.75f);
 
     // Bodenhöhe einmal auf einem feinen Raster (0,5 m) ausrechnen und dann
     // nur noch interpolieren – viel schneller bei dichtem Gras
@@ -129,8 +158,20 @@ GrassField::Chunk GrassField::build(i32 cx, i32 cz, i32 lod, WorldData& world, c
         const f32 clump = groundDetail(x * 3.1 + 711.0, z * 3.1 - 413.0) / 8.f;   // ~0..1,5
         if (rng.f() > std::clamp(clump * 1.1f - 0.1f, 0.f, 1.f)) continue;
 
+        // örtliche Dichte: weich zwischen Vegetationszonen, lückig zur
+        // Baumgrenze hin, nichts an steilen Felswänden → keine Graskanten
+        f64 la, lo;
+        o.toLatLon({ x, 0.f, z }, la, lo);
+        const GrassStyle st = styleAt(world, la, lo);
         const f32 y = heightAt(x, z);
-        if (WorldData::realHeight(y / o.heightScale) > snow) continue;
+        const f32 wob = (groundDetail(x * 0.35 + 91.0, z * 0.35 - 17.0) / 8.f - 0.8f) * 350.f;
+        const f32 bare = sstep(tree - 150.f, tree + 700.f, WorldData::realHeight(y / o.heightScale) + wob);
+        const f32 gx = heightAt(x + 0.5f, z) - heightAt(x - 0.5f, z), gz = heightAt(x, z + 0.5f) - heightAt(x, z - 0.5f);
+        const f32 steep = sstep(0.6f, 1.0f, std::sqrt(gx * gx + gz * gz));
+        // Dichte schwankt natürlich: Flecken mit sattem, dichtem Gras und lichtere Stellen
+        const f32 patch = std::clamp((groundDetail(x * 0.55 + 333.0, z * 0.55 - 71.0) / 8.f - 0.45f) * 2.2f, 0.3f, 1.75f);
+        const f32 local = st.density * patch / (std::min(maxD * 1.15f, kMaxDensity) * 1.75f) * std::pow(1.f - bare, 1.5f) * (1.f - steep);
+        if (rng.f() > local) continue;
         if (waterY != kNoWater && y < waterY + 0.05f) continue;   // kein Gras unter Wasser
 
         const glm::vec3 clumpCol = groundTint(x, z, baseCol);

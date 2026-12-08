@@ -39,7 +39,7 @@ Header (64 Byte):
 Erweiterungs-Tabelle (ältere Spielversionen ignorieren sie):
   u32 anzahl; je Eintrag 20 Byte: char[4] tag, u32 offset, u32 size, u32 w, u32 h
   "VEGE": natürliche Vegetation (zstd, w × h Bytes, 4 Bogenminuten, wie Klima ausgerichtet)
-  "DPTH": Meerestiefe (zstd, w × h Bytes, 2 Bogenminuten): Tiefe = (code/255)² × 6000 m,
+  "DPTH": Meerestiefe (zstd, w × h Bytes, 4 Bogenminuten): Tiefe = (code/255)² × 6000 m,
           0 = kein Meer. Flachwasser an Küsten ist dadurch fein abgestuft.
      0 Wasser  1 Eis  2 Tundra  3 Nadelwald  4 Mischwald  5 Laubwald
      6 Gemäßigter Regenwald  7 Hartlaub/Mediterran  8 Grasland/Steppe
@@ -115,7 +115,7 @@ UA = {"User-Agent": "WorldGame-Baker/2.0 (github.com/simplemusic-repo/WorldGame)
 
 PNV_DATAVERSE_DOI = "doi:10.7910/DVN/QQHCIK"
 VEG_ARCMIN = 4
-DEPTH_ARCMIN = 2          # Raster der Meerestiefe
+DEPTH_ARCMIN = 4          # Raster der Meerestiefe (wie Vegetation; spart Platz)
 DEPTH_MAX_M = 6000.0
 _BATHY = None
 
@@ -611,6 +611,8 @@ def build_depth(bathy, arcmin):
     sea = (b > 0).mean(axis=(1, 3))
     d = b.mean(axis=(1, 3)) / np.maximum(sea, 1e-6)          # mittlere Tiefe der Meeresanteile
     code = np.where(sea >= 0.25, np.clip(np.rint(np.sqrt(d / DEPTH_MAX_M) * 255), 1, 255), 0)
+    # gröber abstufen (64 Stufen) → deutlich kleinere Datei, Übergänge bleiben weich (bilinear im Spiel)
+    code = np.where(code > 0, np.maximum(np.rint(code / 4) * 4, 1), 0)
     log(f"Meerestiefe {W // f}×{H // f} ({DEPTH_ARCMIN} Bogenminuten)")
     return code.astype(np.uint8)
 
