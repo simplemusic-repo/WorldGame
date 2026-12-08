@@ -86,12 +86,37 @@ FetchContent_Declare(curl
 )
 set(BUILD_CURL_EXE     OFF CACHE BOOL "" FORCE)
 set(BUILD_SHARED_LIBS  OFF CACHE BOOL "" FORCE)
-set(HTTP_ONLY          ON  CACHE BOOL "" FORCE)
+set(BUILD_LIBCURL_DOCS OFF CACHE BOOL "" FORCE)
+set(BUILD_MISC_DOCS    OFF CACHE BOOL "" FORCE)
+set(ENABLE_CURL_MANUAL OFF CACHE BOOL "" FORCE)
+set(HTTP_ONLY          ON  CACHE BOOL "" FORCE)  # nur HTTP/HTTPS
 set(CURL_DISABLE_TESTS ON  CACHE BOOL "" FORCE)
-set(CURL_USE_OPENSSL   OFF CACHE BOOL "" FORCE)
-set(CURL_USE_SCHANNEL  OFF CACHE BOOL "" FORCE)
-set(CURL_USE_SECTRANSP OFF CACHE BOOL "" FORCE)
 set(CURL_DISABLE_LDAP  ON  CACHE BOOL "" FORCE)
+
+# Keine optionalen System-Bibliotheken einbinden: macht den Build
+# reproduzierbar und verhindert Arch-Konflikte (Homebrew-Libs auf dem
+# Mac gibt es oft nur für eine Architektur → Universal-Link scheitert)
+set(CURL_USE_LIBPSL    OFF CACHE BOOL "" FORCE)
+set(CURL_USE_LIBSSH2   OFF CACHE BOOL "" FORCE)
+set(CURL_USE_LIBSSH    OFF CACHE BOOL "" FORCE)
+set(USE_NGHTTP2        OFF CACHE BOOL "" FORCE)
+set(USE_LIBIDN2        OFF CACHE BOOL "" FORCE)
+set(CURL_ZSTD          OFF CACHE BOOL "" FORCE)
+set(CURL_BROTLI        OFF CACHE BOOL "" FORCE)
+set(CURL_USE_GSSAPI    OFF CACHE BOOL "" FORCE)
+
+# HTTPS über die jeweils eingebaute TLS-Bibliothek des Betriebssystems
+set(CURL_ENABLE_SSL    ON  CACHE BOOL "" FORCE)
+if(WIN32)
+    set(CURL_USE_SCHANNEL  ON  CACHE BOOL "" FORCE)
+    set(CURL_USE_OPENSSL   OFF CACHE BOOL "" FORCE)
+elseif(APPLE)
+    set(CURL_USE_SECTRANSP ON  CACHE BOOL "" FORCE)
+    set(CURL_USE_OPENSSL   OFF CACHE BOOL "" FORCE)
+    set(USE_APPLE_IDN      OFF CACHE BOOL "" FORCE)
+else()
+    set(CURL_USE_OPENSSL   ON  CACHE BOOL "" FORCE)
+endif()
 
 FetchContent_MakeAvailable(bgfx_cmake SDL2 glm stb curl)
 
