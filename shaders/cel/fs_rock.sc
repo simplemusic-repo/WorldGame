@@ -15,6 +15,8 @@ $input v_normal, v_color0, v_info, v_worldPos, v_flow
 uniform vec4 u_lightDir;
 uniform vec4 u_lightColor;
 uniform vec4 u_camPos;
+uniform vec4 u_player;      // xyz = Figur
+uniform vec4 u_rockFade;    // x = Beginn, y = Ende des Ausblendens (m)
 
 float hash13(vec3 p)
 {
@@ -55,6 +57,16 @@ float fbm3(vec3 p)
 
 void main()
 {
+    // große Felsen: in der Ferne weich eingeblendet (gestreutes Verwerfen)
+    float isBig = step(1.5, v_info.y);
+    float mossF = v_info.y - 2.0 * isBig;
+    // alle Steine: in der Ferne weich eingeblendet (gestreutes Verwerfen),
+    // nichts wächst oder bewegt sich beim Näherkommen
+    {
+        float vis = 1.0 - smoothstep(u_rockFade.x, u_rockFade.y, length(v_worldPos.xz - u_player.xz));
+        float dith = fract(sin(dot(floor(gl_FragCoord.xy), vec2(12.9898, 78.233))) * 43758.5453);
+        if (dith > vis) discard;
+    }
     vec3 n  = normalize(v_normal);
     vec3 p  = v_worldPos;
     vec3 V  = normalize(u_camPos.xyz - p);
@@ -80,13 +92,13 @@ void main()
 
     // Moos auf den Oberseiten, ausgefranst
     float mossN = fbm3(q * 1.6 + vec3(2.0, 8.0, 1.0));
-    float moss  = v_info.y * smoothstep(0.45, 0.85, n.y + (mossN - 0.5) * 0.9) * smoothstep(0.35, 0.6, mossN);
+    float moss  = mossF * smoothstep(0.45, 0.85, n.y + (mossN - 0.5) * 0.9) * smoothstep(0.35, 0.6, mossN);
     col = mix(col, vec3(0.42, 0.58, 0.24) * (0.85 + 0.3 * mossN), moss * 0.85);
 
     // Fuß wie aus einem Guss mit der Landschaft: Gras/Moos bzw. Sand
     // kriecht unregelmäßig am Stein hoch
     float foot  = 1.0 - smoothstep(0.0, 0.45, v_info.x + (fbm3(q * 2.2) - 0.5) * 0.35);
-    vec3  earth = v_info.y > 0.5 ? vec3(0.42, 0.56, 0.27) : vec3(0.78, 0.69, 0.50);
+    vec3  earth = mossF > 0.5 ? vec3(0.42, 0.56, 0.27) : vec3(0.78, 0.69, 0.50);
     col = mix(col, earth * (0.85 + 0.3 * mossN), foot * 0.85);
 
     // Relief aus der Textur

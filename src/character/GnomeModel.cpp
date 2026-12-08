@@ -277,7 +277,8 @@ void GnomeModel::update(f32 dt, f32 fwdSpeed, f32 sideSpeed, f32 runSpeed, bool 
     const f32 bobSide = 0.015f * -std::cos(2.f * kPi * p * 2.f);
     const f32 bob   = fw * bobGait + sw * bobSide - fw * 0.01f * run
                     + id * (0.004f * breathe - 0.012f * is.bounceAmp * bounce - 0.006f) - a * 0.02f;
-    const f32 lean  = fw * (0.05f + 0.13f * run + 0.10f * std::max(0.f, m_pace - 1.f) + gaitRad(kWalk_lean, kJog_lean, p, run)) * (1.f - 2.f * m_backward) + a * jr(gait::kJump_lean);
+    const f32 uphill = std::clamp((m_gPitchL + m_gPitchR) * 0.5f, -0.6f, 0.6f);   // bergauf vorbeugen
+    const f32 lean  = w * uphill * 0.45f + fw * (0.05f + 0.13f * run + 0.10f * std::max(0.f, m_pace - 1.f) + gaitRad(kWalk_lean, kJog_lean, p, run)) * (1.f - 2.f * m_backward) + a * jr(gait::kJump_lean);
     const f32 twist = fw * gaitRad(kWalk_twist, kJog_twist, p, run) + id * 0.05f * std::sin(t * is.swayFreq * 0.6f);
     // Hüfte senkt sich zur Schwungbeinseite, Oberkörper pendelt zum Standbein
     const f32 sway  = id * (is.swayAmp * std::sin(t * is.swayFreq) + is.swayAmp * 0.8f * shift)
@@ -325,6 +326,18 @@ void GnomeModel::update(f32 dt, f32 fwdSpeed, f32 sideSpeed, f32 runSpeed, bool 
     }
     const mat4 tL = pelvis * about(pv[ThighL], rz(abdTL) * rx(-thighL));
     const mat4 tR = pelvis * about(pv[ThighR], rz(abdTR) * rx(-thighR));
+    // ── Füße: Abrollen aus der Animation, auf dem Boden der Neigung folgend ──
+    auto footRot = [&](const float (&wk)[gait::kN], const float (&jg)[gait::kN], f32 q,
+                       const float (&jmp)[gait::kJumpN], f32 thigh, f32 knee, f32 abdT, f32 gP, f32 gR, f32 side) {
+        const f32 clip  = fw * gaitRad(wk, jg, q, run) * 0.6f + a * jr(jmp) * 0.6f;   // Spitze hoch = +
+        // auf dem Boden (Fuß flach in der Animation) liegt er auf der Neigung auf
+        const f32 plant = (1.f - a) * (1.f - smoothstepf(0.15f, 0.45f, std::abs(clip)));
+        const f32 pitch = clip + gP * plant;
+        const f32 roll  = gR * plant * side - abdT;    // Abspreizen ausgleichen → Sohle bleibt waagerecht
+        return rx(thigh - knee - pitch) * rz(roll);
+    };
+    const mat4 fL = about(pv[FootL], footRot(kWalk_foot, kJog_foot, p,  gait::kJump_footL, thighL, kneeL, abdTL, m_gPitchL, m_gRollL,  1.f));
+    const mat4 fR = about(pv[FootR], footRot(kWalk_foot, kJog_foot, pR, gait::kJump_footR, thighR, kneeR, abdTR, m_gPitchR, m_gRollR, -1.f));
     const mat4 uL = spine * about(pv[UpperArmL], rx(uaL) * rz(-adductL));
     const mat4 uR = spine * about(pv[UpperArmR], rx(uaR) * rz(adductR));
 
@@ -333,8 +346,10 @@ void GnomeModel::update(f32 dt, f32 fwdSpeed, f32 sideSpeed, f32 runSpeed, bool 
     m_bones[Head]      = head;
     m_bones[ThighL]    = tL;
     m_bones[ShinL]     = tL * about(pv[ShinL], rx(kneeL));
+    m_bones[FootL]     = m_bones[ShinL] * fL;
     m_bones[ThighR]    = tR;
     m_bones[ShinR]     = tR * about(pv[ShinR], rx(kneeR));
+    m_bones[FootR]     = m_bones[ShinR] * fR;
     m_bones[UpperArmL] = uL;
     m_bones[ForeArmL]  = uL * about(pv[ForeArmL], rx(-elbowL));
     m_bones[UpperArmR] = uR;
@@ -349,10 +364,28 @@ void GnomeModel::footIK(const glm::mat4& world, const std::function<f32(f32, f32
         const glm::vec3 n = glm::normalize(glm::vec3(-hx / (2.f * e), 1.f, -hz / (2.f * e)));
         m_groundNormal += (n - m_groundNormal) * std::min(dt * 10.f, 1.f);
     }
-    // Fußsohlen (Ruhelage) in der Welt
-    const glm::vec3 fl = glm::vec3(world * glm::vec4(m_pivot[ThighL].x * height, 0.f, 0.04f * height, 1.f));
-    const glm::vec3 fr = glm::vec3(world * glm::vec4(m_pivot[ThighR].x * height, 0.f, 0.04f * height, 1.f));
+    // Fußsohlen dort, wo die Animation sie gerade hinsetzt (nicht nur Ruhelage)
+    // → bergauf/bergab stimmt die Höhe auch mitten im Schritt
+    auto sole = [&](Bone foot, Bone thigh) {
+        glm::vec3 a = glm::vec3(m_bones[foot] * glm::vec4(m_pivot[foot], 1.f));
+        a.y = 0.f;
+        if (!std::isfinite(a.x)) a = glm::vec3(m_pivot[thigh].x, 0.f, 0.04f);
+        return glm::vec3(world * glm::vec4(a.x * height, 0.f, (a.z + 0.03f) * height, 1.f));
+    };
+    const glm::vec3 fl = sole(FootL, ThighL), fr = sole(FootR, ThighR);
     const f32 dL = groundY(fl.x, fl.z) - y0, dR = groundY(fr.x, fr.z) - y0;   // Boden relativ zur Figur (m)
+    {   // Neigung unter jedem Fuß (vorwärts = Pitch, seitlich = Roll)
+        const glm::vec3 fw = glm::normalize(glm::vec3(world[2])), sd = glm::normalize(glm::vec3(world[0]));
+        const f32 e = 0.12f;
+        auto slope = [&](const glm::vec3& f, const glm::vec3& d) {
+            return std::atan((groundY(f.x + d.x * e, f.z + d.z * e) - groundY(f.x - d.x * e, f.z - d.z * e)) / (2.f * e));
+        };
+        const f32 kk = 1.f - std::exp(-dt * 12.f);
+        m_gPitchL += (std::clamp(slope(fl, fw), -0.8f, 0.8f) - m_gPitchL) * kk;
+        m_gPitchR += (std::clamp(slope(fr, fw), -0.8f, 0.8f) - m_gPitchR) * kk;
+        m_gRollL  += (std::clamp(slope(fl, sd), -0.6f, 0.6f) - m_gRollL) * kk;
+        m_gRollR  += (std::clamp(-slope(fr, sd), -0.6f, 0.6f) - m_gRollR) * kk;
+    }
     f32 pel = 0.f, rL = 0.f, rR = 0.f;
     if (!airborne) {
         pel = std::clamp(std::min({ dL, dR, 0.f }), -0.30f * height, 0.f);        // Becken senken

@@ -130,6 +130,11 @@ glm::vec3 terrainColorAt(const WorldData& w, f64 lat, f64 lon) {
     return wsum > 1e-4f ? sum / wsum : climateColor(w, lat, lon);
 }
 
+u32 shoreAlpha(f32 depthM) {
+    const f32 a = std::clamp(0.5f + depthM * 0.25f, 0.f, 1.f);
+    return (u32)(a * 255.f + 0.5f) << 24;
+}
+
 namespace {
 
 u32 packAbgr(const glm::vec3& rgb, bool water) {
@@ -363,7 +368,11 @@ void TerrainTile::build(WorldData& world, const WorldOrigin& o) {
                 WaterVertex& w = m_waterVerts[k];
                 w.x = tv.x; w.z = tv.z; w.pad = 0.f;
                 const f32 level = lv[k];
-                if (level != kNoWater) { w.y = level * s; w.depth = std::max(level - vh[k], 0.f); continue; }
+                if (level != kNoWater) {
+                    w.y = level * s; w.depth = std::max(level - vh[k], 0.f);
+                    m_verts[k].abgr = (m_verts[k].abgr & 0x00FFFFFFu) | shoreAlpha(level - vh[k]);
+                    continue;
+                }
                 f32 nearL = 1e30f;   // niedrigster Wasserspiegel der Nachbarpunkte
                 for (i32 di = -1; di <= 1; ++di)
                     for (i32 dj = -1; dj <= 1; ++dj) {
@@ -374,8 +383,14 @@ void TerrainTile::build(WorldData& world, const WorldOrigin& o) {
                     }
                 w.y = std::min(tv.y, nearL) - 25.f * s;
                 w.depth = 0.f;
+                m_verts[k].abgr = (m_verts[k].abgr & 0x00FFFFFFu)
+                                | (nearL < 1e29f ? shoreAlpha(nearL / s - vh[k]) : 0u);
             }
     }
+    // Umriss: Gelände und Wasser zusammen
+    boundsMin = glm::vec3(1e30f); boundsMax = glm::vec3(-1e30f);
+    for (const auto& v : m_verts) { boundsMin = glm::min(boundsMin, glm::vec3(v.x, v.y, v.z)); boundsMax = glm::max(boundsMax, glm::vec3(v.x, v.y, v.z)); }
+    for (const auto& w : m_waterVerts) { boundsMin.y = std::min(boundsMin.y, w.y); boundsMax.y = std::max(boundsMax.y, w.y); }
     m_built = true;
 }
 

@@ -9,7 +9,9 @@ bool Renderer::init(void* nativeWindowHandle, void* nativeDisplayHandle,
 {
     m_width  = cfg.width;
     m_height = cfg.height;
+    // VSync: Bildaufbau im Takt des Monitors (kein Zerreißen)
     m_resetFlags = cfg.vsync ? BGFX_RESET_VSYNC : BGFX_RESET_NONE;
+    WG_LOG_INFO("VSync %s", cfg.vsync ? "an" : "aus");
 
     bgfx::Init init;
     // Let bgfx choose the best backend for the current platform:

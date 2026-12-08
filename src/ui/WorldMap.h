@@ -83,6 +83,7 @@ private:
     void minimapRect(u32 sw, u32 sh, f32& x, f32& y, f32& size) const;
 
     bool m_open = false;
+    f32  m_idleTile = 0.f;   // Takt fürs Vorausberechnen bei geschlossener Karte
     f64  m_zoom = 1.0, m_zoomTarget = 1.0, m_cLat = 0.0, m_cLon = 0.0;
     // Zoom um den Mauszeiger: dieser Punkt bleibt beim Zoomen unter dem Zeiger
     bool m_anchor = false;

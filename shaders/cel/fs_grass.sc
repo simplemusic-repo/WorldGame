@@ -19,7 +19,9 @@ void main()
     vec3  col  = v_color0.rgb;
 
     // Fuß im Schatten der Nachbarhalme, Spitze hell und leicht gelblich
-    col *= mix(0.58, 1.12, tip);
+    // Fuß geht weich in den Boden über (gleicher Ton wie der Grasboden),
+    // erst weiter oben heller → kein harter Absatz am Boden
+    col *= mix(0.80, 1.12, smoothstep(0.0, 0.75, tip));
     col  = mix(col, vec3(0.86, 0.93, 0.56), tip * tip * 0.45);
     col *= 0.94 + seed * 0.12;
 

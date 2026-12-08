@@ -41,25 +41,38 @@ vec3 wg_rockTex(vec3 p, vec3 n, float scale, float seed)
 SAMPLER2D(s_mountainTex, 2);
 SAMPLER2D(s_grassTex, 3);
 
-// von oben projiziert, zwei Maßstäbe gegen Wiederholung, leicht verwaschen
+// von oben projiziert; gegen sichtbare Wiederholung:
+//  - drei Lagen mit eigenem Maßstab, Drehung und Streckung, weich nach
+//    großflächigem Rauschen gemischt (Höhenmischung → keine Matsch-Überblendung)
+//  - Koordinaten leicht verbogen (hier und da gestreckt)
+//  - stellenweise blendet die Textur ganz aus (nur gemalte Grundfarbe)
+vec3 wg_groundSample(vec2 uv, float which)
+{
+    if (which > 0.5) return texture2DBias(s_mountainTex, uv, 0.8).rgb;
+    return texture2DBias(s_grassTex, uv, 0.8).rgb;
+}
+vec2 wg_rot(vec2 v, float a) { float c = cos(a), s = sin(a); return vec2(v.x * c - v.y * s, v.x * s + v.y * c); }
 vec3 wg_groundTex(vec2 xz, float scale, float which)
 {
-    vec2 o1 = xz * scale;
-    vec2 o2 = vec2(xz.x * 0.8 - xz.y * 0.6, xz.x * 0.6 + xz.y * 0.8) * scale * 0.31 + vec2(0.37, 0.71);
-    vec3 a, b;
-    if (which > 0.5)
-    {
-        a = texture2DBias(s_mountainTex, o1, 0.8).rgb;
-        b = texture2DBias(s_mountainTex, o2, 0.8).rgb;
-    }
-    else
-    {
-        a = texture2DBias(s_grassTex, o1, 0.8).rgb;
-        b = texture2DBias(s_grassTex, o2, 0.8).rgb;
-    }
-    vec3  c = mix(a, b, 0.4);
-    float l = dot(c, vec3(0.299, 0.587, 0.114));
-    return mix(c, vec3_splat(l), 0.12);
+    // sanft verbiegen (bis ~4 m), großräumig
+    vec2 warp = vec2(wg_noise(xz * 0.013 + vec2(which * 7.0, 1.0)), wg_noise(xz * 0.013 + vec2(17.0, which * 3.0))) - 0.5;
+    vec2 p = xz + warp * 8.0;
+    vec3 a = wg_groundSample(wg_rot(p, 0.0) * vec2(1.0, 0.85) * scale, which);
+    vec3 b = wg_groundSample(wg_rot(p, 0.83) * vec2(1.35, 0.9) * scale * 0.63 + vec2(0.37, 0.71), which);
+    vec3 c = wg_groundSample(wg_rot(p, 2.17) * vec2(0.8, 1.2) * scale * 1.45 + vec2(0.61, 0.13), which);
+    // Gewichte aus großflächigem Rauschen, verstärkt nach Helligkeit (Höhenmischung)
+    float m1 = wg_noise(xz * 0.0061 + vec2(3.0, 11.0 + which));
+    float m2 = wg_noise(xz * 0.0043 + vec2(23.0 + which, 5.0));
+    vec3  w  = vec3(m1, 1.0 - m1, m2) * 1.6;
+    w += vec3(dot(a, vec3(0.333)), dot(b, vec3(0.333)), dot(c, vec3(0.333))) * 0.6;
+    w  = pow(max(w, vec3_splat(0.0)), vec3_splat(6.0));
+    vec3  col = (a * w.x + b * w.y + c * w.z) / (w.x + w.y + w.z + 1e-4);
+    // mancherorts ausblenden: nur die mittlere Farbe der Textur
+    vec3  avg  = which > 0.5 ? vec3(0.52, 0.48, 0.42) : vec3(0.42, 0.47, 0.23);
+    float fade = smoothstep(0.58, 0.82, wg_noise(xz * 0.0035 + vec2(41.0, 9.0 + which))) * 0.85;
+    col = mix(col, avg * (0.92 + 0.16 * wg_noise(xz * 0.05)), fade);
+    float l = dot(col, vec3(0.299, 0.587, 0.114));
+    return mix(col, vec3_splat(l), 0.12);
 }
 
 // ── Farbkarte für Berge (km-Maßstab, nahtlos): r = dunkel, g = Farbton, b = Nässe ──

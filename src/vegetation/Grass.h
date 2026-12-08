@@ -53,6 +53,7 @@ private:
         bgfx::IndexBufferHandle  ib = BGFX_INVALID_HANDLE;
         u32 blades = 0;
         i32 lod = 0;      // 0 = volle Dichte (nah), 1 = halb, 2 = licht (fern)
+        glm::vec3 mn{ 0.f }, mx{ 0.f };   // Umriss (Weglassen außerhalb des Bildes)
     };
     static i64 key(i32 cx, i32 cz) { return ((i64)cx << 32) ^ (u32)cz; }
     // Detailstufe je Ring: so gewählt, dass jede Stelle mindestens so viele

@@ -3,6 +3,7 @@
 #include "core/Platform.h"
 #include "renderer/Renderer.h"
 #include "renderer/Shaders.h"
+#include "renderer/Frustum.h"
 #include "renderer/Texture.h"
 #include "camera/Camera.h"
 #include "character/Character.h"
@@ -255,6 +256,10 @@ int main(int /*argc*/, char** /*argv*/) {
     bgfx::TextureHandle gravelTex = wg::loadTextureMipmapped(assets + "/textures/gravel.jpg");
     wg::setStageTexture(9,  s_slabTex,   slabTex);
     wg::setStageTexture(10, s_gravelTex, gravelTex);
+    // Schaum für Uferwellen (Stufe 11)
+    auto s_foamTex = bgfx::createUniform("s_foamTex", bgfx::UniformType::Sampler);
+    bgfx::TextureHandle foamTex = wg::loadTextureMipmapped(assets + "/textures/foam.png");
+    wg::setStageTexture(11, s_foamTex, foamTex);
     auto s_waterTex = bgfx::createUniform("s_waterTex", bgfx::UniformType::Sampler);
     bgfx::TextureHandle waterTex = wg::loadTextureMipmapped(assets + "/textures/water.jpg");
     wg::setWaterTexture(s_waterTex, waterTex);
@@ -290,9 +295,29 @@ int main(int /*argc*/, char** /*argv*/) {
     f32 fpsSmooth = 60.f;
 
     while (window.pollEvents()) {
-        const u64 now = SDL_GetPerformanceCounter();
-        f32 dt = std::min((f32)(now - lastTime) / (f32)freq, 0.1f);
-        lastTime = now;
+        // Bildrate begrenzen auf die Bildwiederholrate des Monitors: falls VSync
+        // vom System nicht greift, rechnet das Spiel nie schneller als nötig
+        // (schont Rechner und Akku)
+        {
+            static f64 minFrame = -1.0;
+            if (minFrame < 0.0) {
+                SDL_DisplayMode dm;
+                const int hz = SDL_GetCurrentDisplayMode(0, &dm) == 0 && dm.refresh_rate > 0 ? dm.refresh_rate : 60;
+                minFrame = 1.0 / (f64)(hz + 2);
+            }
+            const f64 el = (f64)(SDL_GetPerformanceCounter() - lastTime) / (f64)freq;
+            if (el < minFrame - 0.0015) SDL_Delay((u32)((minFrame - el) * 1000.0));
+        }
+        const u64 now2 = SDL_GetPerformanceCounter();
+        f32 dt = std::min((f32)(now2 - lastTime) / (f32)freq, 0.1f);
+        lastTime = now2;
+        // VSync: Bildzeit glätten → gleichmäßige Bewegung ohne Ruckler
+        // (kleine Schwankungen der Messung ausgleichen, echte Sprünge durchlassen)
+        {
+            static f32 dtAvg = 1.f / 60.f;
+            dtAvg += (dt - dtAvg) * 0.1f;
+            if (std::abs(dt - dtAvg) < dtAvg * 0.3f) dt = dtAvg;
+        }
         fpsSmooth = fpsSmooth * 0.95f + (dt > 0.f ? 1.f / dt : 60.f) * 0.05f;
         timeSec += dt;
         const u32 sw = renderer.width(), sh = renderer.height();
@@ -508,6 +533,8 @@ int main(int /*argc*/, char** /*argv*/) {
         renderer.setViewRect(VIEW_NEAR, 0, 0, vw, vh);
         renderer.setViewTransform(VIEW_NEAR, view, proj(0.1f, 2000.f));
         bgfx::touch(VIEW_NEAR);
+        // Sichtpyramide: was nicht im Bild liegt, wird gar nicht gezeichnet
+        wg::cullFrustum().set(proj(0.1f, 2000.f) * view);
 
         // Himmel mit Sonne, Mond und Sternen
         {
@@ -571,7 +598,7 @@ int main(int /*argc*/, char** /*argv*/) {
                     bgfx::setUniform(u_player, up);
                     bgfx::setUniform(u_rockFade, rf);
                     if (hero.valid()) hero.drawDepth(VIEW_SHADOW, shadowSkinProgram, player.worldMatrix());
-                    rocks.draw(VIEW_SHADOW, shadowRockProgram);
+                    rocks.draw(VIEW_SHADOW, shadowRockProgram, false);
                     wg::enableShadowBinding(true);
                 }
             }
@@ -701,9 +728,9 @@ int main(int /*argc*/, char** /*argv*/) {
     for (auto u : { u_skyZenith, u_sunDir, u_moonDir, u_skyParams, u_shadowMtx, u_shadowParams, u_shadowRange, s_shadowMap })
         bgfx::destroy(u);
     bgfx::destroy(skyVb);
-    for (auto u : { s_rockTex, s_mountainTex, s_grassTex, s_waterTex, u_skyPole, s_moonTex, s_starTex, u_geo, s_depthTex, s_macroTex, s_screeTex, s_slabTex, s_gravelTex }) bgfx::destroy(u);
+    for (auto u : { s_rockTex, s_mountainTex, s_grassTex, s_waterTex, u_skyPole, s_moonTex, s_starTex, u_geo, s_depthTex, s_macroTex, s_screeTex, s_slabTex, s_gravelTex, s_foamTex }) bgfx::destroy(u);
     if (bgfx::isValid(depthTex)) bgfx::destroy(depthTex);
-    for (auto t : { rockTex, mountainTex, grassTex, waterTex, moonTex, starTex, macroTex, screeTex, slabTex, gravelTex }) if (bgfx::isValid(t)) bgfx::destroy(t);
+    for (auto t : { rockTex, mountainTex, grassTex, waterTex, moonTex, starTex, macroTex, screeTex, slabTex, gravelTex, foamTex }) if (bgfx::isValid(t)) bgfx::destroy(t);
     if (bgfx::isValid(shadowFb)) bgfx::destroy(shadowFb);   // zerstört auch die Schattentextur
     renderer.shutdown();
     window.shutdown();

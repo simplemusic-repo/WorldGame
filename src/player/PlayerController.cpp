@@ -4,6 +4,8 @@
 #include "world/WorldData.h"
 #include "terrain/DetailPatch.h"
 #include "vegetation/Rocks.h"
+#include <cstdlib>
+#include <cstring>
 
 namespace { constexpr float kRockStand = 0.68f; }   // cos(~47°): steiler = nicht begehbar
 
@@ -78,7 +80,11 @@ void PlayerController::update(Window& win, f32 dt, WorldData& world, const World
     if (len > 1.f) move /= len;
     // Gehen ein/aus (wie in WoW mit „/“; auch Num-/ und die Taste rechts neben „.“)
     if (win.keyPressed(SDL_SCANCODE_SLASH) || win.keyPressed(SDL_SCANCODE_KP_DIVIDE)) m_walkMode = !m_walkMode;
-    const bool sprint = win.keyDown(SDL_SCANCODE_LSHIFT) || win.keyDown(SDL_SCANCODE_RSHIFT);
+    // Test (WG_AUTOWALK=walk|run|sprint): läuft von allein, für Bildvergleiche
+    static const char* autoWalk = std::getenv("WG_AUTOWALK");
+    if (autoWalk) { m_autoRun = true; m_walkMode = std::strcmp(autoWalk, "walk") == 0; }
+    const bool sprint = win.keyDown(SDL_SCANCODE_LSHIFT) || win.keyDown(SDL_SCANCODE_RSHIFT)
+                     || (autoWalk && std::strcmp(autoWalk, "sprint") == 0);
     const f32 speed = sprint ? runSpeed * sprintScale : (m_walkMode ? walkSpeed : runSpeed);
     const glm::vec3 before = m_pos;
     m_pos += move * speed * dt;
@@ -144,9 +150,12 @@ void PlayerController::update(Window& win, f32 dt, WorldData& world, const World
 
 void PlayerController::applyCamera(Camera& cam, WorldData& world, const WorldOrigin& origin) const {
     const glm::vec3 target = m_pos + glm::vec3(0.f, 0.75f, 0.f);
-    const glm::vec3 look(std::sin(m_camYaw) * std::cos(m_camPitch),
+    // Test (WG_CAMSIDE=1): Kamera seitlich, um Animationen zu prüfen
+    static const f32 side = std::getenv("WG_CAMSIDE") ? 1.5708f : 0.f;
+    const f32 yaw = m_camYaw + side;
+    const glm::vec3 look(std::sin(yaw) * std::cos(m_camPitch),
                          -std::sin(m_camPitch),
-                         std::cos(m_camYaw) * std::cos(m_camPitch));
+                         std::cos(yaw) * std::cos(m_camPitch));
     // Kamera nie durch den Berg: entlang der Sichtlinie prüfen und bei
     // Bedarf näher an die Figur heranrücken
     f32 dist = m_camDist;

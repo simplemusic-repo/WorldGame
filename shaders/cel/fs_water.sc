@@ -22,7 +22,8 @@ uniform vec4 u_holeRect;
 uniform vec4 u_time;
 uniform vec4 u_skyZenith;
 SAMPLER2D(s_waterTex, 5);   // gemalte Wasseroberfläche
-SAMPLER2D(s_depthTex, 6);   // Meerestiefe (Wurzel-Code), je Bildpunkt
+SAMPLER2D(s_depthTex, 6);
+SAMPLER2D(s_foamTex, 11);   // Schaumnetz für Uferwellen   // Meerestiefe (Wurzel-Code), je Bildpunkt
 uniform vec4 u_geo;         // Breite/Länge des Ursprungs, 1/(m je Grad) für Breite und Länge
 
 float hash12(vec2 p)
@@ -83,11 +84,19 @@ void main()
     // Wellenmuster entlang der Dreieckskanten versetzen (sichtbare Linien)
     vec2  flow = v_flow * (1.0 - seaW);
     float fsp  = length(flow);
+    // Jeder Durchgang bekommt einen zufälligen Versatz (aus seiner Nummer)
+    // → das Muster wiederholt sich nie, kein erkennbarer Loop
     float ph0  = fract(t * 0.2);
     float ph1  = fract(t * 0.2 + 0.5);
+    float c0   = floor(t * 0.2);
+    float c1   = floor(t * 0.2 + 0.5);
     float wb   = abs(2.0 * ph0 - 1.0);           // Gewicht Phase 1
-    vec2  o0   = -flow * ph0 * 5.0;
-    vec2  o1   = -flow * ph1 * 5.0 + vec2(37.0, 11.0);
+    float riv  = 1.0 - seaW;                     // Meer: keine Phasen (nichts springt)
+    vec2  r0   = vec2(hash12(vec2(c0, 3.7)), hash12(vec2(c0, 9.1))) * 400.0 * riv;
+    vec2  r1   = vec2(hash12(vec2(c1, 5.3)), hash12(vec2(c1, 1.9))) * 400.0 * riv;
+    vec2  o0   = -flow * ph0 * 5.0 + r0;
+    vec2  o1   = -flow * ph1 * 5.0 + vec2(37.0, 11.0) * riv + r1;
+    wb *= riv;                                   // Meer: nur eine, frei treibende Schicht
     float tw   = t * (1.0 - smoothstep(0.0, 0.6, fsp) * 0.7);   // Fluss: eigene Drift kleiner
 
     float e  = 0.6;
@@ -159,10 +168,23 @@ void main()
     float spark = smoothstep(0.55, 0.85, vnoise(p * 0.9 + vec2(t * 0.8, -t * 0.5)) * vnoise(p * 2.3 - vec2(t * 0.4, t * 0.9)) * 2.2);
     col += spec * (0.35 + 1.2 * spark) * u_lightColor.rgb;
 
-    // Schaum am Ufer, leicht unruhig
+    // ── Ufer: Wellen laufen an, Gischt als feines Netz (wie gemalt) ──
+    float dS   = max(v_info.x, 0.0);                         // Tiefe direkt am Ufer (fein)
+    float near = 1.0 - smoothstep(0.6, 3.0, dS);
+    // unregelmäßige Wellenzüge: Tempo und Form schwanken entlang der Küste
+    float sv   = vnoise(p * 0.045 + vec2(t * 0.02, 0.0));
+    float wave = fract(dS * 0.85 - t * (0.20 + 0.08 * sv) + vnoise(p * 0.11) * 0.9 + sv * 1.7);
+    float crest = smoothstep(0.70, 0.92, wave) * (1.0 - smoothstep(0.92, 1.0, wave));
+    // Schaumnetz, treibt mit den Wellen Richtung Strand und löst sich auf
+    vec2  fuv  = p * 0.21 + vec2(t * 0.013, -t * 0.009);
+    float lace = texture2D(s_foamTex, fuv).r * 0.65 + texture2D(s_foamTex, p * 0.37 - vec2(t * 0.02, t * 0.011)).r * 0.5;
     float wob  = vnoise(p * 0.5 + vec2(0.0, t * 0.15)) * 0.25;
-    float foam = 1.0 - smoothstep(0.08 + wob * 0.4, 0.35 + wob, depth);
-    col = mix(col, vec3(0.97, 0.99, 1.0), foam * 0.85);
+    float edge = 1.0 - smoothstep(0.04 + wob * 0.2, 0.22 + wob * 0.4, dS);   // Saum an der Wasserlinie
+    float foam = clamp(edge * (0.55 + 0.6 * lace) + crest * near * smoothstep(0.35, 0.8, lace), 0.0, 1.0);
+    // Sand schimmert im ganz Flachen durch: türkis, heller
+    col = mix(col, col * vec3(0.9, 1.08, 1.05) + vec3(0.03, 0.06, 0.05), near * 0.5);
+    col = mix(col, vec3(0.96, 0.99, 1.0), foam * 0.85);
+    depth = mix(depth, dS, near);
 
     // Durchsichtig im Flachen, deckend in der Tiefe
     float alpha = mix(0.30, 1.0, smoothstep(0.0, 10.0, depth));    // am Strand durchsichtig, tief deckend

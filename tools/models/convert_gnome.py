@@ -29,7 +29,8 @@ from PIL import Image
 # Knochen (Reihenfolge = Index im Spiel, siehe src/character/GnomeModel.h)
 BONES = ["pelvis", "spine", "head",
          "thighL", "shinL", "thighR", "shinR",
-         "upperArmL", "foreArmL", "upperArmR", "foreArmR"]
+         "upperArmL", "foreArmL", "upperArmR", "foreArmR",
+         "footL", "footR"]
 
 # Proportionen je Figur (Höhe = 1, x = links(+), y = oben, z = vorne)
 PRESETS = {
@@ -50,7 +51,9 @@ def segments(c):
     (shx, shy), (ex, ey), (hdx, hdy) = c["shoulder"], c["elbow"], c["hand"]
     for side, sx in (("L", 1), ("R", -1)):
         s["thigh" + side]    = [((hx * sx, hy - 0.01, 0), (hx * sx, ky + 0.01, 0))]
-        s["shin" + side]     = [((hx * sx, ky - 0.01, 0), (hx * sx, 0.03, 0)), ((hx * sx, 0.03, 0), (hx * sx, 0.03, 0.09))]
+        s["shin" + side]     = [((hx * sx, ky - 0.01, 0), (hx * sx, 0.075, 0))]
+        # Fuß: vom Knöchel über die Ferse bis zur Spitze (kippt mit dem Boden)
+        s["foot" + side]     = [((hx * sx, 0.045, -0.03), (hx * sx, 0.03, 0.10))]
         s["upperArm" + side] = [((shx * sx, shy, 0), ((ex - 0.005) * sx, ey + 0.01, 0))]
         s["foreArm" + side]  = [((ex * sx, ey - 0.01, 0), (hdx * sx, hdy, 0))]
     return s
@@ -60,7 +63,8 @@ def pivots(c):
     (shx, shy), (ex, ey) = c["shoulder"], c["elbow"]
     return [(0, (c["pelvis"][0] + c["pelvis"][1]) * 0.5 + 0.01, 0), (0, c["spine"][0] - 0.01, 0), (0, c["neck"], 0),
             (hx, hy, 0), (hx, ky, 0), (-hx, hy, 0), (-hx, ky, 0),
-            (shx, shy, 0), (ex, ey, 0), (-shx, shy, 0), (-ex, ey, 0)]
+            (shx, shy, 0), (ex, ey, 0), (-shx, shy, 0), (-ex, ey, 0),
+            (hx, 0.06, 0), (-hx, 0.06, 0)]
 
 def seg_dist(P, a, b):
     a, b = np.array(a, float), np.array(b, float)
@@ -108,7 +112,7 @@ def main(src, outdir, mid="gnome"):
     segs = segments(cfg)
     D = np.stack([np.min([seg_dist(P, a, b) for a, b in segs[name]], axis=0) for name in BONES], 1)
     # Seiten nie vermischen: linke Gliedmaßen nur für x > -0.02 usw.
-    side = np.array([0, 0, 0, 1, 1, -1, -1, 1, 1, -1, -1])
+    side = np.array([0, 0, 0, 1, 1, -1, -1, 1, 1, -1, -1, 1, -1])
     for k, sgn in enumerate(side):
         if sgn: D[sgn * P[:, 0] < -0.015, k] = 1e3
     # Rumpf-Flanken unter den Achseln gehören zum Oberkörper, nie zum Arm

@@ -122,7 +122,11 @@ def extract(path, hip_mean):
     M = 240
     ts = np.linspace(0, dur, M, endpoint=False)
     out = {k: np.zeros(M) for k in ['hipL', 'hipR', 'kneeL', 'kneeR', 'abdL', 'abdR', 'armL', 'armR',
-                                     'elbL', 'elbR', 'bob', 'twist', 'sway', 'lean']}
+                                     'elbL', 'elbR', 'footL', 'footR', 'bob', 'twist', 'sway', 'lean']}
+    def footPitch(W, R, S):   # Fuß (Knöchel → Ballen) gegen die Waagerechte, + = Spitze hoch, relativ zur Grundhaltung
+        f = W['ball_' + S][1] - W['foot_' + S][1]
+        b = R['ball_' + S][1] - R['foot_' + S][1]
+        return np.degrees(np.arctan2(f[1], f[2])) - np.degrees(np.arctan2(b[1], b[2]))
     P0 = rest['pelvis'][0]
     for i, t in enumerate(ts):
         W = world(t)
@@ -142,6 +146,7 @@ def extract(path, hip_mean):
             Sb = W['spine_03'][0] @ rest['spine_03'][0].T
             out['arm' + s][i] = -angle_in(ua, Sb @ fw, Sb @ up)          # + = nach hinten
             out['elb' + s][i] = np.degrees(np.arccos(np.clip(np.dot(ua, fa), -1, 1)))
+            out['foot' + s][i] = footPitch(W, rest, S)
         out['bob'][i] = np.dot(W['pelvis'][1], up) / legLen
         # Becken: Drehung um die Hochachse und seitliches Kippen
         out['twist'][i] = np.degrees(np.arctan2(np.dot(bf, lt), np.dot(bf, fw)))
@@ -157,7 +162,7 @@ def extract(path, hip_mean):
     roll = lambda a, k: np.roll(a, -k)
     h = M // 2
     res = {}
-    for key in ['hip', 'knee', 'abd', 'arm', 'elb']:
+    for key in ['hip', 'knee', 'abd', 'arm', 'elb', 'foot']:
         L = roll(out[key + 'L'], k0); R = roll(out[key + 'R'], k0 + h)
         res[key] = (L + R) / 2
     for key in ['bob', 'twist', 'sway', 'lean']:
@@ -183,7 +188,7 @@ def extract_jump(path, M=24):
     rest = world(0.0, bind=True)
     up = np.array([0., 1., 0.]); fw = np.array([0., 0., 1.]); lt = np.array([1., 0., 0.])
     keys = ['hipL', 'hipR', 'kneeL', 'kneeR', 'abdL', 'abdR', 'armL', 'armR', 'armAbdL', 'armAbdR',
-            'elbL', 'elbR', 'lean']
+            'elbL', 'elbR', 'footL', 'footR', 'lean']
     out = {k: np.zeros(M) for k in keys}
     for i, t in enumerate(np.linspace(0, dur, M, endpoint=False)):
         W = world(t)
@@ -200,6 +205,8 @@ def extract_jump(path, M=24):
             out['arm' + s][i] = -np.degrees(np.arcsin(np.clip(np.dot(ua, Sb @ fw), -1, 1)))
             out['armAbd' + s][i] = angle_in(ua, Sb @ side, Sb @ up)
             out['elb' + s][i] = np.degrees(np.arccos(np.clip(np.dot(ua, fa), -1, 1)))
+            f = W['ball_' + S][1] - W['foot_' + S][1]; b = rest['ball_' + S][1] - rest['foot_' + S][1]
+            out['foot' + s][i] = np.degrees(np.arctan2(f[1], f[2])) - np.degrees(np.arctan2(b[1], b[2]))
         sp = W['neck_01'][1] - W['spine_01'][1]; sp /= np.linalg.norm(sp)
         out['lean'][i] = np.degrees(np.arctan2(np.dot(sp, fw), np.dot(sp, up)))
     return dur, out
@@ -217,7 +224,7 @@ def main():
         dur, r = extract(path, hm)
         print('// %s: Zyklus %.3f s' % (nm, dur))
         print('constexpr float k%sDuration = %.4ff;' % (nm, dur))
-        for key in ['hip', 'knee', 'abd', 'arm', 'elb', 'bob', 'twist', 'sway', 'lean']:
+        for key in ['hip', 'knee', 'abd', 'arm', 'elb', 'foot', 'bob', 'twist', 'sway', 'lean']:
             fmt = '%.4ff' if key == 'bob' else '%.2ff'
             vals = ', '.join(fmt % v for v in r[key])
             print('constexpr float k%s_%s[kN] = { %s };' % (nm, key, vals))

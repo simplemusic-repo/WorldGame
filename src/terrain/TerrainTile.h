@@ -98,6 +98,8 @@ f32 cellHeightAt(WorldData& world, f64 lat, f64 lon, bool* water = nullptr);
 // Weiche Höhe an einer gebrochenen Zellkoordinate (Catmull-Rom)
 f32 smoothCellHeight(WorldData& world, f64 fr, f64 fc);
 
+// Ufer-Kennung für den Gelände-Shader (Alpha-Byte): 0.5 + Tiefe/4 m
+u32 shoreAlpha(f32 depthM);
 f32 waterLevelAt(WorldData& world, f64 lat, f64 lon);
 
 // Vegetation am Ort (nächster Rasterpunkt; ohne Vegetationsdaten aus dem Klima abgeleitet)
@@ -125,6 +127,8 @@ public:
     [[nodiscard]] TileKey key()   const { return m_key; }
     [[nodiscard]] bgfx::VertexBufferHandle vbh() const { return m_vbh; }
     [[nodiscard]] bgfx::VertexBufferHandle waterVbh() const { return m_waterVbh; }
+    // Umriss (für das Weglassen außerhalb des Bildes)
+    glm::vec3 boundsMin{ 0.f }, boundsMax{ 0.f };
 
     static bgfx::IndexBufferHandle sharedIndexBuffer();
     static void destroyShared();

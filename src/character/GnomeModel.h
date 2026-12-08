@@ -21,7 +21,7 @@ namespace wg {
 class GnomeModel {
 public:
     enum Bone : u8 { Pelvis, Spine, Head, ThighL, ShinL, ThighR, ShinR,
-                     UpperArmL, ForeArmL, UpperArmR, ForeArmR, BoneCount };
+                     UpperArmL, ForeArmL, UpperArmR, ForeArmR, FootL, FootR, BoneCount };
 
     ~GnomeModel();
     // id = Dateiname der Figur (z. B. "gnome", "gnomin")
@@ -78,6 +78,8 @@ private:
     f32 m_jumpT = 0.f;      // Zeit seit dem Absprung (Sprung-Animation)
     // inverse Kinematik (Modelleinheiten, weich nachgeführt)
     f32 m_ikPelvis = 0.f, m_ikRaiseL = 0.f, m_ikRaiseR = 0.f;
+    // Bodenneigung unter jedem Fuß (Bogenmaß; Pitch + = Spitze bergauf, Roll + = außen höher)
+    f32 m_gPitchL = 0.f, m_gPitchR = 0.f, m_gRollL = 0.f, m_gRollR = 0.f;
     glm::vec3 m_groundNormal{ 0.f, 1.f, 0.f };
 };
 

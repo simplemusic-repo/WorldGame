@@ -241,9 +241,10 @@ void DetailPatch::update(const glm::vec3& focus, WorldData& world, const WorldOr
                 w.depth = std::max((ly - h[k]) / o.heightScale, 0.f);
                 anyWater |= ly > h[k];
             }
-            // Grund unter Wasser → im Shader als Seegrund (Sand) färben
-            const bool under = level != kNoWater && level * o.heightScale > h[k];
-            verts[k].abgr = (verts[k].abgr & 0x00FFFFFFu) | (under ? 0xFF000000u : 0u);
+            // Alpha = 0.5 + Tiefe/4 m: der Shader färbt Seegrund/nassen Sand
+            // entlang der echten (weichen) Uferlinie statt dreieckig
+            verts[k].abgr = (verts[k].abgr & 0x00FFFFFFu) | (level == kNoWater ? 0u
+                          : shoreAlpha((level * o.heightScale - h[k]) / o.heightScale));
         }
     // Punkte ohne Wasser: immer unter dem benachbarten Spiegel und unter dem
     // Land verstecken → keine hellen Splitter/Linien am Hang
@@ -263,6 +264,8 @@ void DetailPatch::update(const glm::vec3& focus, WorldData& world, const WorldOr
                         if (has[n]) nearL = std::min(nearL, wv[n].y);
                     }
                 wv[k].y = std::min(h[k], nearL) - 25.f;
+                if (nearL < 1e29f)   // Land neben Wasser: Höhe über dem Nachbarspiegel
+                    verts[k].abgr = (verts[k].abgr & 0x00FFFFFFu) | shoreAlpha((nearL - h[k]) / o.heightScale);
             }
     }
     if (bgfx::isValid(m_vbh)) bgfx::destroy(m_vbh);

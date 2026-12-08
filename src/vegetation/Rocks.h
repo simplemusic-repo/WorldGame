@@ -53,7 +53,8 @@ public:
         // Oberkante an Weltpunkt (x,z); false = nicht über dem Stein
         bool top(f32 x, f32 z, f32& y, glm::vec3& n) const;
     };
-    void draw(bgfx::ViewId view, bgfx::ProgramHandle program) const;
+    // cull = nur, was im Kamerabild liegt (für den Schatten aus)
+    void draw(bgfx::ViewId view, bgfx::ProgramHandle program, bool cull = true) const;
 
     // Ausblenden: Beginn/Ende (m)
     static constexpr f32 fadeStart() { return kRadius * kChunk - 50.f; }
@@ -64,6 +65,7 @@ private:
         bgfx::VertexBufferHandle vb = BGFX_INVALID_HANDLE;
         bgfx::IndexBufferHandle  ib = BGFX_INVALID_HANDLE;
         std::vector<Collider> colliders;
+        glm::vec3 mn{ 0.f }, mx{ 0.f };   // Umriss (Weglassen außerhalb des Bildes)
     };
     static i64 key(i32 cx, i32 cz) { return ((i64)cx << 32) ^ (u32)cz; }
     Chunk build(i32 cx, i32 cz, WorldData& world, const WorldOrigin& origin) const;

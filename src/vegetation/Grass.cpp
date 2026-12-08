@@ -1,5 +1,6 @@
 #include "renderer/Shaders.h"
 #include "Grass.h"
+#include "renderer/Frustum.h"
 #include "terrain/DetailPatch.h"
 #include "world/WorldData.h"
 
@@ -220,6 +221,8 @@ GrassField::Chunk GrassField::build(i32 cx, i32 cz, i32 lod, WorldData& world, c
         }
     }
     if (ch.blades == 0) return ch;
+    ch.mn = glm::vec3(x0, 1e30f, z0); ch.mx = glm::vec3(x0 + kChunk, -1e30f, z0 + kChunk);
+    for (f32 hh : hgrid) { ch.mn.y = std::min(ch.mn.y, hh); ch.mx.y = std::max(ch.mx.y, hh + 1.5f); }
     ch.vb = bgfx::createVertexBuffer(bgfx::copy(v.data(), (u32)(v.size() * sizeof(GrassVertex))),
                                      GrassVertex::layout);
     ch.ib = bgfx::createIndexBuffer(bgfx::copy(idx.data(), (u32)(idx.size() * sizeof(u32))), BGFX_BUFFER_INDEX32);
@@ -261,6 +264,7 @@ void GrassField::update(const glm::vec3& focus, WorldData& world, const WorldOri
 void GrassField::draw(bgfx::ViewId view, bgfx::ProgramHandle program) const {
     for (const auto& [k, c] : m_chunks) {
         if (!bgfx::isValid(c.vb)) continue;
+        if (!cullFrustum().visible(c.mn, c.mx, 1.f)) continue;   // nicht im Bild
         bgfx::setVertexBuffer(0, c.vb);
         bgfx::setIndexBuffer(c.ib);
         bgfx::setState(BGFX_STATE_WRITE_RGB | BGFX_STATE_WRITE_A | BGFX_STATE_WRITE_Z

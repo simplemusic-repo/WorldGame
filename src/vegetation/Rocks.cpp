@@ -1,5 +1,6 @@
 #include "renderer/Shaders.h"
 #include "Rocks.h"
+#include "renderer/Frustum.h"
 #include "terrain/DetailPatch.h"
 #include "world/WorldData.h"
 
@@ -125,8 +126,11 @@ RockField::Collider addRock(std::vector<RockVertex>& v, std::vector<u16>& idx, R
             const u32 packed = (pack(c) & 0x00FFFFFFu) | (((moss > 0.5f ? 128u : 0u) | sizeQ) << 24);
             v.push_back({ p.x, p.y, p.z, n.x, n.y, n.z, packed, center.x, gy, center.z });
         }
+    // Teile tief unter der Oberfläche gar nicht erst zeichnen
+    auto buried = [&](int r, int s2) { const glm::vec3& p = pts[r * (S + 1) + s2]; return p.y < groundAt(p) - 0.25f; };
     for (int r = 0; r < R; ++r)
         for (int s = 0; s < S; ++s) {
+            if (buried(r, s) && buried(r, s + 1) && buried(r + 1, s) && buried(r + 1, s + 1)) continue;
             const u16 a = (u16)(b0 + r * (S + 1) + s), b = (u16)(a + S + 1);
             idx.insert(idx.end(), { a, (u16)(a + 1), b, (u16)(a + 1), (u16)(b + 1), b });
         }
@@ -223,6 +227,8 @@ RockField::Chunk RockField::build(i32 cx, i32 cz, WorldData& world, const WorldO
         }
     }
     if (idx.empty()) return ch;
+    ch.mn = glm::vec3(1e30f); ch.mx = glm::vec3(-1e30f);
+    for (const auto& rv : v) { ch.mn = glm::min(ch.mn, glm::vec3(rv.x, rv.y, rv.z)); ch.mx = glm::max(ch.mx, glm::vec3(rv.x, rv.y, rv.z)); }
     ch.vb = bgfx::createVertexBuffer(bgfx::copy(v.data(), (u32)(v.size() * sizeof(RockVertex))),
                                      RockVertex::layout);
     ch.ib = bgfx::createIndexBuffer(bgfx::copy(idx.data(), (u32)(idx.size() * sizeof(u16))));
@@ -300,9 +306,10 @@ bool RockField::surfaceAt(f32 x, f32 z, f32 pad, f32& top, glm::vec3* normal) co
     return hit;
 }
 
-void RockField::draw(bgfx::ViewId view, bgfx::ProgramHandle program) const {
+void RockField::draw(bgfx::ViewId view, bgfx::ProgramHandle program, bool cull) const {
     for (const auto& [k, c] : m_chunks) {
         if (!bgfx::isValid(c.vb)) continue;
+        if (cull && !cullFrustum().visible(c.mn, c.mx, 1.f)) continue;   // nicht im Bild
         bgfx::setVertexBuffer(0, c.vb);
         bgfx::setIndexBuffer(c.ib);
         bgfx::setState(BGFX_STATE_WRITE_RGB | BGFX_STATE_WRITE_A | BGFX_STATE_WRITE_Z

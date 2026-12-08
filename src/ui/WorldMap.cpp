@@ -31,9 +31,11 @@ u32 rgba(glm::vec3 c) {
     return 0xFF000000u | b(c.b) << 16 | b(c.g) << 8 | b(c.r);
 }
 
-// Zeilen auf alle Rechenkerne verteilen (Karte malt dadurch um ein Vielfaches schneller)
+// Zeilen auf mehrere Rechenkerne verteilen. Karte offen: alle Kerne (schnell);
+// Karte zu (Vorausberechnen im Hintergrund): nur zwei → der Rechner bleibt frei
+std::atomic<u32> g_mapThreads{ 2 };
 void parallelRows(u32 h, const std::function<void(u32)>& fn) {
-    const u32 n = std::clamp(std::thread::hardware_concurrency(), 1u, 16u);
+    const u32 n = std::clamp(std::min(std::thread::hardware_concurrency(), g_mapThreads.load()), 1u, 16u);
     std::atomic<u32> next{ 0 };
     std::vector<std::thread> th;
     for (u32 t = 1; t < n; ++t)
@@ -325,8 +327,12 @@ void WorldMap::serviceTiles(f32 dt) {
         m_tiles[key] = t;
     }
     for (auto& [k, t] : m_tiles) t.fade = std::min(t.fade + dt / 0.25f, 1.f);
-    // nächste fehlende Kachel malen (alle Rechenkerne malen eine Kachel)
-    if (!m_tileJob.valid() && worldReady()) {
+    // nächste fehlende Kachel malen. Offen: alle Kerne, sofort. Zu: zwei Kerne,
+    // höchstens 2 Kacheln pro Sekunde (Spiel und Rechner bleiben flüssig)
+    g_mapThreads = m_open ? std::max(2u, std::thread::hardware_concurrency() - 1u) : 2u;
+    m_idleTile += dt;
+    if (!m_tileJob.valid() && worldReady() && (m_open || m_idleTile > 0.5f)) {
+        m_idleTile = 0.f;
         for (u64 k : m_wanted) {
             if (m_tiles.count(k)) { m_tiles[k].lastUse = m_frame; continue; }
             const int L = (int)(k >> 56);

@@ -1,5 +1,6 @@
 #include "renderer/Shaders.h"
 #include "TileManager.h"
+#include "renderer/Frustum.h"
 #include "world/WorldData.h"
 #include "core/Log.h"
 
@@ -121,6 +122,7 @@ void TileManager::drawAll(bgfx::ProgramHandle program, bgfx::ViewId view) {
                     | BGFX_STATE_DEPTH_TEST_LESS | BGFX_STATE_MSAA;
     for (auto& [key, tile] : m_tiles) {
         if (!tile->uploaded()) continue;
+        if (!cullFrustum().visible(tile->boundsMin, tile->boundsMax, 50.f)) continue;   // nicht im Bild
         bgfx::setVertexBuffer(0, tile->vbh());
         bgfx::setIndexBuffer(ibh);
         bgfx::setState(state);
@@ -140,6 +142,7 @@ void TileManager::drawNear(bgfx::ProgramHandle program, bgfx::ViewId view, f64 c
         for (i32 dx = -1; dx <= 1; ++dx) {
             auto it = m_tiles.find(TileKey{ cy + dy, cx + dx });
             if (it == m_tiles.end() || !it->second->uploaded()) continue;
+            if (!cullFrustum().visible(it->second->boundsMin, it->second->boundsMax, 50.f)) continue;
             bgfx::setVertexBuffer(0, it->second->vbh());
             bgfx::setIndexBuffer(ibh);
             bgfx::setState(state);
@@ -157,6 +160,7 @@ void TileManager::drawWaterAll(bgfx::ProgramHandle program, bgfx::ViewId view) {
     const bgfx::IndexBufferHandle ibh = TerrainTile::sharedIndexBuffer();
     for (auto& [key, tile] : m_tiles) {
         if (!tile->uploaded() || !bgfx::isValid(tile->waterVbh())) continue;
+        if (!cullFrustum().visible(tile->boundsMin, tile->boundsMax, 50.f)) continue;
         bgfx::setVertexBuffer(0, tile->waterVbh());
         bgfx::setIndexBuffer(ibh);
         bgfx::setState(kWaterState);
@@ -174,6 +178,7 @@ void TileManager::drawWaterNear(bgfx::ProgramHandle program, bgfx::ViewId view, 
         for (i32 dx = -1; dx <= 1; ++dx) {
             auto it = m_tiles.find(TileKey{ cy + dy, cx + dx });
             if (it == m_tiles.end() || !it->second->uploaded() || !bgfx::isValid(it->second->waterVbh())) continue;
+            if (!cullFrustum().visible(it->second->boundsMin, it->second->boundsMax, 50.f)) continue;
             bgfx::setVertexBuffer(0, it->second->waterVbh());
             bgfx::setIndexBuffer(ibh);
             bgfx::setState(kWaterState);
