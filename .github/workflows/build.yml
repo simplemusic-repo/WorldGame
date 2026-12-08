@@ -21,33 +21,44 @@ jobs:
       - name: Cache CMake dependencies
         uses: actions/cache@v4
         with:
-          path: |
-            build/windows/_deps
-            ~/.cmake
+          path: build/windows/_deps
           key: windows-deps-${{ hashFiles('CMakeLists.txt') }}
           restore-keys: windows-deps-
 
+      - name: Setup MSVC + Ninja
+        uses: ilammy/msvc-dev-cmd@v1
+
       - name: Configure
-        shell: cmd
         run: |
-          call "C:\Program Files\Microsoft Visual Studio\2022\Enterprise\VC\Auxiliary\Build\vcvars64.bat" 2>nul || ^
-          call "C:\Program Files\Microsoft Visual Studio\2026\Enterprise\VC\Auxiliary\Build\vcvars64.bat" 2>nul || ^
-          call "C:\Program Files\Microsoft Visual Studio\2022\Community\VC\Auxiliary\Build\vcvars64.bat" 2>nul
+          cmake --preset windows-release -DFETCHCONTENT_UPDATES_DISCONNECTED=ON
+
+      - name: Patch bgfx version.h (shallow clone fix)
+        shell: pwsh
+        run: |
+          $paths = @(
+            "build/windows/_deps/bgfx-src/bgfx/src",
+            "build/windows/_deps/bgfx-src/src"
+          )
+          foreach ($p in $paths) {
+            if (!(Test-Path "$p/version.h")) {
+              New-Item -ItemType Directory -Force -Path $p | Out-Null
+              Set-Content "$p/version.h" "#define BGFX_REV_NUMBER 0`n#define BGFX_REV_SHA1 `"shallow`"`n"
+              Write-Host "Created version.h in $p"
+            }
+          }
+
+      - name: Configure (with version.h in place)
+        run: |
           cmake --preset windows-release -DFETCHCONTENT_UPDATES_DISCONNECTED=ON
 
       - name: Build
-        shell: cmd
-        run: |
-          call "C:\Program Files\Microsoft Visual Studio\2022\Enterprise\VC\Auxiliary\Build\vcvars64.bat" 2>nul || ^
-          call "C:\Program Files\Microsoft Visual Studio\2026\Enterprise\VC\Auxiliary\Build\vcvars64.bat" 2>nul || ^
-          call "C:\Program Files\Microsoft Visual Studio\2022\Community\VC\Auxiliary\Build\vcvars64.bat" 2>nul
-          cmake --build --preset windows-release --parallel
+        run: cmake --build --preset windows-release --parallel
 
       - name: Upload artifact
         uses: actions/upload-artifact@v4
         with:
           name: WorldGame-Windows
-          path: build/windows/bin/Release/WorldGame.exe
+          path: build/windows/bin/WorldGame.exe
           retention-days: 30
 
   # ─────────────────────────────────────────────
@@ -64,16 +75,29 @@ jobs:
       - name: Cache CMake dependencies
         uses: actions/cache@v4
         with:
-          path: |
-            build/macos/_deps
-            ~/.cmake
+          path: build/macos/_deps
           key: macos-deps-${{ hashFiles('CMakeLists.txt') }}
           restore-keys: macos-deps-
 
-      - name: Configure
+      - name: Configure (first pass — fetches bgfx)
         run: |
-          cmake --preset macos-release \
-            -DFETCHCONTENT_UPDATES_DISCONNECTED=ON
+          cmake --preset macos-release -DFETCHCONTENT_UPDATES_DISCONNECTED=ON || true
+
+      - name: Patch bgfx version.h (shallow clone fix)
+        run: |
+          for d in \
+            "build/macos/_deps/bgfx-src/bgfx/src" \
+            "build/macos/_deps/bgfx-src/src"; do
+            mkdir -p "$d"
+            if [ ! -f "$d/version.h" ]; then
+              printf '#define BGFX_REV_NUMBER 0\n#define BGFX_REV_SHA1 "shallow"\n' > "$d/version.h"
+              echo "Created version.h in $d"
+            fi
+          done
+
+      - name: Configure (second pass — with version.h)
+        run: |
+          cmake --preset macos-release -DFETCHCONTENT_UPDATES_DISCONNECTED=ON
 
       - name: Build
         run: cmake --build --preset macos-release --parallel
@@ -115,16 +139,29 @@ jobs:
       - name: Cache CMake dependencies
         uses: actions/cache@v4
         with:
-          path: |
-            build/linux/_deps
-            ~/.cmake
+          path: build/linux/_deps
           key: linux-deps-${{ hashFiles('CMakeLists.txt') }}
           restore-keys: linux-deps-
 
-      - name: Configure
+      - name: Configure (first pass — fetches bgfx)
         run: |
-          cmake --preset linux-release \
-            -DFETCHCONTENT_UPDATES_DISCONNECTED=ON
+          cmake --preset linux-release -DFETCHCONTENT_UPDATES_DISCONNECTED=ON || true
+
+      - name: Patch bgfx version.h (shallow clone fix)
+        run: |
+          for d in \
+            "build/linux/_deps/bgfx-src/bgfx/src" \
+            "build/linux/_deps/bgfx-src/src"; do
+            mkdir -p "$d"
+            if [ ! -f "$d/version.h" ]; then
+              printf '#define BGFX_REV_NUMBER 0\n#define BGFX_REV_SHA1 "shallow"\n' > "$d/version.h"
+              echo "Created version.h in $d"
+            fi
+          done
+
+      - name: Configure (second pass — with version.h)
+        run: |
+          cmake --preset linux-release -DFETCHCONTENT_UPDATES_DISCONNECTED=ON
 
       - name: Build
         run: cmake --build --preset linux-release --parallel

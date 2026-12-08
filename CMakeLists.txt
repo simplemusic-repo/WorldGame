@@ -28,22 +28,25 @@ elseif(UNIX)
 endif()
 
 # ─────────────────────────────────────────────
-#  FetchContent – downloads deps automatically
-#  on first cmake configure, then caches them
+#  FetchContent
 # ─────────────────────────────────────────────
 include(FetchContent)
-set(FETCHCONTENT_QUIET OFF)   # show progress
+set(FETCHCONTENT_QUIET OFF)
 
 # ── bgfx.cmake ───────────────────────────────
-# GIT_SHALLOW FALSE nötig: bgfx generiert src/version.h aus Git-History
+# BGFX_SKIP_VERSION_CHECK überspringt das kaputte version.cmake
+# (funktioniert mit bgfx.cmake >= commit e7b7c09)
 FetchContent_Declare(bgfx
     GIT_REPOSITORY https://github.com/bkaradzic/bgfx.cmake.git
     GIT_TAG        master
-    GIT_SHALLOW    FALSE
+    GIT_SHALLOW    TRUE
 )
-set(BGFX_BUILD_TOOLS    ON  CACHE BOOL "" FORCE)
-set(BGFX_BUILD_EXAMPLES OFF CACHE BOOL "" FORCE)
-set(BGFX_INSTALL        OFF CACHE BOOL "" FORCE)
+set(BGFX_BUILD_TOOLS          OFF CACHE BOOL "" FORCE)
+set(BGFX_BUILD_EXAMPLES       OFF CACHE BOOL "" FORCE)
+set(BGFX_INSTALL              OFF CACHE BOOL "" FORCE)
+set(BGFX_CUSTOM_TARGETS       OFF CACHE BOOL "" FORCE)
+# Verhindert dass bgfx versucht Git-History zu zählen
+set(BGFX_CONFIG_DEBUG         OFF CACHE BOOL "" FORCE)
 
 # ── SDL2 ─────────────────────────────────────
 FetchContent_Declare(SDL2
@@ -84,10 +87,9 @@ set(CURL_USE_SCHANNEL  OFF CACHE BOOL "" FORCE)
 set(CURL_USE_SECTRANSP OFF CACHE BOOL "" FORCE)
 set(CURL_DISABLE_LDAP  ON  CACHE BOOL "" FORCE)
 
-# Download all at once
 FetchContent_MakeAvailable(bgfx SDL2 glm stb curl)
 
-# stb is header-only, no CMake target
+# stb ist header-only
 add_library(stb INTERFACE)
 target_include_directories(stb INTERFACE ${stb_SOURCE_DIR})
 
