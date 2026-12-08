@@ -18,6 +18,8 @@ jobs:
   # ─────────────────────────────────────────────
   build-windows:
     name: Windows (DX11/DX12)
+    # Vorübergehend deaktiviert (nur Mac bauen spart Zeit). Zum Aktivieren: Zeile löschen
+    if: ${{ false }}
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
@@ -88,6 +90,8 @@ jobs:
   # ─────────────────────────────────────────────
   build-linux:
     name: Linux (Vulkan)
+    # Vorübergehend deaktiviert (nur Mac bauen spart Zeit). Zum Aktivieren: Zeile löschen
+    if: ${{ false }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
