@@ -65,7 +65,7 @@ RockField::Collider addRock(std::vector<RockVertex>& v, std::vector<u16>& idx, R
     const f32 yaw = rng.f() * 2.f * kPi;
     const f32 cy = std::cos(yaw), sy = std::sin(yaw);
     // Facetten: 11–15 Ebenen, gleichmäßig verteilt (Fibonacci) mit Zufall
-    constexpr int kMaxCuts = 15;
+    constexpr int kMaxCuts = RockField::kMaxCuts;
     const int cuts = 11 + (int)(rng.f() * 5.f);
     glm::vec3 cutN[kMaxCuts]; f32 cutD[kMaxCuts];
     const f32 rot0 = rng.f() * 6.2831853f;
@@ -132,7 +132,9 @@ RockField::Collider addRock(std::vector<RockVertex>& v, std::vector<u16>& idx, R
         }
     // Kollision: Ellipsoid etwas kleiner als die Hülle (Facetten schneiden ab)
     RockField::Collider cl;
-    cl.c = center; cl.r = scale * glm::vec3(0.88f, 0.86f, 0.88f); cl.cs = cy; cl.sn = sy;
+    cl.c = center; cl.r = scale; cl.cs = cy; cl.sn = sy;
+    cl.cuts = cuts;
+    for (int c = 0; c < cuts; ++c) cl.cut[c] = glm::vec4(cutN[c], cutD[c]);
     return cl;
 }
 
@@ -248,23 +250,51 @@ void RockField::update(const glm::vec3& focus, WorldData& world, const WorldOrig
             }
 }
 
-bool RockField::surfaceAt(f32 x, f32 z, f32 pad, f32& top) const {
+bool RockField::Collider::top(f32 x, f32 z, f32& y, glm::vec3& nOut) const {
+    const f32 ox = x - c.x, oz = z - c.z;
+    const f32 ux = (ox * cs + oz * sn) / r.x, uz = (-ox * sn + oz * cs) / r.z;
+    const f32 q = ux * ux + uz * uz;
+    if (q >= 1.f) return false;
+    f32 hi = std::sqrt(1.f - q), lo = -hi;
+    glm::vec3 an(ux, hi, uz);                     // Normale der obersten Begrenzung
+    for (int k = 0; k < cuts; ++k) {
+        const glm::vec4& p = cut[k];
+        const f32 rhs = p.w - p.x * ux - p.z * uz;
+        if (p.y > 1e-4f)       { const f32 t = rhs / p.y; if (t < hi) { hi = t; an = glm::vec3(p); } }
+        else if (p.y < -1e-4f) lo = std::max(lo, rhs / p.y);
+        else if (rhs < 0.f)    return false;
+    }
+    if (hi <= lo) return false;
+    // weiche Kanten des Meshs liegen minimal innerhalb der Facetten
+    y = c.y + hi * r.y - 0.02f * r.y;
+    // Normale in Weltkoordinaten (Skalierung, dann Drehung um y)
+    glm::vec3 nl(an.x / r.x, an.y / r.y, an.z / r.z);
+    nl = glm::normalize(nl);
+    nOut = glm::vec3(nl.x * cs - nl.z * sn, nl.y, nl.x * sn + nl.z * cs);
+    return true;
+}
+
+bool RockField::surfaceAt(f32 x, f32 z, f32 pad, f32& top, glm::vec3* normal) const {
     const i32 cx = (i32)std::floor(x / kChunk), cz = (i32)std::floor(z / kChunk);
     bool hit = false;
     top = -1e30f;
-    for (i32 dz = -1; dz <= 1; ++dz)
-        for (i32 dx = -1; dx <= 1; ++dx) {
+    for (i32 dz = -2; dz <= 2; ++dz)          // große Felsen ragen in Nachbarstücke
+        for (i32 dx = -2; dx <= 2; ++dx) {
             auto it = m_chunks.find(key(cx + dx, cz + dz));
             if (it == m_chunks.end()) continue;
             for (const Collider& c : it->second.colliders) {
                 if (c.r.y < 0.12f) continue;   // Kiesel: darüber läuft man einfach
-                const f32 ox = x - c.c.x, oz = z - c.c.z;
-                const f32 lx = ox * c.cs + oz * c.sn, lz = -ox * c.sn + oz * c.cs;
-                const f32 rx = c.r.x + pad, rz = c.r.z + pad;
-                const f32 d = (lx * lx) / (rx * rx) + (lz * lz) / (rz * rz);
-                if (d >= 1.f) continue;
-                const f32 t = c.c.y + c.r.y * std::sqrt(1.f - d);
-                if (t > top) { top = t; hit = true; }
+                const f32 rr = std::max(c.r.x, c.r.z) + pad;
+                if (std::abs(x - c.c.x) > rr || std::abs(z - c.c.z) > rr) continue;
+                // Mitte und (mit pad) ein Kreis von Punkten → Körperbreite
+                const int n = pad > 0.f ? 9 : 1;
+                for (int k = 0; k < n; ++k) {
+                    const f32 a = k * 0.785398f;
+                    const f32 sx = k == 0 ? x : x + std::cos(a) * pad, sz = k == 0 ? z : z + std::sin(a) * pad;
+                    f32 y; glm::vec3 nn;
+                    if (!c.top(sx, sz, y, nn)) continue;
+                    if (y > top) { top = y; hit = true; if (normal) *normal = nn; }
+                }
             }
         }
     return hit;

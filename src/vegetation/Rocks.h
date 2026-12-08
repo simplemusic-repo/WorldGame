@@ -40,10 +40,19 @@ public:
 
     void update(const glm::vec3& focus, WorldData& world, const WorldOrigin& origin);
 
-    // Oberkante eines Steins an (x,z); pad vergrößert die Grundfläche (Körperbreite)
-    bool surfaceAt(f32 x, f32 z, f32 pad, f32& top) const;
+    // Oberkante eines Steins an (x,z); pad vergrößert die Grundfläche (Körperbreite).
+    // normal (optional) = Flächennormale dort → zu steil zum Draufstehen?
+    bool surfaceAt(f32 x, f32 z, f32 pad, f32& top, glm::vec3* normal = nullptr) const;
 
-    struct Collider { glm::vec3 c, r; f32 cs = 1.f, sn = 0.f; };   // gedrehtes Ellipsoid
+    // genaue Form wie das Mesh: Kugel geschnitten von ebenen Facetten
+    // (Normale + Abstand in Einheitskoordinaten), gedreht um die Hochachse
+    static constexpr int kMaxCuts = 15;
+    struct Collider {
+        glm::vec3 c, r; f32 cs = 1.f, sn = 0.f;
+        glm::vec4 cut[kMaxCuts]; int cuts = 0;
+        // Oberkante an Weltpunkt (x,z); false = nicht über dem Stein
+        bool top(f32 x, f32 z, f32& y, glm::vec3& n) const;
+    };
     void draw(bgfx::ViewId view, bgfx::ProgramHandle program) const;
 
     // Ausblenden: Beginn/Ende (m)

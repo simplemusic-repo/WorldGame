@@ -5,6 +5,8 @@
 #include "terrain/DetailPatch.h"
 #include "vegetation/Rocks.h"
 
+namespace { constexpr float kRockStand = 0.68f; }   // cos(~47°): steiler = nicht begehbar
+
 #include <algorithm>
 #include <cmath>
 #include <glm/gtc/matrix_transform.hpp>
@@ -84,9 +86,11 @@ void PlayerController::update(Window& win, f32 dt, WorldData& world, const World
     // entlang), niedrige Kanten steigt man hinauf
     if (rocks) {
         constexpr f32 kBody = 0.22f, kStep = 0.4f;
+        // zu hoch – oder eine steile Felswand über den Füßen – versperrt den Weg
         auto blocked = [&](const glm::vec3& p) {
-            f32 top;
-            return rocks->surfaceAt(p.x, p.z, kBody, top) && top > m_pos.y + kStep;
+            f32 top; glm::vec3 n;
+            if (!rocks->surfaceAt(p.x, p.z, kBody, top, &n)) return false;
+            return top > m_pos.y + kStep || (top > m_pos.y + 0.12f && n.y < kRockStand);
         };
         if (blocked(m_pos)) {
             const glm::vec3 slideX(m_pos.x, m_pos.y, before.z), slideZ(before.x, m_pos.y, m_pos.z);
@@ -114,7 +118,18 @@ void PlayerController::update(Window& win, f32 dt, WorldData& world, const World
     f32 g = groundY(world, origin, m_pos, ground);
     if (rocks) {   // auf einem Stein stehen
         f32 top;
-        if (rocks->surfaceAt(m_pos.x, m_pos.z, 0.05f, top) && top > g && top <= m_pos.y + 0.45f) g = top;
+        glm::vec3 n;
+        if (rocks->surfaceAt(m_pos.x, m_pos.z, 0.05f, top, &n) && top > g && top <= m_pos.y + 0.45f) {
+            g = top;                                    // nie im Stein stecken
+            if (n.y < kRockStand) {                     // zu steil: man rutscht nach außen ab
+                const glm::vec2 out(n.x, n.z);
+                if (glm::length(out) > 1e-3f) {
+                    const f32 steep = std::clamp((kRockStand - n.y) / 0.4f + 0.5f, 0.5f, 1.5f);
+                    const glm::vec2 d = glm::normalize(out) * 4.5f * steep * dt;
+                    m_pos.x += d.x; m_pos.z += d.y;
+                }
+            }
+        }
     }
     m_groundY = g;
     // Im Wasser: Figur treibt mit dem Kopf über Wasser (vorerst statt Schwimmanimation)
