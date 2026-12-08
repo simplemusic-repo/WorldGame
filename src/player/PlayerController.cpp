@@ -68,9 +68,11 @@ void PlayerController::update(Window& win, f32 dt, WorldData& world, const World
     m_pos += move * speed * dt;
     m_speed = glm::length(move) * speed;
 
-    // Kamera folgt beim Laufen sanft hinter die Figur (wie in WoW)
-    if (m_speed > 0.1f && !lmb && !rmb)
-        m_camYaw += wrapAngle(m_heading - m_camYaw) * std::min(dt * 2.5f, 1.f);
+    // Kamera folgt beim Laufen und Drehen sanft hinter die Figur (wie in WoW);
+    // 5.0 = halb so viel Nachziehen wie zuvor (2.5)
+    const bool turning = !rmb && (a || d);
+    if ((m_speed > 0.1f || turning) && !lmb && !rmb)
+        m_camYaw += wrapAngle(m_heading - m_camYaw) * std::min(dt * 5.0f, 1.f);
     m_camYaw = wrapAngle(m_camYaw);
 
     // ── Springen + Boden ──────────────────────────────────────
