@@ -35,10 +35,11 @@ include(FetchContent)
 set(FETCHCONTENT_QUIET OFF)   # show progress
 
 # ── bgfx.cmake ───────────────────────────────
+# GIT_SHALLOW FALSE nötig: bgfx generiert src/version.h aus Git-History
 FetchContent_Declare(bgfx
     GIT_REPOSITORY https://github.com/bkaradzic/bgfx.cmake.git
     GIT_TAG        master
-    GIT_SHALLOW    TRUE
+    GIT_SHALLOW    FALSE
 )
 set(BGFX_BUILD_TOOLS    ON  CACHE BOOL "" FORCE)
 set(BGFX_BUILD_EXAMPLES OFF CACHE BOOL "" FORCE)

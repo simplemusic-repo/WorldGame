@@ -28,12 +28,20 @@ jobs:
           restore-keys: windows-deps-
 
       - name: Configure
+        shell: cmd
         run: |
-          cmake --preset windows-release `
-            -DFETCHCONTENT_UPDATES_DISCONNECTED=ON
+          call "C:\Program Files\Microsoft Visual Studio\2022\Enterprise\VC\Auxiliary\Build\vcvars64.bat" 2>nul || ^
+          call "C:\Program Files\Microsoft Visual Studio\2026\Enterprise\VC\Auxiliary\Build\vcvars64.bat" 2>nul || ^
+          call "C:\Program Files\Microsoft Visual Studio\2022\Community\VC\Auxiliary\Build\vcvars64.bat" 2>nul
+          cmake --preset windows-release -DFETCHCONTENT_UPDATES_DISCONNECTED=ON
 
       - name: Build
-        run: cmake --build --preset windows-release --parallel
+        shell: cmd
+        run: |
+          call "C:\Program Files\Microsoft Visual Studio\2022\Enterprise\VC\Auxiliary\Build\vcvars64.bat" 2>nul || ^
+          call "C:\Program Files\Microsoft Visual Studio\2026\Enterprise\VC\Auxiliary\Build\vcvars64.bat" 2>nul || ^
+          call "C:\Program Files\Microsoft Visual Studio\2022\Community\VC\Auxiliary\Build\vcvars64.bat" 2>nul
+          cmake --build --preset windows-release --parallel
 
       - name: Upload artifact
         uses: actions/upload-artifact@v4
