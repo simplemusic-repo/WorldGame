@@ -55,23 +55,48 @@ jobs:
     # Intel-Runner: Apple-Silicon-Runner haben oft lange Warteschlangen.
     # Gebaut wird trotzdem Universal (arm64 + x86_64), siehe CMakePresets.json
     runs-on: macos-15-intel
+    env:
+      CCACHE_DIR: ${{ github.workspace }}/.ccache
+      CCACHE_MAXSIZE: 3G
+      CCACHE_COMPRESS: "true"
     steps:
       - uses: actions/checkout@v4
 
-      - name: Install Ninja
-        run: brew install ninja || true
+      - name: Werkzeuge (Ninja, ccache)
+        run: brew install ninja ccache || true
 
-      - name: Cache CMake dependencies
+      # Quellcode der Bibliotheken (Download sparen)
+      - name: Cache Bibliotheks-Quellen
         uses: actions/cache@v4
         with:
-          path: build/macos/_deps
-          key: macos-deps-${{ hashFiles('CMakeLists.txt') }}
+          path: |
+            build/macos/_deps/*-src
+            build/macos/_deps/*-subbuild
+          key: macos-src-${{ hashFiles('CMakeLists.txt') }}
+          restore-keys: macos-src-
+
+      # Bereits kompilierte Dateien: unveränderte Bibliotheken
+      # (bgfx, Shader-Übersetzer, SDL, curl …) werden nicht neu gebaut
+      - name: Cache Kompilat (ccache)
+        uses: actions/cache@v4
+        with:
+          path: .ccache
+          key: macos-ccache-${{ github.run_id }}
+          restore-keys: macos-ccache-
 
       - name: Configure
-        run: cmake --preset macos-release
+        run: |
+          cmake --preset macos-release \
+            -DCMAKE_C_COMPILER_LAUNCHER=ccache \
+            -DCMAKE_CXX_COMPILER_LAUNCHER=ccache \
+            -DCMAKE_OBJC_COMPILER_LAUNCHER=ccache \
+            -DCMAKE_OBJCXX_COMPILER_LAUNCHER=ccache
 
       - name: Build
-        run: cmake --build --preset macos-release --parallel
+        run: |
+          ccache -z
+          cmake --build --preset macos-release --parallel
+          ccache -s
 
       - name: Upload artifact
         uses: actions/upload-artifact@v4
