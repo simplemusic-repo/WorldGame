@@ -31,20 +31,20 @@ struct Rng {
 
 // Gras je Vegetation: Halme pro m², mittlere Höhe (m)
 struct GrassStyle { f32 density, height; };
-GrassStyle styleFor(Vegetation v) {   // Büschel (je 3 Halme) pro m², mittlere Höhe (m)
+GrassStyle styleFor(Vegetation v) {   // Büschel (je 3 Halme) pro m², mittlere Höhe (m) – dicht wie in BotW
     switch (v) {
-        case Vegetation::Grassland:           return { 8.0f, 0.40f };
-        case Vegetation::Savanna:             return { 6.0f, 0.50f };
-        case Vegetation::Deciduous:           return { 5.5f, 0.30f };
-        case Vegetation::Mixed:               return { 4.5f, 0.28f };
-        case Vegetation::OpenWoodland:        return { 5.5f, 0.32f };
-        case Vegetation::Mediterranean:       return { 4.0f, 0.26f };
-        case Vegetation::TemperateRainforest: return { 4.5f, 0.34f };
-        case Vegetation::TropicalRainforest:  return { 3.5f, 0.40f };
-        case Vegetation::TropicalDryForest:   return { 4.0f, 0.34f };
-        case Vegetation::Conifer:             return { 2.2f, 0.20f };
-        case Vegetation::Tundra:              return { 3.5f, 0.12f };
-        case Vegetation::DryScrub:            return { 1.8f, 0.24f };
+        case Vegetation::Grassland:           return { 20.0f, 0.40f };
+        case Vegetation::Savanna:             return { 14.0f, 0.50f };
+        case Vegetation::Deciduous:           return { 13.0f, 0.30f };
+        case Vegetation::Mixed:               return { 11.0f, 0.28f };
+        case Vegetation::OpenWoodland:        return { 13.0f, 0.32f };
+        case Vegetation::Mediterranean:       return { 9.0f, 0.26f };
+        case Vegetation::TemperateRainforest: return { 11.0f, 0.34f };
+        case Vegetation::TropicalRainforest:  return { 9.0f, 0.40f };
+        case Vegetation::TropicalDryForest:   return { 10.0f, 0.34f };
+        case Vegetation::Conifer:             return { 5.0f, 0.20f };
+        case Vegetation::Tundra:              return { 8.0f, 0.12f };
+        case Vegetation::DryScrub:            return { 4.0f, 0.24f };
         case Vegetation::Desert:              return { 0.0f, 0.00f };   // Wüste: kein Gras, dafür Steine
         default:                              return { 0.0f, 0.00f };   // Wasser, Eis
     }
@@ -97,13 +97,28 @@ GrassField::Chunk GrassField::build(i32 cx, i32 cz, i32 lod, WorldData& world, c
     const u32 chunkSeed = (u32)(cx * 73856093) ^ (u32)(cz * 19349663) ^ 0x5bd1e995u;
     const i32 tries = (i32)(kChunk * kChunk * st.density * 1.3f);
 
+    // Bodenhöhe einmal auf einem feinen Raster (0,5 m) ausrechnen und dann
+    // nur noch interpolieren – viel schneller bei dichtem Gras
+    constexpr int G = 25;
+    const f32 gs = kChunk / (G - 1);
+    f32 hgrid[G * G];
+    for (int gz = 0; gz < G; ++gz)
+        for (int gx = 0; gx < G; ++gx)
+            hgrid[gz * G + gx] = detailedHeight(world, o, x0 + gx * gs, z0 + gz * gs, 1.f, nullptr);
+    auto heightAt = [&](f32 x, f32 z) {
+        const f32 fx = std::clamp((x - x0) / gs, 0.f, G - 1.001f), fz = std::clamp((z - z0) / gs, 0.f, G - 1.001f);
+        const int ix = (int)fx, iz = (int)fz;
+        const f32 tx = fx - ix, tz = fz - iz;
+        const f32 a = hgrid[iz * G + ix], b = hgrid[iz * G + ix + 1], c = hgrid[(iz + 1) * G + ix], d = hgrid[(iz + 1) * G + ix + 1];
+        return (a + (b - a) * tx) * (1.f - tz) + (c + (d - c) * tx) * tz;
+    };
+
     std::vector<GrassVertex> v;
-    std::vector<u16> idx;
+    std::vector<u32> idx;
     v.reserve((size_t)(tries * kLodDensity[lod]) * bladesPerClump * vertsPerBlade + 16);
     idx.reserve((size_t)(tries * kLodDensity[lod]) * bladesPerClump * 9 + 16);
 
     for (i32 n = 0; n < tries; ++n) {
-        if (v.size() + (size_t)(bladesPerClump * vertsPerBlade) >= 65535) break;
         Rng rng(chunkSeed ^ ((u32)n * 0x9E3779B1u + 0x7F4A7C15u));
         rng.next(); rng.next();
         const f32 x = x0 + rng.f() * kChunk, z = z0 + rng.f() * kChunk;
@@ -113,8 +128,7 @@ GrassField::Chunk GrassField::build(i32 cx, i32 cz, i32 lod, WorldData& world, c
         const f32 clump = groundDetail(x * 3.1 + 711.0, z * 3.1 - 413.0) / 8.f;   // ~0..1,5
         if (rng.f() > std::clamp(clump * 1.1f - 0.1f, 0.f, 1.f)) continue;
 
-        bool water = false;
-        const f32 y = detailedHeight(world, o, x, z, 1.f, &water);
+        const f32 y = heightAt(x, z);
         if (y / o.heightScale > snow) continue;
         if (waterY != kNoWater && y < waterY + 0.05f) continue;   // kein Gras unter Wasser
 
@@ -139,14 +153,13 @@ GrassField::Chunk GrassField::build(i32 cx, i32 cz, i32 lod, WorldData& world, c
                               side.x * sx * width + fwd.x * bend, h * t, side.y * sx * width + fwd.y * bend,
                               c, t, seed });
             };
-            const u16 i0 = (u16)v.size();
+            const u32 i0 = (u32)v.size();
             if (vertsPerBlade == 5) {
                 add(-1.f, 0.f); add(1.f, 0.f); add(-1.f, 0.5f); add(1.f, 0.5f); add(0.f, 1.f);
-                idx.insert(idx.end(), { i0, (u16)(i0 + 1), (u16)(i0 + 2), (u16)(i0 + 2), (u16)(i0 + 1), (u16)(i0 + 3),
-                                        (u16)(i0 + 2), (u16)(i0 + 3), (u16)(i0 + 4) });
+                idx.insert(idx.end(), { i0, i0 + 1, i0 + 2, i0 + 2, i0 + 1, i0 + 3, i0 + 2, i0 + 3, i0 + 4 });
             } else {
                 add(-1.f, 0.f); add(1.f, 0.f); add(0.f, 1.f);
-                idx.insert(idx.end(), { i0, (u16)(i0 + 1), (u16)(i0 + 2) });
+                idx.insert(idx.end(), { i0, i0 + 1, i0 + 2 });
             }
             ++ch.blades;
         }
@@ -154,7 +167,7 @@ GrassField::Chunk GrassField::build(i32 cx, i32 cz, i32 lod, WorldData& world, c
     if (ch.blades == 0) return ch;
     ch.vb = bgfx::createVertexBuffer(bgfx::copy(v.data(), (u32)(v.size() * sizeof(GrassVertex))),
                                      GrassVertex::layout);
-    ch.ib = bgfx::createIndexBuffer(bgfx::copy(idx.data(), (u32)(idx.size() * sizeof(u16))));
+    ch.ib = bgfx::createIndexBuffer(bgfx::copy(idx.data(), (u32)(idx.size() * sizeof(u32))), BGFX_BUFFER_INDEX32);
     return ch;
 }
 

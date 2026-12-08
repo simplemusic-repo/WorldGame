@@ -337,7 +337,8 @@ int main(int /*argc*/, char** /*argv*/) {
             // Strahl abtasten, Treffer per Halbierung verfeinern
             f32 t0 = 0.f, t = 0.f;
             bool hit = false;
-            for (f32 step = 1.f; t < 3000.f; t += step, step = std::min(step * 1.04f, 25.f)) {
+            // bis weit in die Landschaft (150 km); Schrittweite wächst mit der Entfernung
+            for (f32 step = 0.5f; t < 150000.f; t += step, step = std::max(0.5f, t * 0.004f)) {
                 const glm::vec3 p = ro + rd * t;
                 if (p.y <= standY(p.x, p.z)) { hit = true; break; }
                 t0 = t;
@@ -349,7 +350,7 @@ int main(int /*argc*/, char** /*argv*/) {
                     if (p.y <= standY(p.x, p.z)) t = tm; else t0 = tm;
                 }
                 const glm::vec3 p = ro + rd * t;
-                if (glm::length(glm::vec2(p.x, p.z)) < 3000.f && std::abs(p.x - player.position().x) < 350.f
+                if (std::abs(p.x - player.position().x) < 350.f
                     && std::abs(p.z - player.position().z) < 350.f) {
                     player.place({ p.x, standY(p.x, p.z), p.z }, player.heading());
                 } else {
@@ -370,7 +371,8 @@ int main(int /*argc*/, char** /*argv*/) {
             if (control) player.update(window, dt, world, origin);
             const f32 moving = control ? player.speed() : 0.f;
             gnome.update(dt, moving, player.airborne());
-            hero.update(dt, moving, player.runSpeed, player.airborne());
+            hero.update(dt, control ? player.fwdSpeed() : 0.f, control ? player.sideSpeed() : 0.f,
+                        player.runSpeed, player.airborne());
             player.applyCamera(camera, world, origin);
         } else if (!worldMap.isOpen() && !uiBlocks) {
             const bool fast = window.keyDown(SDL_SCANCODE_LSHIFT) || window.keyDown(SDL_SCANCODE_RSHIFT);

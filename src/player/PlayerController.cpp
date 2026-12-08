@@ -93,7 +93,10 @@ void PlayerController::update(Window& win, f32 dt, WorldData& world, const World
             else { m_pos.x = before.x; m_pos.z = before.z; }
         }
     }
-    m_speed = glm::length(glm::vec2(m_pos.x - before.x, m_pos.z - before.z)) / std::max(dt, 1e-4f);
+    const glm::vec3 vel = (m_pos - before) / std::max(dt, 1e-4f);
+    m_speed     = glm::length(glm::vec2(vel.x, vel.z));
+    m_fwdSpeed  = glm::dot(vel, fwd);
+    m_sideSpeed = glm::dot(vel, left);
 
     // Kamera folgt beim Laufen und Drehen sanft hinter die Figur (wie in WoW);
     // 5.0 = halb so viel Nachziehen wie zuvor (2.5)

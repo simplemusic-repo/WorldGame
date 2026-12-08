@@ -40,6 +40,8 @@ public:
     [[nodiscard]] glm::mat4 worldMatrix() const;
     [[nodiscard]] glm::vec3 position() const { return m_pos; }
     [[nodiscard]] f32  speed()    const { return m_speed; }
+    [[nodiscard]] f32  fwdSpeed() const { return m_fwdSpeed; }    // in Blickrichtung (m/s, − = rückwärts)
+    [[nodiscard]] f32  sideSpeed() const { return m_sideSpeed; }  // seitlich (m/s, + = links)
     [[nodiscard]] f32  heading()  const { return m_heading; }
     [[nodiscard]] f32  floorY()   const { return m_groundY; }   // Boden unter der Figur
     [[nodiscard]] bool airborne() const { return !m_grounded; }
@@ -59,6 +61,7 @@ private:
     f32  m_vy       = 0.f;
     bool m_grounded = true;
     f32  m_speed    = 0.f;
+    f32  m_fwdSpeed = 0.f, m_sideSpeed = 0.f;
     f32  m_groundY  = 0.f;
     bool m_autoRun  = false;   // Daumentaste: läuft von allein
 

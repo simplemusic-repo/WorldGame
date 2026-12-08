@@ -28,8 +28,9 @@ public:
     void release();
     [[nodiscard]] bool valid() const { return bgfx::isValid(m_vb); }
 
-    // speed in m/s, runSpeed = normales Lauftempo
-    void update(f32 dt, f32 speed, f32 runSpeed, bool airborne);
+    // Geschwindigkeit der Figur (m/s) in Blickrichtung und seitlich (+ = links),
+    // runSpeed = normales Lauftempo
+    void update(f32 dt, f32 fwdSpeed, f32 sideSpeed, f32 runSpeed, bool airborne);
     // world: Position + Blickrichtung der Figur; groundY: Boden für den Schatten
     void draw(bgfx::ViewId view, bgfx::ProgramHandle skinProgram, bgfx::ProgramHandle shadowProgram,
               const glm::mat4& world, f32 groundY);
@@ -60,7 +61,10 @@ private:
 
     // Animationszustand (alles weich nachgeführt)
     f32 m_time = 0.f;
-    f32 m_phase = 0.f;      // Schrittzyklus (rad)
+    f32 m_phase = 0.f;      // Schrittzyklus 0…1 (0 = Fersenaufsatz links)
+    f32 m_side = 0.f;       // 0 = vorwärts … 1 = seitwärts
+    f32 m_sideDir = 1.f;    // +1 = nach links, -1 = nach rechts
+    f32 m_backward = 0.f;   // 1 = rückwärts
     f32 m_walk = 0.f;       // 0 = steht … 1 = läuft
     f32 m_pace = 0.f;       // Tempo relativ zum Laufen (0 … ~1,6)
     f32 m_air = 0.f;        // 0 = am Boden … 1 = in der Luft
