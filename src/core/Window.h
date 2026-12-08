@@ -2,6 +2,7 @@
 #include "Types.h"
 #include <string>
 #include <functional>
+#include <vector>
 #include <SDL.h>
 
 // ─────────────────────────────────────────────────────────────
@@ -10,12 +11,15 @@
 
 namespace wg {
 
+// Nur zwei Anzeigearten (später im Setup wählbar)
+enum class DisplayMode {
+    BorderlessFullscreen,   // Fenster-Vollbild ohne Rahmen (Standard)
+    Fullscreen,             // echtes Vollbild
+};
+
 struct WindowConfig {
-    std::string title  = "WorldGame";
-    u32         width  = 1280;
-    u32         height = 720;
-    bool        resizable = true;
-    bool        fullscreen = false;
+    std::string title = "WorldGame";
+    DisplayMode mode  = DisplayMode::BorderlessFullscreen;
 };
 
 struct WindowHandles {
@@ -35,14 +39,23 @@ public:
     bool pollEvents();
 
     [[nodiscard]] WindowHandles nativeHandles() const;
+    // Größe in echten Pixeln (Retina-Displays: größer als in Punkten)
     [[nodiscard]] u32 width()  const;
     [[nodiscard]] u32 height() const;
+    void setDisplayMode(DisplayMode mode);
     [[nodiscard]] bool shouldClose() const { return m_shouldClose; }
 
     // Input helpers
     [[nodiscard]] bool keyDown(SDL_Scancode key) const;
     [[nodiscard]] bool mouseButtonDown(int button) const;
     [[nodiscard]] void mouseRelMotion(i32& dx, i32& dy) const;
+    // Mausrad-Bewegung in diesem Frame (positiv = vom Nutzer weg)
+    [[nodiscard]] f32 mouseWheel() const { return m_wheel; }
+    // Taste wurde in diesem Frame neu gedrückt
+    [[nodiscard]] bool keyPressed(SDL_Scancode key) const {
+        for (auto k : m_pressed) if (k == key) return true;
+        return false;
+    }
 
     // Resize callback
     std::function<void(u32 w, u32 h)> onResize;
@@ -52,6 +65,8 @@ private:
     bool        m_shouldClose = false;
     mutable i32 m_mouseDx = 0;
     mutable i32 m_mouseDy = 0;
+    f32 m_wheel = 0.f;
+    std::vector<SDL_Scancode> m_pressed;
 };
 
 } // namespace wg

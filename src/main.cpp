@@ -2,173 +2,282 @@
 #include "core/Log.h"
 #include "core/Platform.h"
 #include "renderer/Renderer.h"
+#include "renderer/Shaders.h"
 #include "camera/Camera.h"
+#include "character/Character.h"
+#include "player/PlayerController.h"
 #include "terrain/TileManager.h"
+#include "world/WorldData.h"
+#include "world/WorldDownloader.h"
 
 #include <bgfx/bgfx.h>
+#include <curl/curl.h>
 #include <glm/glm.hpp>
 
+#include <algorithm>
 #include <cstdlib>
-#include <string>
 #include <filesystem>
+#include <string>
 
 namespace fs = std::filesystem;
 
 // ─────────────────────────────────────────────────────────────
-//  Cache directory (platform-specific)
+//  Welt-Datei
 // ─────────────────────────────────────────────────────────────
-static std::string getCacheDir() {
+static const char* kWorldFile = "world_1min.bin";
+static const char* kWorldUrl  =
+    "https://github.com/simplemusic-repo/WorldGame/releases/download/world-data/world_1min.bin";
+
+// Startpunkt: nördlich der Alpen (Bodensee), Blick nach Süden
+static constexpr double kStartLat = 47.75;
+static constexpr double kStartLon = 9.60;
+
+static std::string cacheDir() {
 #if WG_WINDOWS
-    const char* appdata = std::getenv("LOCALAPPDATA");
-    return std::string(appdata ? appdata : ".") + "/WorldGame/cache";
+    const char* base = std::getenv("LOCALAPPDATA");
+    return std::string(base ? base : ".") + "/WorldGame";
 #elif WG_MACOS
     const char* home = std::getenv("HOME");
-    return std::string(home ? home : ".") + "/Library/Caches/WorldGame";
+    return std::string(home ? home : ".") + "/Library/Application Support/WorldGame";
 #else
     const char* home = std::getenv("HOME");
-    return std::string(home ? home : ".") + "/.cache/WorldGame";
+    return std::string(home ? home : ".") + "/.local/share/WorldGame";
 #endif
 }
 
-// ─────────────────────────────────────────────────────────────
-//  Entry point
+static std::vector<std::string> worldCandidates() {
+    std::vector<std::string> c;
+    if (char* base = SDL_GetBasePath()) {          // Ordner des Spiels (zuerst!)
+        c.push_back((fs::path(base) / kWorldFile).string());
+        SDL_free(base);
+    }
+    c.push_back((fs::path(cacheDir()) / kWorldFile).string());   // Ausweichort
+    return c;
+}
+
 // ─────────────────────────────────────────────────────────────
 int main(int /*argc*/, char** /*argv*/) {
-    WG_LOG_INFO("WorldGame starting on %s", WG_PLATFORM_NAME);
+    WG_LOG_INFO("WorldGame startet auf %s", WG_PLATFORM_NAME);
+    curl_global_init(CURL_GLOBAL_DEFAULT);
 
-    // ── Window ───────────────────────────────────────────────
     wg::Window window;
-    wg::WindowConfig winCfg;
-    winCfg.title  = "WorldGame";
-    winCfg.width  = 1280;
-    winCfg.height = 720;
+    wg::WindowConfig winCfg;   // Standard: randloses Fenster-Vollbild
     if (!window.init(winCfg)) return 1;
 
-    // ── Renderer ─────────────────────────────────────────────
     wg::Renderer renderer;
     wg::RendererConfig renCfg;
-    renCfg.width  = winCfg.width;
-    renCfg.height = winCfg.height;
+    renCfg.width  = window.width();
+    renCfg.height = window.height();
     renCfg.debug  = true;
-
     auto handles = window.nativeHandles();
     if (!renderer.init(handles.nativeWindow, handles.nativeDisplay, renCfg)) return 1;
 
-    WG_LOG_INFO("Backend: %s", renderer.backendName());
+    wg::Camera camera;
+    camera.homogeneousDepth = bgfx::getCaps()->homogeneousDepth;
+    camera.setAspect((f32)window.width() / (f32)std::max(window.height(), 1u));
 
-    // Handle window resize
     window.onResize = [&](u32 w, u32 h) {
         renderer.reset(w, h);
+        camera.setAspect((f32)w / (f32)std::max(h, 1u));
     };
 
-    // ── Camera ───────────────────────────────────────────────
-    wg::Camera camera;
-    camera.setPosition({ 0.f, 800.f, 0.f });
-    camera.setAspect((f32)winCfg.width / (f32)winCfg.height);
+    // Welt suchen bzw. einmalig herunterladen (im Hintergrund)
+    wg::WorldDownloader downloader;
+    downloader.start(worldCandidates(), kWorldUrl);
 
-    // ── Terrain ──────────────────────────────────────────────
-    std::string cacheDir = getCacheDir();
-    fs::create_directories(cacheDir);
-    WG_LOG_INFO("Cache dir: %s", cacheDir.c_str());
-
-    wg::TileManagerConfig tileCfg;
-    tileCfg.zoomLevel   = 10;
-    tileCfg.loadRadius  = 3;
-    tileCfg.maxCached   = 64;
-    tileCfg.workerCount = 2;
-    tileCfg.cacheDir    = cacheDir;
-
+    wg::WorldData   world;
+    wg::WorldOrigin origin;
+    origin.set(kStartLat, kStartLon);
     wg::TileManager tiles;
-    if (!tiles.init(tileCfg)) return 1;
+    bool worldReady = false;
 
-    // ── Shader uniforms ───────────────────────────────────────
-    bgfx::UniformHandle u_lightDir   = bgfx::createUniform("u_lightDir",   bgfx::UniformType::Vec4);
-    bgfx::UniformHandle u_lightColor = bgfx::createUniform("u_lightColor", bgfx::UniformType::Vec4);
+    wg::TerrainVertex::initLayout();
+    wg::CharVertex::initLayout();
+    bgfx::ProgramHandle terrainProgram = wg::createTerrainProgram();
+    bgfx::ProgramHandle charProgram    = wg::createCharacterProgram();
 
-    // Placeholder: shader program will be loaded properly in Phase 2
-    // For now we just clear the screen and confirm everything runs.
-    bgfx::ProgramHandle terrainShader = BGFX_INVALID_HANDLE;
-    // TODO Phase 2: terrainShader = loadShaderProgram("cel/vs_terrain", "cel/fs_terrain");
+    // Unser Gnom: Grundkörper + austauschbare Kleidung
+    struct RobeStyle { const char* name; glm::vec3 main, trim; };
+    const RobeStyle robes[] = {
+        { "Seegruen",  { 0.20f, 0.56f, 0.60f }, { 0.96f, 0.90f, 0.74f } },
+        { "Beere",     { 0.62f, 0.24f, 0.42f }, { 0.98f, 0.80f, 0.32f } },
+        { "Moos",      { 0.36f, 0.52f, 0.26f }, { 0.94f, 0.86f, 0.62f } },
+        { "Himmel",    { 0.36f, 0.56f, 0.86f }, { 1.00f, 1.00f, 1.00f } },
+    };
+    int robeIdx = 0;
+    wg::Character gnome;
+    gnome.equip(wg::gnome::body());
+    gnome.equip(wg::gnome::hair({ 0.88f, 0.42f, 0.22f }));
+    gnome.equip(wg::gnome::robe(robes[0].main, robes[0].trim));
+    gnome.equip(wg::gnome::boots({ 0.45f, 0.29f, 0.18f }));
 
-    // ── Timing ───────────────────────────────────────────────
+    wg::PlayerController player;
+    bool flying = false;          // F: freier Flug zum Erkunden
+    bool playerPlaced = false;
+
+    auto u_lightDir   = bgfx::createUniform("u_lightDir",   bgfx::UniformType::Vec4);
+    auto u_lightColor = bgfx::createUniform("u_lightColor", bgfx::UniformType::Vec4);
+    auto u_camPos     = bgfx::createUniform("u_camPos",     bgfx::UniformType::Vec4);
+    auto u_fogColor   = bgfx::createUniform("u_fogColor",   bgfx::UniformType::Vec4);
+    auto u_fogParams  = bgfx::createUniform("u_fogParams",  bgfx::UniformType::Vec4);
+
+    const u32 skyRgba = 0x9DD3F5ff;   // heller BotW-Himmel
+    const float sky[4] = { 0x9D / 255.f, 0xD3 / 255.f, 0xF5 / 255.f, 1.f };
+
     u64 lastTime  = SDL_GetPerformanceCounter();
-    u64 frequency = SDL_GetPerformanceFrequency();
+    const u64 freq = SDL_GetPerformanceFrequency();
+    f32 fpsSmooth = 60.f;
 
-    // ── Main loop ─────────────────────────────────────────────
     while (window.pollEvents()) {
-        // Delta time
-        u64 now = SDL_GetPerformanceCounter();
-        f32 dt  = (f32)(now - lastTime) / (f32)frequency;
+        const u64 now = SDL_GetPerformanceCounter();
+        f32 dt = std::min((f32)(now - lastTime) / (f32)freq, 0.1f);
         lastTime = now;
-        dt = std::min(dt, 0.1f);  // cap at 100ms
+        fpsSmooth = fpsSmooth * 0.95f + (dt > 0.f ? 1.f / dt : 60.f) * 0.05f;
 
-        // ── Camera input ─────────────────────────────────────
-        bool fwd  = window.keyDown(SDL_SCANCODE_W) || window.keyDown(SDL_SCANCODE_UP);
-        bool bwd  = window.keyDown(SDL_SCANCODE_S) || window.keyDown(SDL_SCANCODE_DOWN);
-        bool left = window.keyDown(SDL_SCANCODE_A) || window.keyDown(SDL_SCANCODE_LEFT);
-        bool rght = window.keyDown(SDL_SCANCODE_D) || window.keyDown(SDL_SCANCODE_RIGHT);
-        bool up   = window.keyDown(SDL_SCANCODE_E) || window.keyDown(SDL_SCANCODE_PAGEUP);
-        bool down = window.keyDown(SDL_SCANCODE_Q) || window.keyDown(SDL_SCANCODE_PAGEDOWN);
-
-        camera.processKeyboard(fwd, bwd, left, rght, up, down, dt);
-
-        // Mouse look only when right button held
-        if (window.mouseButtonDown(SDL_BUTTON_RIGHT)) {
-            SDL_SetRelativeMouseMode(SDL_TRUE);
-            i32 dx = 0, dy = 0;
-            window.mouseRelMotion(dx, dy);
-            camera.processMouse(dx, dy);
-        } else {
-            SDL_SetRelativeMouseMode(SDL_FALSE);
+        // ── Welt bereit? ─────────────────────────────────────
+        if (!worldReady && downloader.state() == wg::WorldDownloader::State::Ready) {
+            if (world.load(downloader.path())) {
+                wg::TileManagerConfig cfg;
+                cfg.radius = 5;
+                cfg.workerCount = 2;
+                tiles.init(cfg, &world, origin);
+                worldReady = true;
+            }
+        }
+        if (worldReady && !playerPlaced) {
+            const f32 g = wg::terrainHeightAt(world, kStartLat, kStartLon) * origin.heightScale;
+            player.place({ 0.f, g, 0.f }, 0.f);   // Blick nach Süden (+z) zu den Alpen
+            playerPlaced = true;
         }
 
-        // ── Terrain streaming ─────────────────────────────────
-        tiles.update(camera.position());
-        tiles.uploadPendingTiles();
+        // ── Steuerung ────────────────────────────────────────
+        if (window.keyPressed(SDL_SCANCODE_F) && worldReady) {
+            flying = !flying;
+            if (flying) {
+                camera.setPosition(player.position() + glm::vec3(0.f, 400.f, 0.f));
+                camera.setYawPitch(camera.yaw(), -25.f);
+            } else {   // landen: Figur unter die Kamera setzen
+                double la, lo;
+                origin.toLatLon(camera.position(), la, lo);
+                glm::vec3 p = camera.position();
+                p.y = wg::terrainHeightAt(world, la, lo) * origin.heightScale;
+                player.place(p, 0.f);
+            }
+        }
+        if (worldReady && window.keyPressed(SDL_SCANCODE_T)) {   // Kleidung tauschen
+            robeIdx = (robeIdx + 1) % (int)(sizeof(robes) / sizeof(robes[0]));
+            gnome.equip(wg::gnome::robe(robes[robeIdx].main, robes[robeIdx].trim));
+        }
 
-        // ── Render ────────────────────────────────────────────
-        const u16 VIEW_WORLD = 0;
+        double camLat = 0, camLon = 0;
+        if (worldReady && !flying) {
+            player.update(window, dt, world, origin);
+            gnome.update(dt, player.speed(), player.airborne());
+            player.applyCamera(camera, world, origin);
+        } else {
+            const bool fast = window.keyDown(SDL_SCANCODE_LSHIFT) || window.keyDown(SDL_SCANCODE_RSHIFT);
+            camera.moveSpeed = fast ? 6000.f : 600.f;
+            camera.processKeyboard(
+                window.keyDown(SDL_SCANCODE_W) || window.keyDown(SDL_SCANCODE_UP),
+                window.keyDown(SDL_SCANCODE_S) || window.keyDown(SDL_SCANCODE_DOWN),
+                window.keyDown(SDL_SCANCODE_A) || window.keyDown(SDL_SCANCODE_LEFT),
+                window.keyDown(SDL_SCANCODE_D) || window.keyDown(SDL_SCANCODE_RIGHT),
+                window.keyDown(SDL_SCANCODE_E) || window.keyDown(SDL_SCANCODE_PAGEUP),
+                window.keyDown(SDL_SCANCODE_Q) || window.keyDown(SDL_SCANCODE_PAGEDOWN),
+                dt);
+            const bool look = window.mouseButtonDown(SDL_BUTTON_RIGHT) || window.mouseButtonDown(SDL_BUTTON_LEFT);
+            SDL_SetRelativeMouseMode(look ? SDL_TRUE : SDL_FALSE);
+            i32 dx = 0, dy = 0;
+            window.mouseRelMotion(dx, dy);
+            if (look) camera.processMouse(dx, dy);
+        }
 
-        renderer.setViewClear(VIEW_WORLD, 0x87CEEBff);  // BotW sky blue
-        renderer.setViewRect (VIEW_WORLD, 0, 0,
-                              (u16)renderer.width(),
-                              (u16)renderer.height());
-        renderer.setViewTransform(VIEW_WORLD,
-                                  camera.viewMatrix(),
-                                  camera.projectionMatrix());
+        origin.toLatLon(camera.position(), camLat, camLon);
+        f32 groundM = 0.f;
+        if (worldReady) {
+            groundM = wg::terrainHeightAt(world, camLat, camLon);
+            const f32 minY = std::max(groundM, 0.f) * origin.heightScale + (flying ? 40.f : 0.2f);
+            if (camera.position().y < minY) camera.positionRef().y = minY;
+            tiles.update(camLat, camLon);
+            tiles.uploadPending();
+        }
 
-        // Light: sun from upper-left, warm white
-        float lightDir[4]   = { -0.6f, -0.8f, -0.4f, 0.f };
-        float lightColor[4] = { 1.0f,  0.95f,  0.85f, 0.25f };  // w=ambient
-        bgfx::setUniform(u_lightDir,   lightDir);
-        bgfx::setUniform(u_lightColor, lightColor);
+        // ── Zeichnen ─────────────────────────────────────────
+        // Zwei Durchgänge mit eigenem Tiefenbereich: fern (Landschaft bis
+        // 600 km) und nah (Figur + Boden bis 4 km). So flackert weder die
+        // Ferne noch die 1 m kleine Figur direkt vor der Kamera.
+        const bgfx::ViewId VIEW_FAR = 0, VIEW_NEAR = 1;
+        const u16 vw = (u16)renderer.width(), vh = (u16)renderer.height();
+        auto proj = [&](f32 n, f32 f) { camera.nearPlane = n; camera.farPlane = f; return camera.projectionMatrix(); };
+        const glm::mat4 view = camera.viewMatrix();
 
-        // Touch view 0 so bgfx clears even without geometry yet
-        bgfx::touch(VIEW_WORLD);
+        renderer.setViewClear(VIEW_FAR, skyRgba);
+        renderer.setViewRect(VIEW_FAR, 0, 0, vw, vh);
+        renderer.setViewTransform(VIEW_FAR, view, proj(2000.f, 600000.f));
+        bgfx::touch(VIEW_FAR);
 
-        // Draw terrain (skipped until terrainShader is valid)
-        if (bgfx::isValid(terrainShader))
-            tiles.drawAll(terrainShader, VIEW_WORLD);
+        bgfx::setViewClear(VIEW_NEAR, BGFX_CLEAR_DEPTH, 0, 1.f, 0);
+        renderer.setViewRect(VIEW_NEAR, 0, 0, vw, vh);
+        renderer.setViewTransform(VIEW_NEAR, view, proj(0.1f, 4000.f));
+        bgfx::touch(VIEW_NEAR);
 
-        // Debug overlay
+        if (worldReady && bgfx::isValid(terrainProgram)) {
+            const glm::vec3 lightDir = glm::normalize(glm::vec3(-0.5f, -0.75f, 0.45f));
+            const float ld[4] = { lightDir.x, lightDir.y, lightDir.z, 0.f };
+            const float lc[4] = { 1.0f, 0.96f, 0.88f, 0.55f };
+            const glm::vec3 cp = camera.position();
+            const float cpos[4] = { cp.x, cp.y, cp.z, 0.f };
+            const float fogP[4] = { 60000.f, 480000.f, 0.85f, 0.f };
+            bgfx::setUniform(u_lightDir, ld);
+            bgfx::setUniform(u_lightColor, lc);
+            bgfx::setUniform(u_camPos, cpos);
+            bgfx::setUniform(u_fogColor, sky);
+            bgfx::setUniform(u_fogParams, fogP);
+            tiles.drawAll(terrainProgram, VIEW_FAR);
+            tiles.drawNear(terrainProgram, VIEW_NEAR, camLat, camLon);
+            if (!flying && bgfx::isValid(charProgram))
+                gnome.draw(VIEW_NEAR, charProgram, player.worldMatrix());
+        }
+
+        // ── Info-Zeile ───────────────────────────────────────
         bgfx::dbgTextClear();
-        bgfx::dbgTextPrintf(0, 0, 0x0f,
-            "WorldGame | Backend: %s | Tiles ready=%d loading=%d pending=%d | "
-            "Cam (%.0f, %.0f, %.0f) | WASD+QE=move  RMB=look  ESC=quit",
-            renderer.backendName(),
-            tiles.tilesReady(), tiles.tilesLoading(), tiles.tilesPending(),
-            camera.position().x, camera.position().y, camera.position().z);
+        using S = wg::WorldDownloader::State;
+        switch (downloader.state()) {
+        case S::Checking:
+            bgfx::dbgTextPrintf(1, 1, 0x0f, "Suche Welt-Datei ...");
+            break;
+        case S::Downloading:
+            bgfx::dbgTextPrintf(1, 1, 0x0f, "Lade Welt einmalig herunter: %3.0f %%  (%.1f MB)",
+                                downloader.progress() * 100.f, downloader.downloadedMB());
+            break;
+        case S::Failed:
+            bgfx::dbgTextPrintf(1, 1, 0x4f, "Welt-Download fehlgeschlagen: %s",
+                                downloader.error().c_str());
+            bgfx::dbgTextPrintf(1, 2, 0x0f, "Lege %s in den Ordner des Spiels und starte neu.",
+                                kWorldFile);
+            break;
+        case S::Ready:
+            bgfx::dbgTextPrintf(1, 1, 0x0f, "%s | %.0f fps | %.3f N  %.3f E | Robe: %s | Kacheln %d (+%d)",
+                renderer.backendName(), fpsSmooth, camLat, camLon, robes[robeIdx].name,
+                tiles.tilesReady(), tiles.tilesLoading());
+            if (flying)
+                bgfx::dbgTextPrintf(1, 2, 0x07, "FLUG: WASD | Q/E runter/hoch | Shift schnell | Maus halten: umsehen | F landen | ESC Ende");
+            else
+                bgfx::dbgTextPrintf(1, 2, 0x07, "W/S laufen | A/D drehen | Q/E seitwaerts | Leertaste springen | Maus links: Kamera | Maus rechts: lenken | Rad: Zoom | T Robe | F Flug | ESC");
+            break;
+        }
 
         renderer.endFrame();
     }
 
-    // ── Cleanup ───────────────────────────────────────────────
     tiles.shutdown();
-    bgfx::destroy(u_lightDir);
-    bgfx::destroy(u_lightColor);
+    if (bgfx::isValid(terrainProgram)) bgfx::destroy(terrainProgram);
+    if (bgfx::isValid(charProgram))    bgfx::destroy(charProgram);
+    for (auto u : { u_lightDir, u_lightColor, u_camPos, u_fogColor, u_fogParams })
+        bgfx::destroy(u);
     renderer.shutdown();
     window.shutdown();
-
-    WG_LOG_INFO("WorldGame shutdown cleanly");
+    curl_global_cleanup();
+    WG_LOG_INFO("WorldGame beendet");
     return 0;
 }

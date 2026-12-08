@@ -1,86 +1,78 @@
-$input v_normal, v_texcoord0, v_height, v_worldPos
+$input v_normal, v_color0, v_info, v_worldPos
 
 // ─────────────────────────────────────────────────────────────
-//  Terrain Fragment Shader – BotW/WoW Cel-Shading
+//  Gelände-Fragment-Shader – Cel-Shading im BotW/WoW-Stil
 //
-//  Biome colours based on height + slope:
-//    Deep water  < -1m   → deep blue
-//    Shallow sea 0-5m    → turquoise
-//    Beach       5-20m   → sandy yellow
-//    Grassland  20-600m  → saturated green
-//    Forest     (slope)  → dark green
-//    Rock       600-2000m→ grey-brown
-//    Snow      >2000m    → white/blue
-//
-//  Cel-shading: 3 discrete light bands (BotW style)
-//  Outline: handled by separate inverted-hull pass
+//  Die Welt-Datei liefert nur Klimafarbe, Höhe und Wasser. Alles
+//  andere wird hier "interpretiert":
+//    Almwiese / Schnee  → aus Höhe + Breitengrad (Schneegrenze)
+//    Fels               → aus der Steilheit
+//    Strand             → knapp über dem Meer
+//  Licht in wenigen harten Stufen, kräftige Farben, Dunst in der Ferne.
 // ─────────────────────────────────────────────────────────────
 
 #include <bgfx_shader.sh>
 
-// Uniforms set from C++
-uniform vec4 u_lightDir;     // xyz = direction (normalised), w unused
-uniform vec4 u_lightColor;   // rgb = colour, a = ambient strength
+uniform vec4 u_lightDir;    // xyz = Richtung, in die das Licht fällt
+uniform vec4 u_lightColor;  // rgb = Sonnenfarbe, a = Umgebungslicht
+uniform vec4 u_camPos;      // xyz = Kameraposition
+uniform vec4 u_fogColor;    // rgb = Dunstfarbe (= Himmel)
+uniform vec4 u_fogParams;   // x = Beginn (m), y = Ende (m), z = Stärke
 
-// ── Biome colour lookup ───────────────────────────────────────
-vec3 biomeColor(float height, float slope) {
-    // slope: 0 = flat, 1 = vertical cliff
-    if (height < 0.0)   return vec3(0.05, 0.15, 0.55);  // deep ocean
-    if (height < 5.0)   return vec3(0.10, 0.45, 0.80);  // shallow sea
-    if (height < 20.0)  return vec3(0.90, 0.82, 0.60);  // beach / sand
-
-    // Steep slopes → rock regardless of height
-    if (slope > 0.65)   return vec3(0.55, 0.50, 0.44);  // cliff rock
-
-    if (height < 600.0) {
-        // Grassland: mix green with darker forest tone by height
-        float t = smoothstep(20.0, 600.0, height);
-        vec3 grass  = vec3(0.35, 0.72, 0.20);
-        vec3 forest = vec3(0.15, 0.48, 0.12);
-        return mix(grass, forest, t * 0.5);
-    }
-    if (height < 2000.0) {
-        float t = smoothstep(600.0, 2000.0, height);
-        vec3 rock  = vec3(0.52, 0.47, 0.40);
-        vec3 alpine = vec3(0.70, 0.68, 0.65);
-        return mix(rock, alpine, t);
-    }
-    // Snow
-    float snowT = smoothstep(2000.0, 2500.0, height);
-    vec3 snow = mix(vec3(0.80, 0.82, 0.90), vec3(1.0, 1.0, 1.0), snowT);
-    return snow;
+float snowLine(float alat)
+{
+    // grob: Äquator 5000 m, Alpen ~2900 m, Arktis ~Meereshöhe
+    if (alat < 30.0) return mix(5000.0, 4600.0, alat / 30.0);
+    if (alat < 45.0) return mix(4600.0, 2900.0, (alat - 30.0) / 15.0);
+    if (alat < 60.0) return mix(2900.0, 1500.0, (alat - 45.0) / 15.0);
+    if (alat < 70.0) return mix(1500.0,  300.0, (alat - 60.0) / 10.0);
+    return mix(300.0, -100.0, (alat - 70.0) / 20.0);
 }
 
-// ── Cel-shading quantisation (BotW style: 3 bands) ───────────
-float celShade(float NdotL) {
-    if (NdotL > 0.75) return 1.00;
-    if (NdotL > 0.30) return 0.65;
-    if (NdotL > 0.05) return 0.35;
-    return 0.15;   // shadow
-}
+void main()
+{
+    vec3  n      = normalize(v_normal);
+    float h      = v_info.x;
+    float alat   = abs(v_info.y);
+    float slope  = 1.0 - n.y;
+    bool  water  = v_color0.a > 0.5;
 
-void main() {
-    vec3 N = normalize(v_normal);
-    vec3 L = normalize(-u_lightDir.xyz);
+    vec3 col = v_color0.rgb;
 
-    float NdotL  = dot(N, L);
-    float slope  = 1.0 - N.y;         // 0=flat, 1=vertical
+    if (water)
+    {
+        col = vec3(0.16, 0.50, 0.78);
+    }
+    else
+    {
+        float snow = snowLine(alat);
+        float tree = snow - 900.0;
 
-    // Biome base colour
-    vec3 baseColor = biomeColor(v_height, slope);
+        // Strand knapp über dem Meer
+        col = mix(vec3(0.90, 0.83, 0.60), col, smoothstep(2.0, 6.0, h));
+        // Almwiese oberhalb der Baumgrenze
+        col = mix(col, vec3(0.50, 0.64, 0.36), smoothstep(tree - 60.0, tree + 60.0, h));
+        // Fels an steilen Hängen
+        col = mix(col, vec3(0.54, 0.50, 0.46), smoothstep(0.30, 0.38, slope));
+        // Schnee (rutscht an sehr steilen Wänden ab)
+        float s = smoothstep(snow - 40.0, snow + 40.0, h) * (1.0 - smoothstep(0.55, 0.65, slope));
+        col = mix(col, vec3(0.95, 0.97, 1.0), s);
+    }
 
-    // Cel-shading
-    float shade = celShade(max(NdotL, 0.0));
+    // Cel-Shading: wenige harte Lichtstufen
+    vec3  L    = normalize(-u_lightDir.xyz);
+    float ndl  = dot(n, L);
+    float band = ndl > 0.55 ? 1.0 : (ndl > 0.20 ? 0.80 : (ndl > -0.10 ? 0.62 : 0.50));
+    vec3  lit  = col * (u_lightColor.rgb * band + vec3_splat(u_lightColor.a) * 0.35);
 
-    // Ambient
-    float ambient = u_lightColor.a;   // e.g. 0.25
+    // Farben etwas überzeichnen
+    float lum = dot(lit, vec3(0.299, 0.587, 0.114));
+    lit = mix(vec3_splat(lum), lit, 1.25);
 
-    // Final colour: saturated, slightly oversaturated (WoW style)
-    vec3 col = baseColor * (ambient + shade * (1.0 - ambient));
+    // Dunst zur Ferne hin (versteckt auch den Kachelrand)
+    float dist = length(v_worldPos - u_camPos.xyz);
+    float fog  = smoothstep(u_fogParams.x, u_fogParams.y, dist) * u_fogParams.z;
+    lit = mix(lit, u_fogColor.rgb, fog);
 
-    // Slight saturation boost
-    float lum = dot(col, vec3(0.299, 0.587, 0.114));
-    col = mix(vec3(lum), col, 1.25);  // 1.25 = saturation multiplier
-
-    gl_FragColor = vec4(col, 1.0);
+    gl_FragColor = vec4(clamp(lit, 0.0, 1.0), 1.0);
 }

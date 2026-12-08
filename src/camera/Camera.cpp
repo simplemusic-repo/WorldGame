@@ -43,6 +43,13 @@ void Camera::processMouse(i32 dx, i32 dy) {
     if (m_pitch < -89.f) m_pitch = -89.f;
 }
 
+void Camera::lookAt(const glm::vec3& pos, const glm::vec3& target) {
+    m_position = pos;
+    const glm::vec3 d = glm::normalize(target - pos);
+    m_pitch = glm::degrees(std::asin(glm::clamp(d.y, -1.f, 1.f)));
+    m_yaw   = glm::degrees(std::atan2(d.z, d.x));
+}
+
 glm::mat4 Camera::viewMatrix() const {
     return glm::lookAt(m_position,
                        m_position + forward(),
@@ -50,10 +57,9 @@ glm::mat4 Camera::viewMatrix() const {
 }
 
 glm::mat4 Camera::projectionMatrix() const {
-    return glm::perspective(glm::radians(m_fovDeg),
-                            m_aspect,
-                            nearPlane,
-                            farPlane);
+    return homogeneousDepth
+        ? glm::perspectiveRH_NO(glm::radians(m_fovDeg), m_aspect, nearPlane, farPlane)
+        : glm::perspectiveRH_ZO(glm::radians(m_fovDeg), m_aspect, nearPlane, farPlane);
 }
 
 } // namespace wg

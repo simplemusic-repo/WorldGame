@@ -1,185 +1,158 @@
 #include "TileManager.h"
+#include "world/WorldData.h"
 #include "core/Log.h"
+
 #include <algorithm>
 #include <cmath>
 
 namespace wg {
 
-// ── Init / Shutdown ───────────────────────────────────────────
+TileManager::~TileManager() { shutdown(); }
 
-bool TileManager::init(const TileManagerConfig& cfg) {
+bool TileManager::init(const TileManagerConfig& cfg, WorldData* world, const WorldOrigin& origin) {
     m_cfg = cfg;
-
-    m_fetcher = new HeightmapFetcher(cfg.cacheDir + "/heightmaps");
-
-    // Define vertex layout (must match TerrainVertex struct)
-    m_vertexLayout.begin()
-        .add(bgfx::Attrib::Position,  3, bgfx::AttribType::Float)
-        .add(bgfx::Attrib::Normal,    3, bgfx::AttribType::Float)
-        .add(bgfx::Attrib::TexCoord0, 2, bgfx::AttribType::Float)
-        .add(bgfx::Attrib::TexCoord1, 1, bgfx::AttribType::Float)  // height
-    .end();
-
-    m_running.store(true);
-    for (int i = 0; i < cfg.workerCount; ++i)
-        m_workers.emplace_back(&TileManager::workerThread, this);
-
-    WG_LOG_INFO("TileManager started  zoom=%d  radius=%d  workers=%d",
-                cfg.zoomLevel, cfg.loadRadius, cfg.workerCount);
+    m_world = world;
+    m_origin = origin;
+    m_running = true;
+    for (i32 i = 0; i < std::max(1, cfg.workerCount); ++i)
+        m_workers.emplace_back([this] { workerLoop(); });
     return true;
 }
 
 void TileManager::shutdown() {
-    m_running.store(false);
-    m_queueCV.notify_all();
-    for (auto& t : m_workers) if (t.joinable()) t.join();
+    if (!m_running.exchange(false)) return;
+    m_qCv.notify_all();
+    for (auto& t : m_workers) t.join();
     m_workers.clear();
-
-    std::lock_guard<std::mutex> lk(m_tilesMutex);
+    m_queue.clear();
+    m_done.clear();
     m_tiles.clear();
-
-    delete m_fetcher;
-    m_fetcher = nullptr;
-    WG_LOG_INFO("TileManager shutdown");
+    TerrainTile::destroyShared();
 }
 
-TileManager::~TileManager() { shutdown(); }
-
-// ── Per-frame update ──────────────────────────────────────────
-
-TileCoord TileManager::worldPosToTile(const glm::vec3& pos) const {
-    // Convert world-space metres to tile coord
-    // TileCoord origin = tile(0,0) at world (0,0)
-    int tx = (int)std::floor(pos.x / TerrainTile::TILE_WORLD_SIZE);
-    int tz = (int)std::floor(pos.z / TerrainTile::TILE_WORLD_SIZE);
-    return { m_cfg.zoomLevel, tx, tz };
-}
-
-void TileManager::update(const glm::vec3& cameraPos) {
-    TileCoord center = worldPosToTile(cameraPos);
-
-    // Only recalculate needed tiles when camera moves to a new tile
-    if (center == m_lastCenterTile) return;
-    m_lastCenterTile = center;
-
-    int R = m_cfg.loadRadius;
-    std::vector<TileCoord> needed;
-    needed.reserve((2*R+1) * (2*R+1));
-
-    for (int dz = -R; dz <= R; ++dz)
-        for (int dx = -R; dx <= R; ++dx)
-            needed.push_back({ center.zoom, center.x + dx, center.y + dz });
-
-    // Queue tiles that aren't loaded or loading yet
-    {
-        std::lock_guard<std::mutex> lk(m_tilesMutex);
-        std::lock_guard<std::mutex> qlk(m_queueMutex);
-
-        for (const auto& tc : needed) {
-            if (m_tiles.count(tc) == 0) {
-                auto tile = std::make_shared<TerrainTile>(tc);
-                m_tiles[tc] = tile;
-                m_loadQueue.push(tc);
-            }
-        }
-    }
-
-    m_queueCV.notify_all();
-    evictDistantTiles(center);
-}
-
-void TileManager::evictDistantTiles(const TileCoord& center) {
-    std::lock_guard<std::mutex> lk(m_tilesMutex);
-
-    int evictRadius = m_cfg.loadRadius + 2;
-    std::vector<TileCoord> toEvict;
-
-    for (auto& [tc, tile] : m_tiles) {
-        int dx = std::abs(tc.x - center.x);
-        int dz = std::abs(tc.y - center.y);
-        if (dx > evictRadius || dz > evictRadius)
-            toEvict.push_back(tc);
-    }
-
-    // Keep tile count under limit (evict furthest first)
-    for (auto& tc : toEvict) {
-        m_tiles[tc]->evict();
-        m_tiles.erase(tc);
-    }
-
-    if (!toEvict.empty())
-        WG_LOG_DEBUG("Evicted %zu tiles", toEvict.size());
-}
-
-// ── Worker thread (downloads + builds mesh) ───────────────────
-
-void TileManager::workerThread() {
-    while (m_running.load()) {
-        TileCoord tc;
-        {
-            std::unique_lock<std::mutex> lk(m_queueMutex);
-            m_queueCV.wait(lk, [this]{
-                return !m_loadQueue.empty() || !m_running.load();
-            });
-            if (!m_running.load()) break;
-            tc = m_loadQueue.front();
-            m_loadQueue.pop();
-        }
-
-        // Find the tile object
+void TileManager::workerLoop() {
+    while (true) {
         std::shared_ptr<TerrainTile> tile;
         {
-            std::lock_guard<std::mutex> lk(m_tilesMutex);
-            auto it = m_tiles.find(tc);
-            if (it == m_tiles.end()) continue;
-            tile = it->second;
+            std::unique_lock<std::mutex> lk(m_qMutex);
+            m_qCv.wait(lk, [this] { return !m_running || !m_queue.empty(); });
+            if (!m_running) return;
+            tile = m_queue.front();
+            m_queue.pop_front();
+            if (!m_wanted.count(tile->key())) continue;   // inzwischen unnötig
+            ++m_inFlight;
         }
-
-        if (tile->loadHeightmap(*m_fetcher)) {
-            std::lock_guard<std::mutex> lk(m_uploadMutex);
-            m_uploadQueue.push_back(tile);
+        tile->build(*m_world, m_origin);
+        {
+            std::lock_guard<std::mutex> lk(m_qMutex);
+            m_done.push_back(tile);
+            --m_inFlight;
         }
     }
 }
 
-// ── Main thread: GPU upload ───────────────────────────────────
+void TileManager::update(f64 camLat, f64 camLon) {
+    const f64 tileDeg = TerrainTile::kCells * m_world->info().cellDeg;
+    const i32 cy = (i32)std::floor((90.0 - camLat) / tileDeg);
+    const i32 cx = (i32)std::floor((camLon + 180.0) / tileDeg);
+    const i32 maxTy = (i32)std::lround(180.0 / tileDeg) - 1;
+    const i32 R = m_cfg.radius;
 
-void TileManager::uploadPendingTiles() {
-    std::lock_guard<std::mutex> lk(m_uploadMutex);
-    for (auto& tile : m_uploadQueue)
-        tile->uploadToGPU(m_vertexLayout);
-    m_uploadQueue.clear();
+    // Gewünschte Kacheln, nach Entfernung sortiert (nah zuerst)
+    std::vector<std::pair<i32, TileKey>> want;
+    for (i32 dy = -R; dy <= R; ++dy)
+        for (i32 dx = -R; dx <= R; ++dx) {
+            const i32 ty = cy + dy;
+            if (ty < 0 || ty > maxTy) continue;
+            want.push_back({ dx * dx + dy * dy, TileKey{ ty, cx + dx } });
+        }
+    std::sort(want.begin(), want.end(),
+              [](const auto& a, const auto& b) { return a.first < b.first; });
+
+    std::lock_guard<std::mutex> lk(m_qMutex);
+    m_wanted.clear();
+    for (auto& w : want) m_wanted.insert(w.second);
+
+    // Zu weit entfernte Kacheln freigeben
+    for (auto it = m_tiles.begin(); it != m_tiles.end();) {
+        if (!m_wanted.count(it->first)) it = m_tiles.erase(it);
+        else ++it;
+    }
+
+    // Fehlende einreihen
+    bool added = false;
+    for (auto& w : want) {
+        if (m_tiles.count(w.second)) continue;
+        auto t = std::make_shared<TerrainTile>(w.second);
+        m_tiles[w.second] = t;
+        m_queue.push_back(t);
+        added = true;
+    }
+    if (added) {
+        // Warteschlange nach aktueller Entfernung ordnen
+        std::stable_sort(m_queue.begin(), m_queue.end(), [&](const auto& a, const auto& b) {
+            auto d = [&](const TileKey& k) {
+                return (k.ty - cy) * (k.ty - cy) + (k.tx - cx) * (k.tx - cx);
+            };
+            return d(a->key()) < d(b->key());
+        });
+        m_qCv.notify_all();
+    }
 }
 
-// ── Draw ──────────────────────────────────────────────────────
-
-void TileManager::drawAll(bgfx::ProgramHandle shader, u16 viewId) {
-    std::lock_guard<std::mutex> lk(m_tilesMutex);
-    for (auto& [tc, tile] : m_tiles)
-        tile->draw(shader, viewId);
+void TileManager::uploadPending() {
+    std::vector<std::shared_ptr<TerrainTile>> ready;
+    {
+        std::lock_guard<std::mutex> lk(m_qMutex);
+        const size_t n = std::min(m_done.size(), (size_t)m_cfg.uploadsPerFrame);
+        ready.assign(m_done.begin(), m_done.begin() + (std::ptrdiff_t)n);
+        m_done.erase(m_done.begin(), m_done.begin() + (std::ptrdiff_t)n);
+    }
+    for (auto& t : ready) {
+        auto it = m_tiles.find(t->key());
+        if (it != m_tiles.end() && it->second == t) t->upload();
+    }
 }
 
-// ── Stats ─────────────────────────────────────────────────────
+void TileManager::drawAll(bgfx::ProgramHandle program, bgfx::ViewId view) {
+    const bgfx::IndexBufferHandle ibh = TerrainTile::sharedIndexBuffer();
+    const u64 state = BGFX_STATE_WRITE_RGB | BGFX_STATE_WRITE_A | BGFX_STATE_WRITE_Z
+                    | BGFX_STATE_DEPTH_TEST_LESS | BGFX_STATE_MSAA;
+    for (auto& [key, tile] : m_tiles) {
+        if (!tile->uploaded()) continue;
+        bgfx::setVertexBuffer(0, tile->vbh());
+        bgfx::setIndexBuffer(ibh);
+        bgfx::setState(state);
+        bgfx::submit(view, program);
+    }
+}
 
-int TileManager::tilesReady() const {
-    std::lock_guard<std::mutex> lk(const_cast<std::mutex&>(m_tilesMutex));
-    int n = 0;
-    for (auto& [tc, t] : m_tiles)
-        if (t->state() == TileState::Ready) ++n;
+void TileManager::drawNear(bgfx::ProgramHandle program, bgfx::ViewId view, f64 camLat, f64 camLon) {
+    const f64 tileDeg = TerrainTile::kCells * m_world->info().cellDeg;
+    const i32 cy = (i32)std::floor((90.0 - camLat) / tileDeg);
+    const i32 cx = (i32)std::floor((camLon + 180.0) / tileDeg);
+    const bgfx::IndexBufferHandle ibh = TerrainTile::sharedIndexBuffer();
+    const u64 state = BGFX_STATE_WRITE_RGB | BGFX_STATE_WRITE_A | BGFX_STATE_WRITE_Z
+                    | BGFX_STATE_DEPTH_TEST_LESS | BGFX_STATE_MSAA;
+    for (i32 dy = -1; dy <= 1; ++dy)
+        for (i32 dx = -1; dx <= 1; ++dx) {
+            auto it = m_tiles.find(TileKey{ cy + dy, cx + dx });
+            if (it == m_tiles.end() || !it->second->uploaded()) continue;
+            bgfx::setVertexBuffer(0, it->second->vbh());
+            bgfx::setIndexBuffer(ibh);
+            bgfx::setState(state);
+            bgfx::submit(view, program);
+        }
+}
+
+i32 TileManager::tilesReady() const {
+    i32 n = 0;
+    for (auto& [k, t] : m_tiles) n += t->uploaded() ? 1 : 0;
     return n;
 }
 
-int TileManager::tilesLoading() const {
-    std::lock_guard<std::mutex> lk(const_cast<std::mutex&>(m_tilesMutex));
-    int n = 0;
-    for (auto& [tc, t] : m_tiles)
-        if (t->state() == TileState::Loading) ++n;
-    return n;
-}
-
-int TileManager::tilesPending() const {
-    std::lock_guard<std::mutex> lk(const_cast<std::mutex&>(m_queueMutex));
-    return (int)m_loadQueue.size();
+i32 TileManager::tilesLoading() const {
+    return (i32)m_tiles.size() - tilesReady();
 }
 
 } // namespace wg

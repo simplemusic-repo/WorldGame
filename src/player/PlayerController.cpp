@@ -1,0 +1,96 @@
+#include "PlayerController.h"
+#include "camera/Camera.h"
+#include "core/Window.h"
+#include "world/WorldData.h"
+
+#include <algorithm>
+#include <cmath>
+#include <glm/gtc/matrix_transform.hpp>
+
+namespace wg {
+
+namespace {
+constexpr f32 kPi = 3.14159265358979f;
+
+f32 wrapAngle(f32 a) {
+    while (a >  kPi) a -= 2.f * kPi;
+    while (a < -kPi) a += 2.f * kPi;
+    return a;
+}
+
+f32 groundY(WorldData& world, const WorldOrigin& o, const glm::vec3& p) {
+    f64 lat, lon;
+    o.toLatLon(p, lat, lon);
+    return terrainHeightAt(world, lat, lon) * o.heightScale;
+}
+} // namespace
+
+void PlayerController::update(Window& win, f32 dt, WorldData& world, const WorldOrigin& origin) {
+    // ── Maus ──────────────────────────────────────────────────
+    const bool lmb = win.mouseButtonDown(SDL_BUTTON_LEFT);
+    const bool rmb = win.mouseButtonDown(SDL_BUTTON_RIGHT);
+    SDL_SetRelativeMouseMode((lmb || rmb) ? SDL_TRUE : SDL_FALSE);
+    i32 mdx = 0, mdy = 0;
+    win.mouseRelMotion(mdx, mdy);
+    if (lmb || rmb) {
+        m_camYaw   -= (f32)mdx * mouseSens;
+        m_camPitch  = std::clamp(m_camPitch + (f32)mdy * mouseSens, -0.25f, 1.45f);
+    }
+    if (rmb) m_heading = m_camYaw;   // Figur schaut dahin, wohin die Kamera schaut
+
+    // Zoom (WoW: Mausrad)
+    if (win.mouseWheel() != 0.f)
+        m_camDist = std::clamp(m_camDist * std::pow(0.85f, win.mouseWheel()), 1.2f, 35.f);
+
+    // ── Tastatur ──────────────────────────────────────────────
+    const bool w = win.keyDown(SDL_SCANCODE_W) || win.keyDown(SDL_SCANCODE_UP);
+    const bool s = win.keyDown(SDL_SCANCODE_S) || win.keyDown(SDL_SCANCODE_DOWN);
+    const bool a = win.keyDown(SDL_SCANCODE_A) || win.keyDown(SDL_SCANCODE_LEFT);
+    const bool d = win.keyDown(SDL_SCANCODE_D) || win.keyDown(SDL_SCANCODE_RIGHT);
+    const bool q = win.keyDown(SDL_SCANCODE_Q);
+    const bool e = win.keyDown(SDL_SCANCODE_E);
+
+    f32 strafe = 0.f;   // + = links
+    if (rmb) { strafe += a ? 1.f : 0.f; strafe -= d ? 1.f : 0.f; }
+    else     { m_heading += ((a ? 1.f : 0.f) - (d ? 1.f : 0.f)) * turnRate * dt; }
+    strafe += (q ? 1.f : 0.f) - (e ? 1.f : 0.f);
+    m_heading = wrapAngle(m_heading);
+
+    const glm::vec3 fwd (std::sin(m_heading), 0.f,  std::cos(m_heading));
+    const glm::vec3 left(std::cos(m_heading), 0.f, -std::sin(m_heading));
+    glm::vec3 move = fwd * ((w ? 1.f : 0.f) - (s ? 0.6f : 0.f)) + left * strafe * 0.8f;
+    const f32 len = glm::length(move);
+    if (len > 1.f) move /= len;
+    m_pos += move * runSpeed * dt;
+    m_speed = glm::length(move) * runSpeed;
+
+    // Kamera folgt beim Laufen sanft hinter die Figur (wie in WoW)
+    if (m_speed > 0.1f && !lmb && !rmb)
+        m_camYaw += wrapAngle(m_heading - m_camYaw) * std::min(dt * 2.5f, 1.f);
+    m_camYaw = wrapAngle(m_camYaw);
+
+    // ── Springen + Boden ──────────────────────────────────────
+    if (m_grounded && win.keyPressed(SDL_SCANCODE_SPACE)) { m_vy = 5.5f; m_grounded = false; }
+    m_vy -= 18.f * dt;
+    m_pos.y += m_vy * dt;
+    const f32 g = groundY(world, origin, m_pos);
+    if (m_pos.y <= g) { m_pos.y = g; m_vy = 0.f; m_grounded = true; }
+    else if (m_grounded && m_pos.y - g < 0.4f) { m_pos.y = g; m_vy = 0.f; }  // bergab am Boden bleiben
+    else m_grounded = false;
+}
+
+void PlayerController::applyCamera(Camera& cam, WorldData& world, const WorldOrigin& origin) const {
+    const glm::vec3 target = m_pos + glm::vec3(0.f, 0.75f, 0.f);
+    const glm::vec3 look(std::sin(m_camYaw) * std::cos(m_camPitch),
+                         -std::sin(m_camPitch),
+                         std::cos(m_camYaw) * std::cos(m_camPitch));
+    glm::vec3 eye = target - look * m_camDist;
+    eye.y = std::max(eye.y, groundY(world, origin, eye) + 0.3f);   // nicht in den Boden
+    cam.lookAt(eye, target);
+}
+
+glm::mat4 PlayerController::worldMatrix() const {
+    return glm::rotate(glm::translate(glm::mat4(1.f), m_pos), m_heading, glm::vec3(0, 1, 0));
+}
+
+} // namespace wg

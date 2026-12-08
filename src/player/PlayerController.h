@@ -1,0 +1,53 @@
+#pragma once
+#include "core/Types.h"
+#include "terrain/TerrainTile.h"
+
+#include <glm/glm.hpp>
+
+// ─────────────────────────────────────────────────────────────
+//  PlayerController.h  –  Laufen und Verfolgerkamera wie in WoW
+//
+//  W / S          vorwärts / rückwärts
+//  A / D          drehen (mit rechter Maustaste: seitwärts)
+//  Q / E          seitwärts gehen
+//  Leertaste      springen
+//  linke Maus     Kamera um die Figur drehen
+//  rechte Maus    Kamera drehen und Figur mitlenken
+//  Mausrad        heran-/wegzoomen
+// ─────────────────────────────────────────────────────────────
+
+namespace wg {
+
+class Window;
+class Camera;
+class WorldData;
+
+class PlayerController {
+public:
+    void place(const glm::vec3& pos, f32 heading) { m_pos = pos; m_heading = heading; m_camYaw = heading; }
+
+    void update(Window& win, f32 dt, WorldData& world, const WorldOrigin& origin);
+    void applyCamera(Camera& cam, WorldData& world, const WorldOrigin& origin) const;
+
+    [[nodiscard]] glm::mat4 worldMatrix() const;
+    [[nodiscard]] glm::vec3 position() const { return m_pos; }
+    [[nodiscard]] f32  speed()    const { return m_speed; }
+    [[nodiscard]] bool airborne() const { return !m_grounded; }
+
+    f32 runSpeed  = 6.0f;    // m/s
+    f32 turnRate  = 3.0f;    // rad/s
+    f32 mouseSens = 0.005f;  // rad pro Pixel
+
+private:
+    glm::vec3 m_pos{ 0.f };
+    f32  m_heading  = 0.f;   // Blickrichtung der Figur: vorwärts = (sin, 0, cos)
+    f32  m_vy       = 0.f;
+    bool m_grounded = true;
+    f32  m_speed    = 0.f;
+
+    f32 m_camYaw   = 0.f;    // gleiche Konvention wie m_heading
+    f32 m_camPitch = 0.35f;  // > 0 = Kamera schaut von oben
+    f32 m_camDist  = 7.0f;
+};
+
+} // namespace wg

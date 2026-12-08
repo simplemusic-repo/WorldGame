@@ -31,10 +31,18 @@ public:
     [[nodiscard]] glm::vec3 position()         const { return m_position; }
     [[nodiscard]] glm::vec3 forward()          const;
 
-    f32 moveSpeed  = 50.0f;   // metres/second
-    f32 mouseSens  = 0.15f;   // degrees per pixel
-    f32 nearPlane  = 0.5f;
-    f32 farPlane   = 10000.0f;
+    f32 moveSpeed  = 600.0f;      // Meter pro Sekunde
+    f32 mouseSens  = 0.15f;       // Grad pro Pixel
+    f32 nearPlane  = 30.0f;
+    f32 farPlane   = 600000.0f;   // 600 km Sichtweite
+    bool homogeneousDepth = true; // aus bgfx::getCaps(): GL -1..1, Metal/DX/Vulkan 0..1
+
+    void setYawPitch(f32 yawDeg, f32 pitchDeg) { m_yaw = yawDeg; m_pitch = pitchDeg; }
+    // Kamera an pos setzen und auf target ausrichten (Verfolgerkamera)
+    void lookAt(const glm::vec3& pos, const glm::vec3& target);
+    [[nodiscard]] f32 yaw()   const { return m_yaw; }
+    [[nodiscard]] f32 pitch() const { return m_pitch; }
+    [[nodiscard]] glm::vec3& positionRef() { return m_position; }
 
 private:
     glm::vec3 m_position = { 0.f, 200.f, 0.f };

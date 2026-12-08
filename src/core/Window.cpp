@@ -12,14 +12,15 @@ bool Window::init(const WindowConfig& cfg) {
         return false;
     }
 
-    u32 flags = SDL_WINDOW_SHOWN;
-    if (cfg.resizable)  flags |= SDL_WINDOW_RESIZABLE;
-    if (cfg.fullscreen) flags |= SDL_WINDOW_FULLSCREEN_DESKTOP;
-
+    SDL_DisplayMode dm{};
+    SDL_GetDesktopDisplayMode(0, &dm);
+    u32 flags = SDL_WINDOW_SHOWN | SDL_WINDOW_ALLOW_HIGHDPI
+              | (cfg.mode == DisplayMode::Fullscreen ? SDL_WINDOW_FULLSCREEN
+                                                     : SDL_WINDOW_FULLSCREEN_DESKTOP);
     m_window = SDL_CreateWindow(
         cfg.title.c_str(),
         SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED,
-        (int)cfg.width, (int)cfg.height,
+        dm.w > 0 ? dm.w : 1280, dm.h > 0 ? dm.h : 720,
         flags
     );
 
@@ -28,7 +29,8 @@ bool Window::init(const WindowConfig& cfg) {
         return false;
     }
 
-    WG_LOG_INFO("Window created  %ux%u  \"%s\"", cfg.width, cfg.height, cfg.title.c_str());
+    WG_LOG_INFO("Fenster: %ux%u Pixel, %s", width(), height(),
+                cfg.mode == DisplayMode::Fullscreen ? "Vollbild" : "Fenster-Vollbild");
     return true;
 }
 
@@ -45,6 +47,8 @@ Window::~Window() { shutdown(); }
 bool Window::pollEvents() {
     m_mouseDx = 0;
     m_mouseDy = 0;
+    m_wheel   = 0.f;
+    m_pressed.clear();
 
     SDL_Event e;
     while (SDL_PollEvent(&e)) {
@@ -53,9 +57,8 @@ bool Window::pollEvents() {
                 m_shouldClose = true;
                 break;
             case SDL_WINDOWEVENT:
-                if (e.window.event == SDL_WINDOWEVENT_RESIZED) {
-                    u32 w = (u32)e.window.data1;
-                    u32 h = (u32)e.window.data2;
+                if (e.window.event == SDL_WINDOWEVENT_SIZE_CHANGED) {
+                    const u32 w = width(), h = height();   // in Pixeln
                     WG_LOG_DEBUG("Window resized %ux%u", w, h);
                     if (onResize) onResize(w, h);
                 }
@@ -64,9 +67,13 @@ bool Window::pollEvents() {
                 m_mouseDx += e.motion.xrel;
                 m_mouseDy += e.motion.yrel;
                 break;
+            case SDL_MOUSEWHEEL:
+                m_wheel += e.wheel.preciseY;
+                break;
             case SDL_KEYDOWN:
                 if (e.key.keysym.scancode == SDL_SCANCODE_ESCAPE)
                     m_shouldClose = true;
+                if (!e.key.repeat) m_pressed.push_back(e.key.keysym.scancode);
                 break;
         }
     }
@@ -97,14 +104,19 @@ WindowHandles Window::nativeHandles() const {
 
 u32 Window::width() const {
     int w = 0, h = 0;
-    SDL_GetWindowSize(m_window, &w, &h);
+    SDL_GetWindowSizeInPixels(m_window, &w, &h);
     return (u32)w;
 }
 
 u32 Window::height() const {
     int w = 0, h = 0;
-    SDL_GetWindowSize(m_window, &w, &h);
+    SDL_GetWindowSizeInPixels(m_window, &w, &h);
     return (u32)h;
+}
+
+void Window::setDisplayMode(DisplayMode mode) {
+    SDL_SetWindowFullscreen(m_window, mode == DisplayMode::Fullscreen
+                                          ? SDL_WINDOW_FULLSCREEN : SDL_WINDOW_FULLSCREEN_DESKTOP);
 }
 
 bool Window::keyDown(SDL_Scancode key) const {

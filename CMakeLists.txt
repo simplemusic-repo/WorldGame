@@ -49,10 +49,27 @@ FetchContent_Declare(bgfx_cmake
     GIT_REPOSITORY https://github.com/bkaradzic/bgfx.cmake.git
     GIT_TAG        95ae2c22a596a2e097a286d62aa732b8f00699bd
 )
-set(BGFX_BUILD_TOOLS          OFF CACHE BOOL "" FORCE)
+# Werkzeuge: nur shaderc (Shader-Übersetzer) und bin2c (zum Einbetten)
+set(BGFX_BUILD_TOOLS          ON  CACHE BOOL "" FORCE)
+set(BGFX_BUILD_TOOLS_SHADER   ON  CACHE BOOL "" FORCE)
+set(BGFX_BUILD_TOOLS_BIN2C    ON  CACHE BOOL "" FORCE)
+set(BGFX_BUILD_TOOLS_GEOMETRY OFF CACHE BOOL "" FORCE)
+set(BGFX_BUILD_TOOLS_TEXTURE  OFF CACHE BOOL "" FORCE)
 set(BGFX_BUILD_EXAMPLES       OFF CACHE BOOL "" FORCE)
 set(BGFX_INSTALL              OFF CACHE BOOL "" FORCE)
 set(BGFX_CUSTOM_TARGETS       OFF CACHE BOOL "" FORCE)
+
+# ── zstd (entpackt die Welt-Datei) ───────────
+FetchContent_Declare(zstd
+    GIT_REPOSITORY https://github.com/facebook/zstd.git
+    GIT_TAG        v1.5.6
+    GIT_SHALLOW    TRUE
+    SOURCE_SUBDIR  build/cmake
+)
+set(ZSTD_BUILD_PROGRAMS OFF CACHE BOOL "" FORCE)
+set(ZSTD_BUILD_TESTS    OFF CACHE BOOL "" FORCE)
+set(ZSTD_BUILD_SHARED   OFF CACHE BOOL "" FORCE)
+set(ZSTD_BUILD_STATIC   ON  CACHE BOOL "" FORCE)
 
 # ── SDL2 ─────────────────────────────────────
 FetchContent_Declare(SDL2
@@ -118,7 +135,43 @@ else()
     set(CURL_USE_OPENSSL   ON  CACHE BOOL "" FORCE)
 endif()
 
-FetchContent_MakeAvailable(bgfx_cmake SDL2 glm stb curl)
+FetchContent_MakeAvailable(bgfx_cmake SDL2 glm stb curl zstd)
+
+# ─────────────────────────────────────────────
+#  Shader: beim Build übersetzen und als Header einbetten
+#  (pro Plattform nur das nötige Profil → schneller Build)
+# ─────────────────────────────────────────────
+FetchContent_GetProperties(bgfx SOURCE_DIR WG_BGFX_SRC)
+set(BGFX_SHADER_INCLUDE_PATH ${WG_BGFX_SRC}/src)
+include(${bgfx_cmake_SOURCE_DIR}/cmake/bgfxToolUtils.cmake)
+
+if(APPLE)
+    set(WG_SHADER_PROFILE metal)
+    set(WG_SHADER_DIR metal)
+elseif(WIN32)
+    set(WG_SHADER_PROFILE s_5_0)
+    set(WG_SHADER_DIR dxbc)
+else()
+    set(WG_SHADER_PROFILE spirv)
+    set(WG_SHADER_DIR spirv)
+endif()
+set(WG_SHADER_OUT ${CMAKE_BINARY_DIR}/shaders_gen)
+set(WG_SHADER_SRC ${CMAKE_SOURCE_DIR}/shaders/cel)
+
+bgfx_compile_shaders(TYPE VERTEX
+    SHADERS ${WG_SHADER_SRC}/vs_terrain.sc ${WG_SHADER_SRC}/vs_char.sc
+    VARYING_DEF ${WG_SHADER_SRC}/varying.def.sc
+    OUTPUT_DIR ${WG_SHADER_OUT}
+    PROFILES ${WG_SHADER_PROFILE}
+    OUT_FILES_VAR WG_VS_FILES
+    AS_HEADERS)
+bgfx_compile_shaders(TYPE FRAGMENT
+    SHADERS ${WG_SHADER_SRC}/fs_terrain.sc ${WG_SHADER_SRC}/fs_char.sc
+    VARYING_DEF ${WG_SHADER_SRC}/varying.def.sc
+    OUTPUT_DIR ${WG_SHADER_OUT}
+    PROFILES ${WG_SHADER_PROFILE}
+    OUT_FILES_VAR WG_FS_FILES
+    AS_HEADERS)
 
 # stb ist header-only
 add_library(stb INTERFACE)
@@ -132,10 +185,10 @@ file(GLOB_RECURSE WG_SOURCES
     "src/*.mm"
 )
 
-add_executable(WorldGame ${WG_SOURCES})
+add_executable(WorldGame ${WG_SOURCES} ${WG_VS_FILES} ${WG_FS_FILES})
 
 # bgfx/bx/bimg Include-Pfade kommen automatisch über die Targets
-target_include_directories(WorldGame PRIVATE src)
+target_include_directories(WorldGame PRIVATE src ${WG_SHADER_OUT}/${WG_SHADER_DIR})
 
 # Eigenes main() statt SDL2main (sonst fehlt unter Windows der Einstiegspunkt)
 target_compile_definitions(WorldGame PRIVATE SDL_MAIN_HANDLED)
@@ -151,6 +204,7 @@ target_link_libraries(WorldGame PRIVATE
     glm::glm
     stb
     libcurl
+    libzstd_static
 )
 
 # ─────────────────────────────────────────────

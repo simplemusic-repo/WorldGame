@@ -1,16 +1,8 @@
 name: Build WorldGame
 
+# Nur manuell starten (Actions → "Build WorldGame" → "Run workflow").
+# Pushen allein löst keinen Build aus – gebaut wird nur nach Rückfrage.
 on:
-  push:
-    branches: [ main, dev ]
-    # Nur bauen, wenn sich am Spiel selbst etwas ändert (nicht bei tools/ etc.)
-    paths:
-      - 'src/**'
-      - 'shaders/**'
-      - 'assets/**'
-      - 'CMakeLists.txt'
-      - 'CMakePresets.json'
-      - '.github/workflows/build.yml'
   workflow_dispatch:
 
 # Neuer Push bricht einen noch laufenden alten Build automatisch ab

@@ -1,166 +1,167 @@
 #include "TerrainTile.h"
-#include "core/Log.h"
-#include <glm/gtc/type_ptr.hpp>
+#include "world/WorldData.h"
+
 #include <algorithm>
 #include <cmath>
 
 namespace wg {
 
-TerrainTile::TerrainTile(TileCoord coord) : m_coord(coord) {}
+bgfx::VertexLayout TerrainVertex::layout;
 
-TerrainTile::~TerrainTile() { evict(); }
-
-// ── Worker thread ─────────────────────────────────────────────
-
-bool TerrainTile::loadHeightmap(HeightmapFetcher& fetcher) {
-    m_state.store(TileState::Loading);
-    if (!fetcher.fetch(m_coord, m_heightmap)) {
-        m_state.store(TileState::Failed);
-        return false;
-    }
-    buildMesh();
-    // State stays Loading until uploadToGPU() is called on main thread
-    return true;
+void TerrainVertex::initLayout() {
+    layout.begin()
+        .add(bgfx::Attrib::Position,  3, bgfx::AttribType::Float)
+        .add(bgfx::Attrib::Normal,    3, bgfx::AttribType::Float)
+        .add(bgfx::Attrib::Color0,    4, bgfx::AttribType::Uint8, true)
+        .add(bgfx::Attrib::TexCoord0, 2, bgfx::AttribType::Float)
+        .end();
 }
 
-// ── Mesh building (worker thread) ────────────────────────────
+namespace {
 
-void TerrainTile::buildMesh() {
-    const int N    = TILE_SIZE_VERTS;
-    const float WS = TILE_WORLD_SIZE;
+constexpr i32 N = TerrainTile::kCells;
+constexpr i32 V = N + 1;          // Vertices pro Kante
+constexpr i32 G = N + 3;          // Stichproben-Raster inkl. 1 Zelle Rand
 
-    // Tile origin in world space
-    glm::vec3 origin{
-        m_coord.x * WS,
-        0.f,
-        m_coord.y * WS
-    };
+// Grundfarben der Klimazonen (BotW-artig, leicht überzeichnet)
+const glm::vec3 kClimateColor[(int)Climate::Count] = {
+    { 86, 146,  62},   // Ozean (Ersatzfarbe für Küstenland)
+    {236, 242, 248},   // Eis
+    {168, 170, 132},   // Tundra
+    { 52,  98,  66},   // Borealer Wald
+    { 86, 146,  62},   // Gemäßigt
+    {156, 168,  84},   // Mediterran
+    {176, 184, 102},   // Steppe
+    {230, 200, 140},   // Wüste
+    {196, 176,  92},   // Savanne
+    { 34, 112,  50},   // Regenwald
+};
 
-    m_vertices.clear();
-    m_vertices.reserve(N * N);
-    m_indices.clear();
-    m_indices.reserve((N-1) * (N-1) * 6);
+// Klimafarbe weich zwischen den 0,25°-Rasterpunkten überblenden
+glm::vec3 climateColor(const WorldData& w, f64 lat, f64 lon) {
+    const WorldInfo& in = w.info();
+    const f64 cdeg = 180.0 / in.climateH;
+    const f64 fr = (90.0 - lat) / cdeg - 0.5;
+    const f64 fc = (lon + 180.0) / cdeg - 0.5;
+    const i64 r0 = (i64)std::floor(fr), c0 = (i64)std::floor(fc);
+    const f32 tr = (f32)(fr - r0), tc = (f32)(fc - c0);
+    glm::vec3 sum(0.f);
+    f32 wsum = 0.f;
+    for (int dr = 0; dr <= 1; ++dr)
+        for (int dc = 0; dc <= 1; ++dc) {
+            const Climate z = w.climateCell(r0 + dr, c0 + dc);
+            if (z == Climate::Ocean) continue;
+            const f32 wt = (dr ? tr : 1.f - tr) * (dc ? tc : 1.f - tc);
+            sum  += kClimateColor[(int)z] * wt;
+            wsum += wt;
+        }
+    return wsum > 1e-4f ? sum / wsum : kClimateColor[(int)Climate::Temperate];
+}
 
-    m_minH =  1e9f;
-    m_maxH = -1e9f;
+u32 packAbgr(const glm::vec3& rgb, bool water) {
+    auto c = [](f32 v) { return (u32)std::clamp(v, 0.f, 255.f); };
+    return (water ? 0xFFu : 0x00u) << 24 | c(rgb.b) << 16 | c(rgb.g) << 8 | c(rgb.r);
+}
 
-    // Build vertices
-    for (int z = 0; z < N; ++z) {
-        for (int x = 0; x < N; ++x) {
-            float u = (float)x / (N - 1);
-            float v = (float)z / (N - 1);
-            float h = m_heightmap.sample(u, v);
+bgfx::IndexBufferHandle g_ibh = BGFX_INVALID_HANDLE;
 
-            m_minH = std::min(m_minH, h);
-            m_maxH = std::max(m_maxH, h);
+} // namespace
 
-            glm::vec3 normal = computeNormal(x, z);
+f32 terrainHeightAt(WorldData& world, f64 lat, f64 lon, bool* water) {
+    const f64 deg = world.info().cellDeg;
+    const f64 fr = (90.0 - lat) / deg - 0.5;     // Vertices liegen auf Zellmitten
+    const f64 fc = (lon + 180.0) / deg - 0.5;
+    const i64 r = (i64)std::floor(fr), c = (i64)std::floor(fc);
+    const f32 v = (f32)(fr - r), u = (f32)(fc - c);   // v nach Süden, u nach Osten
+    f32 ha, hb, hc, hd; bool wa, wb, wc, wd;
+    world.sample(r,     c,     ha, wa);   // a ─ b
+    world.sample(r,     c + 1, hb, wb);   // │ ╱ │
+    world.sample(r + 1, c,     hc, wc);   // c ─ d
+    world.sample(r + 1, c + 1, hd, wd);
+    if (water) *water = (u + v <= 1.f) ? wa : wd;
+    if (u + v <= 1.f) return ha + u * (hb - ha) + v * (hc - ha);
+    return hd + (1.f - u) * (hc - hd) + (1.f - v) * (hb - hd);
+}
 
-            TerrainVertex vert{};
-            vert.x = origin.x + u * WS;
-            vert.y = h;
-            vert.z = origin.z + v * WS;
-            vert.nx = normal.x;
-            vert.ny = normal.y;
-            vert.nz = normal.z;
-            vert.u  = u;
-            vert.v  = v;
-            vert.height = h;
-            m_vertices.push_back(vert);
+TerrainTile::~TerrainTile() {
+    if (bgfx::isValid(m_vbh)) bgfx::destroy(m_vbh);
+}
+
+void TerrainTile::build(WorldData& world, const WorldOrigin& o) {
+    const f64 deg = world.info().cellDeg;
+    const i64 row0 = (i64)m_key.ty * N;
+    const i64 col0 = (i64)m_key.tx * N;
+
+    // Höhen + Wasser mit 1 Zelle Rand (für Normalen)
+    std::vector<f32> h((size_t)G * G);
+    std::vector<u8>  wat((size_t)G * G);
+    for (i32 i = 0; i < G; ++i)
+        for (i32 j = 0; j < G; ++j) {
+            f32 hm; bool wt;
+            world.sample(row0 + i - 1, col0 + j - 1, hm, wt);
+            h[(size_t)i * G + j]   = hm;
+            wat[(size_t)i * G + j] = wt;
+        }
+
+    const f32 s   = o.heightScale;
+    const f32 dxm = (f32)(2.0 * deg * o.metersPerDegLon);
+    const f32 dzm = (f32)(2.0 * deg * o.metersPerDegLat);
+
+    m_verts.resize((size_t)V * V);
+    for (i32 i = 0; i < V; ++i) {
+        const f64 lat = world.cellLat(row0 + i);
+        for (i32 j = 0; j < V; ++j) {
+            const f64 lon = -180.0 + (col0 + j + 0.5) * deg;   // ungewickelt
+            const size_t g = (size_t)(i + 1) * G + (j + 1);
+            const bool water = wat[g] != 0;
+            const f32 hm = h[g];
+
+            glm::vec3 n(0.f, 1.f, 0.f);
+            if (!water) {
+                const f32 dhdx = (h[g + 1] - h[g - 1]) * s / dxm;
+                const f32 dhdz = (h[g + G] - h[g - G]) * s / dzm;   // +z = Süden
+                n = glm::normalize(glm::vec3(-dhdx, 1.f, -dhdz));
+            }
+
+            const glm::vec3 p = o.toLocal(lat, lon, hm);
+            TerrainVertex& v = m_verts[(size_t)i * V + j];
+            v.x = p.x; v.y = p.y; v.z = p.z;
+            v.nx = n.x; v.ny = n.y; v.nz = n.z;
+            v.abgr    = packAbgr(climateColor(world, lat, lon), water);
+            v.heightM = hm;
+            v.latDeg  = (f32)lat;
         }
     }
+    m_built = true;
+}
 
-    // Build indices (two triangles per quad)
-    for (int z = 0; z < N-1; ++z) {
-        for (int x = 0; x < N-1; ++x) {
-            u32 i00 =  z    * N + x;
-            u32 i10 =  z    * N + (x+1);
-            u32 i01 = (z+1) * N + x;
-            u32 i11 = (z+1) * N + (x+1);
-            m_indices.push_back(i00); m_indices.push_back(i01); m_indices.push_back(i10);
-            m_indices.push_back(i10); m_indices.push_back(i01); m_indices.push_back(i11);
-        }
+void TerrainTile::upload() {
+    if (!m_built || bgfx::isValid(m_vbh)) return;
+    m_vbh = bgfx::createVertexBuffer(
+        bgfx::copy(m_verts.data(), (u32)(m_verts.size() * sizeof(TerrainVertex))),
+        TerrainVertex::layout);
+    m_verts.clear();
+    m_verts.shrink_to_fit();
+}
+
+bgfx::IndexBufferHandle TerrainTile::sharedIndexBuffer() {
+    if (!bgfx::isValid(g_ibh)) {
+        std::vector<u16> idx;
+        idx.reserve((size_t)N * N * 6);
+        for (i32 i = 0; i < N; ++i)
+            for (i32 j = 0; j < N; ++j) {
+                const u16 a = (u16)(i * V + j), b = (u16)(a + 1);
+                const u16 c = (u16)(a + V),     d = (u16)(c + 1);
+                // Gegen den Uhrzeigersinn von oben gesehen (y nach oben, z = Süden)
+                idx.insert(idx.end(), { a, c, b, b, c, d });
+            }
+        g_ibh = bgfx::createIndexBuffer(bgfx::copy(idx.data(), (u32)(idx.size() * sizeof(u16))));
     }
-
-    // Bounding box
-    bbMin = { origin.x,       m_minH, origin.z       };
-    bbMax = { origin.x + WS,  m_maxH, origin.z + WS  };
-    m_center = (bbMin + bbMax) * 0.5f;
+    return g_ibh;
 }
 
-glm::vec3 TerrainTile::computeNormal(int x, int z) const {
-    const int N = TILE_SIZE_VERTS;
-    const float WS = TILE_WORLD_SIZE;
-    float stepU = 1.f / (N - 1);
-    float stepV = 1.f / (N - 1);
-
-    // Central differences with clamped neighbours
-    int x0 = std::max(x-1, 0);
-    int x1 = std::min(x+1, N-1);
-    int z0 = std::max(z-1, 0);
-    int z1 = std::min(z+1, N-1);
-
-    float hL = m_heightmap.sample(x0 * stepU, z  * stepV);
-    float hR = m_heightmap.sample(x1 * stepU, z  * stepV);
-    float hD = m_heightmap.sample(x  * stepU, z0 * stepV);
-    float hU = m_heightmap.sample(x  * stepU, z1 * stepV);
-
-    float dx = WS * stepU * 2.f;
-    float dz = WS * stepV * 2.f;
-
-    return glm::normalize(glm::vec3{
-        -(hR - hL) / dx,
-        1.f,
-        -(hU - hD) / dz
-    });
-}
-
-// ── Main/Render thread ────────────────────────────────────────
-
-bool TerrainTile::uploadToGPU(bgfx::VertexLayout& layout) {
-    if (m_vertices.empty() || m_indices.empty()) return false;
-
-    const bgfx::Memory* vMem = bgfx::copy(
-        m_vertices.data(),
-        (u32)(m_vertices.size() * sizeof(TerrainVertex)));
-
-    const bgfx::Memory* iMem = bgfx::copy(
-        m_indices.data(),
-        (u32)(m_indices.size() * sizeof(u32)));
-
-    m_vbh = bgfx::createVertexBuffer(vMem, layout);
-    m_ibh = bgfx::createIndexBuffer(iMem, BGFX_BUFFER_INDEX32);
-
-    if (!bgfx::isValid(m_vbh) || !bgfx::isValid(m_ibh)) {
-        WG_LOG_ERROR("GPU upload failed for tile %s", m_coord.toString().c_str());
-        m_state.store(TileState::Failed);
-        return false;
-    }
-
-    // Free CPU copy
-    m_vertices.clear(); m_vertices.shrink_to_fit();
-    m_indices.clear();  m_indices.shrink_to_fit();
-    m_heightmap.heights.clear(); m_heightmap.heights.shrink_to_fit();
-
-    m_state.store(TileState::Ready);
-    WG_LOG_DEBUG("Tile %s uploaded to GPU  h=[%.0f..%.0f]m",
-                 m_coord.toString().c_str(), m_minH, m_maxH);
-    return true;
-}
-
-void TerrainTile::draw(bgfx::ProgramHandle shader, u16 viewId) {
-    if (m_state.load() != TileState::Ready) return;
-
-    bgfx::setVertexBuffer(0, m_vbh);
-    bgfx::setIndexBuffer(m_ibh);
-    bgfx::setState(BGFX_STATE_DEFAULT);
-    bgfx::submit(viewId, shader);
-}
-
-void TerrainTile::evict() {
-    if (bgfx::isValid(m_vbh)) { bgfx::destroy(m_vbh); m_vbh = BGFX_INVALID_HANDLE; }
-    if (bgfx::isValid(m_ibh)) { bgfx::destroy(m_ibh); m_ibh = BGFX_INVALID_HANDLE; }
-    m_state.store(TileState::Evicted);
+void TerrainTile::destroyShared() {
+    if (bgfx::isValid(g_ibh)) { bgfx::destroy(g_ibh); g_ibh = BGFX_INVALID_HANDLE; }
 }
 
 } // namespace wg

@@ -1,83 +1,67 @@
 #pragma once
 #include "TerrainTile.h"
-#include "HeightmapFetcher.h"
 #include "core/Types.h"
-#include <glm/glm.hpp>
-#include <unordered_map>
-#include <queue>
-#include <thread>
-#include <mutex>
-#include <condition_variable>
+
 #include <atomic>
-#include <vector>
+#include <condition_variable>
+#include <deque>
 #include <memory>
+#include <mutex>
+#include <thread>
+#include <unordered_map>
+#include <unordered_set>
+#include <vector>
 
 // ─────────────────────────────────────────────────────────────
-//  TileManager.h
-//  Manages the streaming world:
-//  • Determines which tiles are needed based on camera position
-//  • Downloads/loads them asynchronously on worker threads
-//  • Uploads ready tiles to GPU on main thread
-//  • Evicts tiles that are too far away (LRU cache)
+//  TileManager.h  –  hält die Geländekacheln rund um die Kamera
+//  Worker-Threads bauen Meshes, der Main-Thread lädt sie auf die GPU.
 // ─────────────────────────────────────────────────────────────
 
 namespace wg {
 
+class WorldData;
+
 struct TileManagerConfig {
-    int    zoomLevel    = 10;      // OSM zoom (10 ≈ 5km tiles)
-    int    loadRadius   = 3;       // tiles around camera to load
-    int    maxCached    = 64;      // max tiles in GPU memory
-    int    workerCount  = 2;       // background download threads
-    std::string cacheDir;          // path to disk cache
+    i32 radius      = 5;   // Kacheln (à 1°) in jede Richtung
+    i32 workerCount = 2;
+    i32 uploadsPerFrame = 6;
 };
 
 class TileManager {
 public:
-    TileManager() = default;
     ~TileManager();
 
-    bool init(const TileManagerConfig& cfg);
+    bool init(const TileManagerConfig& cfg, WorldData* world, const WorldOrigin& origin);
     void shutdown();
 
-    // Call each frame with current camera world position
-    void update(const glm::vec3& cameraWorldPos);
+    // Main-Thread, jedes Frame
+    void update(f64 camLat, f64 camLon);
+    void uploadPending();
+    void drawAll(bgfx::ProgramHandle program, bgfx::ViewId view);
+    // nur Kacheln direkt um die Kamera (für die Nahbereichs-Ansicht)
+    void drawNear(bgfx::ProgramHandle program, bgfx::ViewId view, f64 camLat, f64 camLon);
 
-    // Call on render thread after update(); uploads ready tiles to GPU
-    void uploadPendingTiles();
-
-    // Draw all ready tiles
-    void drawAll(bgfx::ProgramHandle shader, u16 viewId);
-
-    [[nodiscard]] int tilesReady()   const;
-    [[nodiscard]] int tilesLoading() const;
-    [[nodiscard]] int tilesPending() const;
+    [[nodiscard]] i32 tilesReady()   const;
+    [[nodiscard]] i32 tilesLoading() const;
 
 private:
-    void workerThread();
-    void evictDistantTiles(const TileCoord& center);
-    TileCoord worldPosToTile(const glm::vec3& pos) const;
+    void workerLoop();
 
     TileManagerConfig m_cfg;
+    WorldData*        m_world = nullptr;
+    WorldOrigin       m_origin;
 
-    std::unordered_map<TileCoord, std::shared_ptr<TerrainTile>> m_tiles;
-    std::mutex m_tilesMutex;
+    std::unordered_map<TileKey, std::shared_ptr<TerrainTile>, TileKeyHash> m_tiles;
 
-    // Queue of tiles waiting to be loaded on worker threads
-    std::queue<TileCoord>   m_loadQueue;
-    std::mutex              m_queueMutex;
-    std::condition_variable m_queueCV;
-
-    // Tiles that have been loaded on worker threads and await GPU upload
-    std::vector<std::shared_ptr<TerrainTile>> m_uploadQueue;
-    std::mutex m_uploadMutex;
+    std::mutex              m_qMutex;
+    std::condition_variable m_qCv;
+    std::deque<std::shared_ptr<TerrainTile>> m_queue;   // zu bauen
+    std::vector<std::shared_ptr<TerrainTile>> m_done;   // gebaut, noch nicht hochgeladen
+    std::unordered_set<TileKey, TileKeyHash> m_wanted;  // aktuell gewünschte Kacheln
 
     std::vector<std::thread> m_workers;
     std::atomic<bool>        m_running{ false };
-
-    bgfx::VertexLayout m_vertexLayout;
-    HeightmapFetcher*  m_fetcher = nullptr;
-
-    TileCoord m_lastCenterTile{ -1, -1, -1 };
+    std::atomic<i32>         m_inFlight{ 0 };
 };
 
 } // namespace wg
