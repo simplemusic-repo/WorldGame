@@ -78,6 +78,7 @@ void PlayerController::update(Window& win, f32 dt, WorldData& world, const World
     m_vy -= 18.f * dt;
     m_pos.y += m_vy * dt;
     const f32 g = groundY(world, origin, m_pos, ground);
+    m_groundY = g;
     if (m_pos.y <= g) { m_pos.y = g; m_vy = 0.f; m_grounded = true; }
     else if (m_grounded && m_pos.y - g < 0.4f) { m_pos.y = g; m_vy = 0.f; }  // bergab am Boden bleiben
     else m_grounded = false;

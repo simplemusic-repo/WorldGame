@@ -1,5 +1,6 @@
 #include "Character.h"
 
+#include <algorithm>
 #include <cmath>
 #include <glm/gtc/matrix_transform.hpp>
 
@@ -97,7 +98,7 @@ void Character::update(f32 dt, f32 speed, bool airborne) {
     m_bones[(size_t)Bone::FootR] = joint(kHipR, Rx(-sw * 0.7f));
 }
 
-void Character::draw(bgfx::ViewId view, bgfx::ProgramHandle program, const mat4& world) {
+void Character::draw(bgfx::ViewId view, bgfx::ProgramHandle program, const mat4& world, f32 groundY) {
     const u64 solid = BGFX_STATE_WRITE_RGB | BGFX_STATE_WRITE_A | BGFX_STATE_WRITE_Z
                     | BGFX_STATE_DEPTH_TEST_LESS | BGFX_STATE_MSAA;
 
@@ -107,7 +108,11 @@ void Character::draw(bgfx::ViewId view, bgfx::ProgramHandle program, const mat4&
         addDisc(md, T({ 0, 0.015f, 0 }) * S({ 0.3f, 1, 0.3f }), { 0.08f, 0.10f, 0.12f }, 0.45f);
         m_shadow = upload(Bone::Root, md);
     }
-    bgfx::setTransform(&world[0][0]);
+    // Schatten liegt auf dem Boden; je höher die Figur, desto kleiner wird er
+    const f32 height = std::max(world[3][1] - groundY, 0.f);
+    const f32 shrink = 1.f - std::min(height / 3.f, 1.f) * 0.55f;
+    const mat4 shadow = T({ world[3][0], groundY, world[3][2] }) * S({ shrink, 1.f, shrink });
+    bgfx::setTransform(&shadow[0][0]);
     bgfx::setVertexBuffer(0, m_shadow.vb);
     bgfx::setIndexBuffer(m_shadow.ib);
     bgfx::setState(BGFX_STATE_WRITE_RGB | BGFX_STATE_DEPTH_TEST_LESS | BGFX_STATE_BLEND_ALPHA);

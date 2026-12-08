@@ -53,7 +53,8 @@ public:
     void update(f32 dt, f32 speed, bool airborne);
 
     // world: Position + Blickrichtung der Figur
-    void draw(bgfx::ViewId view, bgfx::ProgramHandle program, const glm::mat4& world);
+    // groundY: Bodenhöhe unter der Figur – der Schatten bleibt dort liegen
+    void draw(bgfx::ViewId view, bgfx::ProgramHandle program, const glm::mat4& world, f32 groundY);
 
 private:
     std::array<Item, (size_t)Slot::Count> m_items;

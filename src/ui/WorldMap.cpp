@@ -159,11 +159,12 @@ void WorldMap::setOpen(bool open, f64 lat, f64 lon) {
 }
 
 void WorldMap::mapRect(u32 sw, u32 sh, f32& x, f32& y, f32& w, f32& h) const {
-    w = (f32)sw * 0.94f;
+    // mittig, halbe Bildschirmbreite
+    w = (f32)sw * 0.5f;
     h = w * 0.5f;
-    if (h > (f32)sh * 0.86f) { h = (f32)sh * 0.86f; w = h * 2.f; }
+    if (h > (f32)sh * 0.5f) { h = (f32)sh * 0.5f; w = h * 2.f; }
     x = ((f32)sw - w) * 0.5f;
-    y = ((f32)sh - h) * 0.5f + (f32)sh * 0.02f;
+    y = ((f32)sh - h) * 0.5f;
 }
 
 void WorldMap::clampView() {
@@ -224,7 +225,7 @@ bool WorldMap::handleInput(Window& win, u32 sw, u32 sh, f64& outLat, f64& outLon
 }
 
 void WorldMap::drawMap(UiRenderer& ui, u32 sw, u32 sh, f64 lat, f64 lon, f32 ang) {
-    ui.rect(0, 0, (f32)sw, (f32)sh, { 0.05f, 0.07f, 0.09f, 0.82f });   // abdunkeln
+    ui.rect(0, 0, (f32)sw, (f32)sh, { 0.05f, 0.07f, 0.09f, 0.45f });   // leicht abdunkeln
     f32 x, y, w, h;
     mapRect(sw, sh, x, y, w, h);
     const f32 s = (f32)sh / 1080.f;

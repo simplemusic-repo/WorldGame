@@ -320,7 +320,7 @@ int main(int /*argc*/, char** /*argv*/) {
                 bgfx::setUniform(u_grassFade, gf);
                 if (bgfx::isValid(grassProgram)) grass.draw(VIEW_NEAR, grassProgram);
                 if (bgfx::isValid(charProgram))
-                    gnome.draw(VIEW_NEAR, charProgram, player.worldMatrix());
+                    gnome.draw(VIEW_NEAR, charProgram, player.worldMatrix(), player.floorY());
             }
         }
 
