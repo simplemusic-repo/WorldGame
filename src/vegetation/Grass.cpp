@@ -138,7 +138,7 @@ GrassField::Chunk GrassField::build(i32 cx, i32 cz, i32 lod, WorldData& world, c
         for (int gx = 0; gx <= 4; ++gx)
             maxLush = std::max(maxLush, lushAt(x0 + gx * kChunk * 0.25f, z0 + gz * kChunk * 0.25f));
     const f32 lushBoost = 1.f + 4.5f * maxLush;
-    const i32 tries = (i32)(kChunk * kChunk * std::min(maxD * 1.15f, kMaxDensity) * 1.75f * lushBoost * m_density);
+    const i32 tries = (i32)(kChunk * kChunk * std::min(maxD * 1.15f, kMaxDensity) * 1.75f * lushBoost * m_density * 1.3f);
 
     // Bodenhöhe einmal auf einem feinen Raster (0,5 m) ausrechnen und dann
     // nur noch interpolieren – viel schneller bei dichtem Gras
@@ -184,13 +184,24 @@ GrassField::Chunk GrassField::build(i32 cx, i32 cz, i32 lod, WorldData& world, c
         // Dichte schwankt natürlich: Flecken mit sattem, dichtem Gras und lichtere Stellen
         const f32 patch = std::clamp((groundDetail(x * 0.55 + 333.0, z * 0.55 - 71.0) / 8.f - 0.45f) * 2.2f, 0.3f, 1.75f);
         const f32 lush  = lushAt(x, z);
+        // kleine kahle Stellen (1–6 m), weich ausgefranst
+        const f32 holeN = gradientNoise(x / 6.5 + 311.0, z / 6.5 - 97.0) + 0.5f * gradientNoise(x / 2.3 - 5.0, z / 2.3 + 41.0);
+        const f32 hole  = sstep(0.32f, 0.52f, holeN);
+        if (hole > 0.f && rng.f() < hole) continue;
+        // sichtbar wechselnde Dichte: lichte und volle Flächen (10–40 m)
+        const f32 varN  = gradientNoise(x / 23.0 - 71.0, z / 23.0 + 19.0) * 0.8f + gradientNoise(x / 9.0 + 3.0, z / 9.0 - 8.0) * 0.4f;
+        const f32 vary  = std::clamp(0.55f + varN * 1.1f, 0.15f, 1.f);
+        if (rng.f() > vary) continue;
         const f32 local = st.density * patch * (1.f + 4.5f * lush) / (std::min(maxD * 1.15f, kMaxDensity) * 1.75f * lushBoost)
                         * std::pow(1.f - bare, 1.5f) * (1.f - steep);
         if (rng.f() > local) continue;
         if (waterY != kNoWater && y < waterY + 0.05f) continue;   // kein Gras unter Wasser
 
         const glm::vec3 clumpCol = groundTint(x, z, baseCol);
-        const f32 clumpH = st.height * (0.6f + 0.8f * rng.f()) * (0.75f + 0.5f * clump) * (1.f + 0.35f * lush);
+        // Höhe wechselt ständig: Felder von kurzem und hohem Gras, dazu je Büschel Zufall
+        const f32 hN = gradientNoise(x / 17.0 + 57.0, z / 17.0 - 23.0) * 0.9f + gradientNoise(x / 5.5 - 9.0, z / 5.5 + 66.0) * 0.45f;
+        const f32 hVar = std::clamp(1.0f + hN * 0.95f, 0.4f, 1.75f);
+        const f32 clumpH = st.height * (0.55f + 0.9f * rng.f()) * (0.75f + 0.5f * clump) * (1.f + 0.35f * lush) * hVar;
 
         for (i32 b = 0; b < bladesPerClump; ++b) {
             const f32 bx = x + (rng.f() - 0.5f) * 0.12f, bz = z + (rng.f() - 0.5f) * 0.12f;
