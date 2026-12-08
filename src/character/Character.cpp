@@ -58,10 +58,14 @@ Item boots(const vec3& c)                     { return makeItem("Stiefel", Slot:
 
 // ── Character ────────────────────────────────────────────────
 
-Character::~Character() {
+Character::~Character() { release(); }
+
+void Character::release() {
     for (auto& it : m_items) it.destroy();
     if (bgfx::isValid(m_shadow.vb)) bgfx::destroy(m_shadow.vb);
     if (bgfx::isValid(m_shadow.ib)) bgfx::destroy(m_shadow.ib);
+    m_shadow.vb = BGFX_INVALID_HANDLE;
+    m_shadow.ib = BGFX_INVALID_HANDLE;
 }
 
 void Character::equip(Item item) {

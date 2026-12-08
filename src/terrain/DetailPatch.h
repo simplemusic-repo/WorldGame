@@ -36,6 +36,8 @@ public:
     static constexpr f32 kFade    = 160.f;                  // Überblendung am Rand (m)
 
     ~DetailPatch();
+    // Grafikdaten freigeben – muss VOR dem Abschalten der Grafik passieren
+    void release();
 
     // Baut das Netz neu, wenn sich die Figur weit genug bewegt hat
     void update(const glm::vec3& focus, WorldData& world, const WorldOrigin& origin);

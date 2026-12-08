@@ -42,6 +42,8 @@ Item makeItem(const std::string& name, Slot slot,
 class Character {
 public:
     ~Character();
+    // Grafikdaten freigeben – muss VOR dem Abschalten der Grafik passieren
+    void release();
 
     void equip(Item item);        // ersetzt das Teil im Slot
     void unequip(Slot slot);

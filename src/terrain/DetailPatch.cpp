@@ -83,9 +83,13 @@ f32 detailedHeight(WorldData& world, const WorldOrigin& o, f32 x, f32 z, f32 wei
     return tri + (sm - tri) * weight + groundDetail(x, z) * weight;
 }
 
-DetailPatch::~DetailPatch() {
+DetailPatch::~DetailPatch() { release(); }
+
+void DetailPatch::release() {
     if (bgfx::isValid(m_vbh)) bgfx::destroy(m_vbh);
     if (bgfx::isValid(m_ibh)) bgfx::destroy(m_ibh);
+    m_vbh = BGFX_INVALID_HANDLE;
+    m_ibh = BGFX_INVALID_HANDLE;
 }
 
 f32 DetailPatch::fadeWeight(f32 x, f32 z) const {

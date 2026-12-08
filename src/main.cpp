@@ -116,6 +116,7 @@ int main(int /*argc*/, char** /*argv*/) {
     wg::PlayerController player;
     player.ground = &detail;
     bool flying = false;          // F: freier Flug zum Erkunden
+    bool showStats = false;       // F3: bgfx-Statistik
     bool playerPlaced = false;
 
     auto u_lightDir   = bgfx::createUniform("u_lightDir",   bgfx::UniformType::Vec4);
@@ -168,6 +169,10 @@ int main(int /*argc*/, char** /*argv*/) {
                 p.y = wg::terrainHeightAt(world, la, lo) * origin.heightScale;
                 player.place(p, 0.f);
             }
+        }
+        if (window.keyPressed(SDL_SCANCODE_F3)) {   // technische Statistik ein/aus
+            showStats = !showStats;
+            bgfx::setDebug(BGFX_DEBUG_TEXT | (showStats ? BGFX_DEBUG_STATS : 0));
         }
         if (worldReady && window.keyPressed(SDL_SCANCODE_T)) {   // Kleidung tauschen
             robeIdx = (robeIdx + 1) % (int)(sizeof(robes) / sizeof(robes[0]));
@@ -285,7 +290,10 @@ int main(int /*argc*/, char** /*argv*/) {
         renderer.endFrame();
     }
 
+    // Reihenfolge wichtig: erst alle Grafikdaten freigeben, dann die Grafik abschalten
     tiles.shutdown();
+    detail.release();
+    gnome.release();
     if (bgfx::isValid(terrainProgram)) bgfx::destroy(terrainProgram);
     if (bgfx::isValid(charProgram))    bgfx::destroy(charProgram);
     for (auto u : { u_lightDir, u_lightColor, u_camPos, u_fogColor, u_fogParams, u_holeRect })

@@ -33,7 +33,7 @@ bool Renderer::init(void* nativeWindowHandle, void* nativeDisplayHandle,
     }
 
     if (cfg.debug) {
-        bgfx::setDebug(BGFX_DEBUG_TEXT | BGFX_DEBUG_STATS);
+        bgfx::setDebug(BGFX_DEBUG_TEXT);   // Statistik mit F3 (sonst verdeckt sie die Infozeile)
     }
 
     m_init = true;
