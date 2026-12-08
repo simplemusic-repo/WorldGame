@@ -48,10 +48,14 @@ void main()
     vec2  pdir  = pd > 0.001 ? away / pd : vec2(1.0, 0.0);
 
     vec3 off = a_normal * shrink;
-    // halb so starkes Knicken wie zuvor
-    off.y   *= 1.0 - push * 0.275 * tip;
+    // Ausweichen: der GANZE Halm neigt sich vom Fuß aus zur Seite (Drehung
+    // um den Fußpunkt, bis ~35°), nicht nur die obere Hälfte
+    float ang = push * 0.62;
+    float lean = off.y * sin(ang);
+    off.y   *= cos(ang);
     vec3 wp  = base + off;
-    wp.xz   += (wind * (1.0 - push * 0.5) + pdir * push * 0.275) * tip * tip * shrink;
+    wp.xz   += pdir * lean + pdir * push * 0.06 * tip * tip * shrink;   // Spitze minimal mehr
+    wp.xz   += wind * (1.0 - push * 0.5) * tip * tip * shrink;
 
     v_worldPos  = wp;
     v_normal    = vec3(0.0, 1.0, 0.0);

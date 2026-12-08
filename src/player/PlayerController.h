@@ -54,7 +54,7 @@ public:
     f32 sprintScale = 1.6f;    // Shift: Rennen
     f32 turnRate    = 3.0f;    // rad/s
     f32 mouseSens   = 0.004f;  // rad pro Pixel (20 % sanfter als zuvor)
-    f32 maxCamDist  = 12.25f;  // höchstens so weit herauszoomen (30 % weniger als zuvor)
+    f32 maxCamDist  = 5.0f;    // höchstens so weit herauszoomen (Wunsch: nicht weiter als ~5 m)
 
 private:
     glm::vec3 m_pos{ 0.f };
@@ -69,7 +69,7 @@ private:
     f32 m_camYaw   = 0.f;    // gleiche Konvention wie m_heading
     f32 m_camPitch = 0.35f;  // > 0 = Kamera schaut von oben
     f32 m_camDist  = 7.0f;
-    f32 m_camDistTarget = 7.0f;
+    f32 m_camDistTarget = 4.5f;
     bool m_walkMode = false;   // „/“: Gehen statt Laufen
 };
 
