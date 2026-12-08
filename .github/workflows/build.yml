@@ -3,8 +3,14 @@ name: Build WorldGame
 on:
   push:
     branches: [ main, dev ]
-  pull_request:
-    branches: [ main ]
+    # Nur bauen, wenn sich am Spiel selbst etwas ändert (nicht bei tools/ etc.)
+    paths:
+      - 'src/**'
+      - 'shaders/**'
+      - 'assets/**'
+      - 'CMakeLists.txt'
+      - 'CMakePresets.json'
+      - '.github/workflows/build.yml'
   workflow_dispatch:
 
 # Neuer Push bricht einen noch laufenden alten Build automatisch ab
