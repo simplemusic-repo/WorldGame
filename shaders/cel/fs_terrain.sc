@@ -139,7 +139,8 @@ void main()
     float sh    = wg_shadow(v_worldPos);
     float toon  = smoothstep(0.02, 0.28, ndl + (wob2 * 0.12));
     float soft  = smoothstep(-0.35, 0.75, ndl);
-    float light = mix(0.64, 1.05, mix(toon, soft, 0.35) * sh);
+    // Seegrund: nur weiches Licht (harte Stufen würden durchs Wasser als Linien wirken)
+    float light = mix(0.64, 1.05, mix(water ? soft : mix(toon, soft, 0.35), soft, 0.0) * sh);
     vec3  amb   = vec3_splat(u_lightColor.a) * (0.30 + 0.12 * n.y);
     vec3  lit   = col * (u_lightColor.rgb * light + amb);
 

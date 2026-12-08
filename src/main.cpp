@@ -211,6 +211,9 @@ int main(int /*argc*/, char** /*argv*/) {
     auto u_shadowRange = bgfx::createUniform("u_shadowRange", bgfx::UniformType::Vec4);
     auto s_shadowMap   = bgfx::createUniform("s_shadowMap",   bgfx::UniformType::Sampler);
     auto u_skyPole     = bgfx::createUniform("u_skyPole",     bgfx::UniformType::Vec4);
+    auto u_geo         = bgfx::createUniform("u_geo",         bgfx::UniformType::Vec4);
+    auto s_depthTex    = bgfx::createUniform("s_depthTex",    bgfx::UniformType::Sampler);
+    bgfx::TextureHandle depthTex = BGFX_INVALID_HANDLE;
     auto s_moonTex     = bgfx::createUniform("s_moonTex",     bgfx::UniformType::Sampler);
     auto s_starTex     = bgfx::createUniform("s_starTex",     bgfx::UniformType::Sampler);
     // Himmel: ein Dreieck über den ganzen Bildschirm
@@ -316,6 +319,13 @@ int main(int /*argc*/, char** /*argv*/) {
             if (world.load(downloader.path())) {
                 tiles.init(tileCfg, &world, origin);
                 worldMap.init(&world);
+                if (world.hasOceanDepth()) {   // Meerestiefe als Textur für das Wasser
+                    const auto& d = world.oceanDepthRaw();
+                    depthTex = bgfx::createTexture2D((u16)world.oceanDepthW(), (u16)world.oceanDepthH(), false, 1,
+                                                     bgfx::TextureFormat::R8, BGFX_SAMPLER_V_CLAMP,
+                                                     bgfx::copy(d.data(), (u32)d.size()));
+                    wg::setOceanDepthTexture(s_depthTex, depthTex);
+                }
                 worldReady = true;
             }
         }
@@ -563,6 +573,9 @@ int main(int /*argc*/, char** /*argv*/) {
             bgfx::setUniform(u_lightColor, lc);
             bgfx::setUniform(u_camPos, cpos);
             bgfx::setUniform(u_fogParams, fogP);
+            const float geo[4] = { (f32)origin.lat0, (f32)origin.lon0, (f32)(1.0 / origin.metersPerDegLat),
+                                   (f32)(1.0 / origin.metersPerDegLon) };
+            bgfx::setUniform(u_geo, geo);
             bgfx::setUniform(u_holeRect, noHole);
             const float tm[4] = { timeSec, 0, 0, 0 };
             bgfx::setUniform(u_time, tm);
@@ -673,7 +686,8 @@ int main(int /*argc*/, char** /*argv*/) {
     for (auto u : { u_skyZenith, u_sunDir, u_moonDir, u_skyParams, u_shadowMtx, u_shadowParams, u_shadowRange, s_shadowMap })
         bgfx::destroy(u);
     bgfx::destroy(skyVb);
-    for (auto u : { s_rockTex, s_mountainTex, s_grassTex, s_waterTex, u_skyPole, s_moonTex, s_starTex }) bgfx::destroy(u);
+    for (auto u : { s_rockTex, s_mountainTex, s_grassTex, s_waterTex, u_skyPole, s_moonTex, s_starTex, u_geo, s_depthTex }) bgfx::destroy(u);
+    if (bgfx::isValid(depthTex)) bgfx::destroy(depthTex);
     for (auto t : { rockTex, mountainTex, grassTex, waterTex, moonTex, starTex }) if (bgfx::isValid(t)) bgfx::destroy(t);
     if (bgfx::isValid(shadowFb)) bgfx::destroy(shadowFb);   // zerstört auch die Schattentextur
     renderer.shutdown();

@@ -60,6 +60,10 @@ public:
     // Meerestiefe an einer Zelle (m, 0 = kein Meer / keine Daten)
     [[nodiscard]] f32 oceanDepth(i64 row, i64 col) const;
     [[nodiscard]] bool hasOceanDepth() const { return !m_depth.empty(); }
+    // Rohdaten der Meerestiefe (für eine Textur im Wasser-Shader)
+    [[nodiscard]] const std::vector<u8>& oceanDepthRaw() const { return m_depth; }
+    [[nodiscard]] u32 oceanDepthW() const { return m_depthW; }
+    [[nodiscard]] u32 oceanDepthH() const { return m_depthH; }
     [[nodiscard]] Vegetation vegetationCell(i64 row, i64 col) const;
 
     // Hilfen für Koordinaten

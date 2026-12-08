@@ -54,8 +54,12 @@ void setRockTexture(bgfx::UniformHandle sampler, bgfx::TextureHandle tex) { g_ro
 bgfx::UniformHandle g_waterSampler = BGFX_INVALID_HANDLE;
 bgfx::TextureHandle g_waterTex = BGFX_INVALID_HANDLE;
 void setWaterTexture(bgfx::UniformHandle sampler, bgfx::TextureHandle tex) { g_waterSampler = sampler; g_waterTex = tex; }
+bgfx::UniformHandle g_depthSampler = BGFX_INVALID_HANDLE;
+bgfx::TextureHandle g_depthTex = BGFX_INVALID_HANDLE;
+void setOceanDepthTexture(bgfx::UniformHandle sampler, bgfx::TextureHandle tex) { g_depthSampler = sampler; g_depthTex = tex; }
 void bindWaterTexture() {
     if (bgfx::isValid(g_waterSampler) && bgfx::isValid(g_waterTex)) bgfx::setTexture(5, g_waterSampler, g_waterTex);
+    if (bgfx::isValid(g_depthSampler) && bgfx::isValid(g_depthTex)) bgfx::setTexture(6, g_depthSampler, g_depthTex);
 }
 
 void setGroundTextures(bgfx::UniformHandle mountainSampler, bgfx::TextureHandle mountain,

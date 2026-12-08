@@ -22,6 +22,8 @@ void bindShadowMap();
 // gemalte Wassertextur (Stufe 5 im Wasser-Shader), wird mit bindShadowMap() gebunden
 void setWaterTexture(bgfx::UniformHandle sampler, bgfx::TextureHandle tex);
 void bindWaterTexture();
+// Meerestiefe als Textur (Stufe 6): Wasserfarbe je Bildpunkt statt je Ecke → keine Linien
+void setOceanDepthTexture(bgfx::UniformHandle sampler, bgfx::TextureHandle tex);
 
 
 bgfx::ProgramHandle createTerrainProgram();

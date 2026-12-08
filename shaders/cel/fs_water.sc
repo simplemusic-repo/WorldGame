@@ -22,6 +22,8 @@ uniform vec4 u_holeRect;
 uniform vec4 u_time;
 uniform vec4 u_skyZenith;
 SAMPLER2D(s_waterTex, 5);   // gemalte Wasseroberfläche
+SAMPLER2D(s_depthTex, 6);   // Meerestiefe (Wurzel-Code), je Bildpunkt
+uniform vec4 u_geo;         // Breite/Länge des Ursprungs, 1/(m je Grad) für Breite und Länge
 
 float hash12(vec2 p)
 {
@@ -59,13 +61,27 @@ void main()
 
     float t     = u_time.x;
     float depth = max(v_info.x, 0.0);
+    float seaW  = 0.0;   // 1 = offenes Meer
+    // Meer: Tiefe je Bildpunkt aus den Weltdaten (weich, ohne Dreiecks- und
+    // Randlinien); Seen und Flüsse behalten die Tiefe aus dem Gelände
+    {
+        float lat = u_geo.x - v_worldPos.z * u_geo.z;
+        float lon = u_geo.y + v_worldPos.x * u_geo.w;
+        float dc  = texture2D(s_depthTex, vec2(fract((lon + 180.0) / 360.0), (90.0 - lat) / 180.0)).r;
+        float od  = dc * dc * 6000.0;
+        seaW  = smoothstep(0.004, 0.02, dc);
+        depth = mix(depth, max(od, 0.0), seaW);
+        depth = max(depth, 0.0);
+    }
     // Wiederholung nach 8 km – praktisch unsichtbar, hält die Zahlen genau
     vec2  p     = v_worldPos.xz;   // ohne Umbruch (sonst Trennlinien)
 
     // Wellennormale aus Differenzen
     // Strömung: Muster wird mit dem Wasser mitgetragen. Zwei Phasen,
     // jeweils halb versetzt, werden weich überblendet → kein Rücksprung.
-    vec2  flow = v_flow;
+    // im Meer keine Strömung: kleinste Werte an Eckpunkten würden das
+    // Wellenmuster entlang der Dreieckskanten versetzen (sichtbare Linien)
+    vec2  flow = v_flow * (1.0 - seaW);
     float fsp  = length(flow);
     float ph0  = fract(t * 0.2);
     float ph1  = fract(t * 0.2 + 0.5);
@@ -136,8 +152,10 @@ void main()
 
     // Sonnenglitzern in harten Stufen (Comic-Look)
     vec3  R    = reflect(-L, n);
-    float spec = pow(max(dot(R, V), 0.0), 90.0);
-    col += step(0.35, spec) * 0.55 * u_lightColor.rgb + spec * 0.25;
+    // Sonnenglitzern: viele kleine Funkeln statt eines großen Flecks
+    float spec = pow(max(dot(R, V), 0.0), 220.0);
+    float spark = smoothstep(0.55, 0.85, vnoise(p * 0.9 + vec2(t * 0.8, -t * 0.5)) * vnoise(p * 2.3 - vec2(t * 0.4, t * 0.9)) * 2.2);
+    col += spec * (0.35 + 1.2 * spark) * u_lightColor.rgb;
 
     // Schaum am Ufer, leicht unruhig
     float wob  = vnoise(p * 0.5 + vec2(0.0, t * 0.15)) * 0.25;
