@@ -87,6 +87,27 @@ void main()
         col = mix(col, tinted * (0.92 + 0.16 * big), 0.85 * midW);
         hb = dot(gt, vec3(0.299, 0.587, 0.114)) * 0.6;
     }
+    // Wiesen: hier und da große kahle Stellen (Erde, Kies, Felsplatten) und
+    // ganz leicht durchschimmerndes Gestein – weich ausgefranst
+    {
+        float green = v_color0.g > v_color0.r * 1.05 ? 1.0 : 0.0;   // nur auf grünem Boden
+        float mb    = wg_meadowBare(q) * green;
+        float rp    = wg_rockPeek(q) * green * (1.0 - mb);
+        if (mb + rp > 0.001)
+        {
+            vec3  dirt = (tq > 0.5 ? wg_groundTex(q, 0.06, 1.0) : vec3(0.515, 0.478, 0.402)) * vec3(1.02, 0.94, 0.80);
+            vec3  slb  = tq > 0.5 ? wg_top2(q, 0.05, 0.0) : vec3(0.55, 0.53, 0.50);
+            vec3  grv  = tq > 0.5 ? wg_top2(q, 0.12, 1.0) : vec3(0.50, 0.46, 0.40);
+            float sm   = smoothstep(0.55, 0.8, wg_noise(q * 0.03 + vec2(5.0, 1.0)));
+            float gm   = smoothstep(0.45, 0.7, wg_noise(q * 0.05 + vec2(-2.0, 8.0)));
+            vec3  bareC = mix(mix(dirt, grv, gm * 0.7), slb, sm * 0.75);
+            // Rand: zuerst ragen helle Steine heraus (nach Helligkeit gemischt)
+            float edge = clamp(mb + (dot(bareC, vec3(0.333)) - 0.45) * 0.5 * mb, 0.0, 1.0);
+            col = mix(col, bareC, edge * 0.92);
+            col = mix(col, slb * 0.95, rp * 0.35);
+            hb  = mix(hb, dot(bareC, vec3(0.333)) * 1.2, edge);
+        }
+    }
 
     vec3 seabedC = vec3(0.80, 0.74, 0.54) * (0.9 + 0.2 * mid);   // Seegrund: Sand
     {

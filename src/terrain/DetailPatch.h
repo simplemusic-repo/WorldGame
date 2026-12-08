@@ -24,6 +24,10 @@ class WorldData;
 
 // Gradientenrauschen (ca. -0.7 … 0.7), deterministisch
 f32 gradientNoise(f64 x, f64 y);
+// wie wg_noise / wg_meadowBare / wg_rockPeek im Shader (große kahle Stellen in Wiesen)
+f32 shaderNoise(f32 x, f32 y);
+f32 meadowBareAt(f32 x, f32 z);
+f32 rockPeekAt(f32 x, f32 z);
 // Weich interpolierte Bodenhöhe in Metern (Catmull-Rom, unter Wasser abgesenkt)
 f32 smoothHeightAt(WorldData& world, f64 lat, f64 lon);
 

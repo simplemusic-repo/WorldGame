@@ -242,13 +242,11 @@ void GameMenu::init(const std::string& assets) {
 }
 
 void GameMenu::setCharacters(const std::vector<std::string>& names, int selected) {
+    m_charNames = names;
+    m_cardSel = selected;
     m_chars.clear();
-    for (size_t i = 0; i < names.size(); ++i) {
-        Button b{ names[i], Action::SelectCharacter, Page::Characters, false };
-        b.value = (int)i;
-        m_chars.push_back(b);
-    }
-    m_chars.push_back({ "Zurück", Action::None, Page::Main, true });
+    m_chars.push_back({ "OK",     Action::SelectCharacter, Page::Characters, false });
+    m_chars.push_back({ "Zurück", Action::None,            Page::Main,       false });
     selectedCharacter = selected;
 }
 
@@ -262,6 +260,7 @@ void GameMenu::shutdown() {
 void GameMenu::open()  { m_open = true; m_page = m_nextPage = Page::Main; m_pageFade = 1.f; m_focus = -1; m_lastMx = m_lastMy = -1.f; }
 void GameMenu::close() { m_open = false; }
 void GameMenu::openGraphics() { open(); m_page = m_nextPage = Page::Graphics; }
+void GameMenu::openCharacters() { open(); m_page = m_nextPage = Page::Characters; m_cardSel = selectedCharacter; }
 
 std::vector<GameMenu::Button>& GameMenu::buttons() {
     switch (m_page) {
@@ -311,6 +310,7 @@ const std::vector<GRow>& gRows() {
     return rows;
 }
 constexpr f32 kGRowH = 46.f, kGSliderH = 86.f;
+constexpr f32 kCardW = 230.f, kCardH = 330.f, kCardGap = 26.f;   // Figurenauswahl
 } // namespace
 
 f32 GameMenu::targetHeight(Page p, f32 s) const {
@@ -319,13 +319,16 @@ f32 GameMenu::targetHeight(Page p, f32 s) const {
     f32 h = kTopPad + kBottomPad;
     if (p == Page::Keys) h += kKeyRows * kRowH + 18.f;
     if (p == Page::Graphics) h += kGSliderH + (f32)gRows().size() * kGRowH + 18.f;
+    if (p == Page::Characters) h += kCardH + 64.f;
     for (size_t i = 0; i < b.size(); ++i) h += kBtnH + (i ? kBtnGap : 0.f) + (b[i].gapBefore ? kGroupGap : 0.f);
     return h * s;
 }
 
 void GameMenu::layout(u32 sw, u32 sh, f32& px, f32& py, f32& pw, f32& ph, f32& s) const {
     s = (f32)sh / 1080.f;
-    pw = (m_page == Page::Keys ? 540.f : m_page == Page::Graphics ? 640.f : 400.f) * s;
+    const f32 cardsW = (f32)m_charNames.size() * kCardW + (f32)std::max<int>((int)m_charNames.size() - 1, 0) * kCardGap + 100.f;
+    pw = (m_page == Page::Keys ? 540.f : m_page == Page::Graphics ? 640.f
+          : m_page == Page::Characters ? std::max(400.f, cardsW) : 400.f) * s;
     ph = m_panelH > 0.f ? m_panelH : targetHeight(m_page, s);
     px = ((f32)sw - pw) * 0.5f;
     py = ((f32)sh - ph) * 0.5f + (1.f - m_anim) * 24.f * s;   // gleitet beim Öffnen leicht nach oben
@@ -335,7 +338,8 @@ glm::vec4 GameMenu::buttonRect(size_t i, f32 px, f32 py, f32 pw, f32 s) const {
     auto& self = const_cast<GameMenu&>(*this);
     const auto& b = self.buttons();
     f32 y = py + kTopPad * s + (m_page == Page::Keys ? (kKeyRows * kRowH + 18.f) * s : 0.f)
-          + (m_page == Page::Graphics ? (kGSliderH + (f32)gRows().size() * kGRowH + 18.f) * s : 0.f);
+          + (m_page == Page::Graphics ? (kGSliderH + (f32)gRows().size() * kGRowH + 18.f) * s : 0.f)
+          + (m_page == Page::Characters ? (kCardH + 64.f) * s : 0.f);
     for (size_t k = 0; k <= i; ++k) {
         if (b[k].gapBefore) y += kGroupGap * s;
         if (k < i) y += (kBtnH + kBtnGap) * s;
@@ -359,6 +363,19 @@ GameMenu::Action GameMenu::handleInput(Window& win, u32 sw, u32 sh) {
     // Maus wählt nur, wenn sie bewegt wird (sonst stört sie die Tastatur)
     const bool moved = m_lastMx >= 0.f && (mx != m_lastMx || my != m_lastMy);   // erstes Bild nach dem Öffnen zählt nicht
     m_lastMx = mx; m_lastMy = my;
+    if (m_page == Page::Characters) {
+        // Figur anklicken = markieren, Doppelklick = übernehmen und zurück ins Spiel
+        for (size_t i = 0; i < m_charNames.size(); ++i) {
+            const glm::vec4 r = cardRect(i, px, py, pw, s);
+            if (mx >= r.x && mx <= r.x + r.z && my >= r.y && my <= r.y + r.w) {
+                if (win.leftClicked()) m_cardSel = (int)i;
+                if (win.doubleClicked()) { m_cardSel = (int)i; selectedCharacter = m_cardSel; return Action::SelectCharacter; }
+            }
+        }
+        const int nc = (int)m_charNames.size();
+        if (nc > 0 && (win.keyPressed(SDL_SCANCODE_RIGHT) || win.keyPressed(SDL_SCANCODE_D))) m_cardSel = (m_cardSel + 1) % nc;
+        if (nc > 0 && (win.keyPressed(SDL_SCANCODE_LEFT)  || win.keyPressed(SDL_SCANCODE_A))) m_cardSel = (m_cardSel - 1 + nc) % nc;
+    }
     if (m_page == Page::Graphics && graphics) {
         const Action ga = graphicsInput(win, mx, my, px, py, pw, s, moved);
         if (ga != Action::None) return ga;
@@ -381,8 +398,11 @@ GameMenu::Action GameMenu::handleInput(Window& win, u32 sw, u32 sh) {
     if (chosen < 0) return Action::None;
 
     const Button& c = b[(size_t)chosen];
-    if (c.target != m_page) { m_nextPage = c.target; m_focus = -1; return Action::None; }
-    if (c.action == Action::SelectCharacter) selectedCharacter = c.value;
+    if (c.target != m_page) {
+        if (c.target == Page::Characters) m_cardSel = selectedCharacter;
+        m_nextPage = c.target; m_focus = -1; return Action::None;
+    }
+    if (c.action == Action::SelectCharacter) selectedCharacter = m_cardSel;
     return c.action;
 }
 
@@ -454,6 +474,23 @@ void GameMenu::draw(UiRenderer& ui, u32 sw, u32 sh) {
     label.shadow = { 0.f, 0.f, 0.f, 0.35f };
 
     if (m_page == Page::Graphics && graphics) drawGraphics(ui, px, py, pw, s, ca);
+    if (m_page == Page::Characters) {
+        // Karten: dunkler Rahmen, gewählte Figur golden; die Figuren selbst
+        // zeichnet das Spiel in diese Flächen (stehend, lebendig)
+        for (size_t i = 0; i < m_charNames.size(); ++i) {
+            const glm::vec4 r = cardRect(i, px, py, pw, s);
+            const bool sel = (int)i == m_cardSel;
+            if (sel) ui.nineSlice(r.x - 12 * s, r.y - 12 * s, r.z + 24 * s, r.w + 24 * s, m_glow, { 128, 64 }, 30.f, 30.f * s,
+                                  { 1.f, 0.80f, 0.30f, 0.85f * ca });
+            if (sel) ui.rect(r.x - 4 * s, r.y - 4 * s, r.z + 8 * s, r.w + 8 * s, { 0.95f, 0.74f, 0.30f, ca });   // goldener Rahmen
+            ui.rect(r.x, r.y, r.z, r.w, { 0.10f, 0.07f, 0.05f, 0.75f * ca });
+            ui.rect(r.x + 4 * s, r.y + 4 * s, r.z - 8 * s, r.w - 8 * s, { 0.34f, 0.47f, 0.52f, 0.55f * ca });   // Himmel-Hintergrund
+            ui.rect(r.x + 4 * s, r.y + r.w * 0.72f, r.z - 8 * s, r.w * 0.28f - 4 * s, { 0.30f, 0.42f, 0.20f, 0.55f * ca });   // Wiese
+            TextStyle nm = label;
+            nm.color = sel ? glm::vec4(1.f, 0.86f, 0.45f, ca) : glm::vec4(1.f, 0.96f, 0.84f, ca);
+            m_text.drawCentered(ui, r.x + r.z * 0.5f, r.y + r.w + 26.f * s, 24.f * s, m_charNames[i], nm);
+        }
+    }
 
     if (m_page == Page::Keys) {
         TextStyle k = label;
@@ -484,7 +521,7 @@ void GameMenu::draw(UiRenderer& ui, u32 sw, u32 sh) {
         std::string text = b[i].label;
         if (b[i].action == Action::ToggleDisplayMode)
             text = fullscreen ? "Anzeige: Vollbild" : "Anzeige: Fenster-Vollbild";
-        const bool chosenFig = b[i].action == Action::SelectCharacter && b[i].value == selectedCharacter;
+        const bool chosenFig = false;
         if (chosenFig) {   // gewählte Figur: goldener Rahmen
             ui.nineSlice(g.x - 7 * s, g.y - 7 * s, g.z + 14 * s, g.w + 14 * s, m_glow, { 128, 64 }, 30.f, 22.f * s,
                          { 1.f, 0.80f, 0.30f, 0.9f * ca });
@@ -603,6 +640,27 @@ void GameMenu::drawGraphics(UiRenderer& ui, f32 px, f32 py, f32 pw, f32 s, f32 c
         const f32 vx = r.x + r.z * 0.70f;
         m_text.drawCentered(ui, vx, r.y + r.w * 0.5f, 23.f * s, t, val);
     }
+}
+
+// ── Figurenauswahl ───────────────────────────────────────────
+glm::vec4 GameMenu::cardRect(size_t i, f32 px, f32 py, f32 pw, f32 s) const {
+    const f32 n = (f32)m_charNames.size();
+    const f32 total = (n * kCardW + std::max(n - 1.f, 0.f) * kCardGap) * s;
+    const f32 x0 = px + (pw - total) * 0.5f;
+    return { x0 + (f32)i * (kCardW + kCardGap) * s, py + kTopPad * s, kCardW * s, kCardH * s };
+}
+
+std::vector<glm::vec4> GameMenu::characterCards(u32 sw, u32 sh, f32& alpha) const {
+    std::vector<glm::vec4> out;
+    alpha = m_anim * m_pageFade;
+    if (m_page != Page::Characters || alpha < 0.02f) return out;
+    f32 px, py, pw, ph, s;
+    layout(sw, sh, px, py, pw, ph, s);
+    for (size_t i = 0; i < m_charNames.size(); ++i) {
+        const glm::vec4 r = cardRect(i, px, py, pw, s);
+        out.push_back({ r.x + 4 * s, r.y + 4 * s, r.z - 8 * s, r.w - 8 * s });
+    }
+    return out;
 }
 
 } // namespace wg

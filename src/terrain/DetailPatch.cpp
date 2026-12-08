@@ -38,6 +38,29 @@ inline f32 noise2(f64 x, f64 y) { return noise2impl(x, y); }
 
 } // namespace
 
+// Rauschen genau wie wg_noise im Shader (gleiche Formel, float)
+f32 shaderNoise(f32 x, f32 y) {
+    auto fr = [](f32 v) { return v - std::floor(v); };
+    auto h = [&](f32 px, f32 py) {
+        f32 a = fr(px * 0.1031f), b = fr(py * 0.1031f), c = fr(px * 0.1031f);
+        const f32 d = a * (b + 33.33f) + b * (c + 33.33f) + c * (a + 33.33f);
+        a += d; b += d; c += d;
+        return fr((a + b) * c);
+    };
+    const f32 ix = std::floor(x), iy = std::floor(y), fx = x - ix, fy = y - iy;
+    const f32 ux = fx * fx * (3.f - 2.f * fx), uy = fy * fy * (3.f - 2.f * fy);
+    const f32 a = h(ix, iy), b = h(ix + 1.f, iy), c = h(ix, iy + 1.f), d = h(ix + 1.f, iy + 1.f);
+    return (a + (b - a) * ux) + ((c + (d - c) * ux) - (a + (b - a) * ux)) * uy;
+}
+static f32 sstepf(f32 a, f32 b, f32 x) { const f32 t = std::clamp((x - a) / (b - a), 0.f, 1.f); return t * t * (3.f - 2.f * t); }
+f32 meadowBareAt(f32 x, f32 z) {
+    const f32 n = shaderNoise(x / 85.f, z / 85.f) * 0.65f + shaderNoise(x / 29.f + 7.f, z / 29.f - 3.f) * 0.35f;
+    return sstepf(0.58f, 0.72f, n);
+}
+f32 rockPeekAt(f32 x, f32 z) {
+    return sstepf(0.70f, 0.88f, shaderNoise(x / 47.f - 13.f, z / 47.f + 21.f) * 0.7f + shaderNoise(x / 13.f + 3.f, z / 13.f + 9.f) * 0.3f);
+}
+
 f32 gradientNoise(f64 x, f64 y) { return noise2impl(x, y); }
 
 f32 groundDetail(f64 x, f64 z) {

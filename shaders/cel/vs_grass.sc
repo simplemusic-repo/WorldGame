@@ -49,8 +49,8 @@ void main()
 
     vec3 off = a_normal * shrink;
     // Ausweichen: der GANZE Halm neigt sich vom Fuß aus zur Seite (Drehung
-    // um den Fußpunkt, bis ~35°), nicht nur die obere Hälfte
-    float ang = push * 0.62;
+    // um den Fußpunkt, bis ~15°), nicht nur die obere Hälfte
+    float ang = push * 0.27;   // bis ~15°
     float lean = off.y * sin(ang);
     off.y   *= cos(ang);
     vec3 wp  = base + off;

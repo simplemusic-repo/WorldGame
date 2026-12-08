@@ -21,7 +21,7 @@ namespace wg {
 class GnomeModel {
 public:
     enum Bone : u8 { Pelvis, Spine, Head, ThighL, ShinL, ThighR, ShinR,
-                     UpperArmL, ForeArmL, UpperArmR, ForeArmR, FootL, FootR, BoneCount };
+                     UpperArmL, ForeArmL, UpperArmR, ForeArmR, FootL, FootR, Hair, BoneCount };
 
     ~GnomeModel();
     // id = Dateiname der Figur (z. B. "gnome", "gnomin")
@@ -79,6 +79,7 @@ private:
     f32 m_swim = 0.f;       // 0 = an Land … 1 = schwimmt
     f32 m_swimMove = 0.f;   // schwimmt vorwärts (statt Wassertreten)
     f32 m_swimT = 0.f;      // Schwimmtakt
+    f32 m_hairX = 0.f, m_hairZ = 0.f, m_hairVX = 0.f, m_hairVZ = 0.f;   // Haare federn nach
     // inverse Kinematik (Modelleinheiten, weich nachgeführt)
     f32 m_ikPelvis = 0.f, m_ikRaiseL = 0.f, m_ikRaiseR = 0.f;
     // Bodenneigung unter jedem Fuß (Bogenmaß; Pitch + = Spitze bergauf, Roll + = außen höher)

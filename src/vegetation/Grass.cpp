@@ -184,6 +184,11 @@ GrassField::Chunk GrassField::build(i32 cx, i32 cz, i32 lod, WorldData& world, c
         // Dichte schwankt natürlich: Flecken mit sattem, dichtem Gras und lichtere Stellen
         const f32 patch = std::clamp((groundDetail(x * 0.55 + 333.0, z * 0.55 - 71.0) / 8.f - 0.45f) * 2.2f, 0.3f, 1.75f);
         const f32 lush  = lushAt(x, z);
+        // große kahle Stellen und durchschimmerndes Gestein (wie im Boden-Shader)
+        {
+            const f32 mb = meadowBareAt(x, z), rp = rockPeekAt(x, z) * (1.f - mb);
+            if (rng.f() < mb * 1.1f || rng.f() < rp * 0.6f) continue;
+        }
         // kleine kahle Stellen (1–6 m), weich ausgefranst
         const f32 holeN = gradientNoise(x / 6.5 + 311.0, z / 6.5 - 97.0) + 0.5f * gradientNoise(x / 2.3 - 5.0, z / 2.3 + 41.0);
         const f32 hole  = sstep(0.32f, 0.52f, holeN);

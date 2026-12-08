@@ -30,16 +30,18 @@ from PIL import Image
 BONES = ["pelvis", "spine", "head",
          "thighL", "shinL", "thighR", "shinR",
          "upperArmL", "foreArmL", "upperArmR", "foreArmR",
-         "footL", "footR"]
+         "footL", "footR", "hair"]
 
 # Proportionen je Figur (Höhe = 1, x = links(+), y = oben, z = vorne)
 PRESETS = {
     # Gnom mit Bart: lange Beine, Bart gehört zum Kopf
     "gnome": dict(pelvis=(0.30, 0.40), spine=(0.42, 0.62), neck=0.64, headRigid=0.70,
-                  hipX=0.10, hipY=0.34, kneeY=0.18, shoulder=(0.15, 0.58), elbow=(0.215, 0.43), hand=(0.28, 0.24)),
+                  hipX=0.10, hipY=0.34, kneeY=0.18, shoulder=(0.15, 0.58), elbow=(0.215, 0.43), hand=(0.28, 0.24),
+                  hairPivot=0.88, hairFrom=0.90, hairTo=0.99, hairSideFrom=None),
     # Gnomin mit Rock und Zöpfen: kürzere Beine, tiefere Schultern
     "gnomin": dict(pelvis=(0.22, 0.32), spine=(0.34, 0.57), neck=0.60, headRigid=0.64,
-                   hipX=0.075, hipY=0.27, kneeY=0.13, shoulder=(0.15, 0.53), elbow=(0.21, 0.40), hand=(0.27, 0.24)),
+                   hipX=0.075, hipY=0.27, kneeY=0.13, shoulder=(0.15, 0.53), elbow=(0.21, 0.40), hand=(0.27, 0.24),
+                   hairPivot=0.86, hairFrom=0.93, hairTo=1.0, hairSideFrom=(0.10, 0.19, 0.78, 0.85)),
 }
 
 def segments(c):
@@ -47,6 +49,7 @@ def segments(c):
     s["pelvis"] = [((0, c["pelvis"][0], 0), (0, c["pelvis"][1], 0))]
     s["spine"]  = [((0, c["spine"][0], 0), (0, c["spine"][1], 0))]
     s["head"]   = [((0, c["neck"] + 0.02, 0), (0, 0.92, 0))]
+    s["hair"]   = [((0, 2.0, 0), (0, 2.0, 0))]   # Gewichte werden unten gesetzt
     hx, hy, ky = c["hipX"], c["hipY"], c["kneeY"]
     (shx, shy), (ex, ey), (hdx, hdy) = c["shoulder"], c["elbow"], c["hand"]
     for side, sx in (("L", 1), ("R", -1)):
@@ -64,7 +67,7 @@ def pivots(c):
     return [(0, (c["pelvis"][0] + c["pelvis"][1]) * 0.5 + 0.01, 0), (0, c["spine"][0] - 0.01, 0), (0, c["neck"], 0),
             (hx, hy, 0), (hx, ky, 0), (-hx, hy, 0), (-hx, ky, 0),
             (shx, shy, 0), (ex, ey, 0), (-shx, shy, 0), (-ex, ey, 0),
-            (hx, 0.06, 0), (-hx, 0.06, 0)]
+            (hx, 0.06, 0), (-hx, 0.06, 0), (0, c["hairPivot"], 0)]
 
 def seg_dist(P, a, b):
     a, b = np.array(a, float), np.array(b, float)
@@ -112,7 +115,7 @@ def main(src, outdir, mid="gnome"):
     segs = segments(cfg)
     D = np.stack([np.min([seg_dist(P, a, b) for a, b in segs[name]], axis=0) for name in BONES], 1)
     # Seiten nie vermischen: linke Gliedmaßen nur für x > -0.02 usw.
-    side = np.array([0, 0, 0, 1, 1, -1, -1, 1, 1, -1, -1, 1, -1])
+    side = np.array([0, 0, 0, 1, 1, -1, -1, 1, 1, -1, -1, 1, -1, 0])
     for k, sgn in enumerate(side):
         if sgn: D[sgn * P[:, 0] < -0.015, k] = 1e3
     # Rumpf-Flanken unter den Achseln gehören zum Oberkörper, nie zum Arm
@@ -165,6 +168,18 @@ def main(src, outdir, mid="gnome"):
     W[np.ix_(below & domArm, ~arm)] = 0.0
     W[np.ix_(below & ~domArm, arm)] = 0.0
     W = np.maximum(W, 1e-12)
+    # Haare: Spitzen (bzw. Zöpfe) hängen weich am Haar-Knochen und wippen beim Laufen
+    def sm(a, b, v): t = np.clip((v - a) / (b - a), 0, 1); return t * t * (3 - 2 * t)
+    hw = sm(cfg["hairFrom"], cfg["hairTo"], P[:, 1])
+    if cfg["hairSideFrom"]:
+        x0, x1, y0, y1 = cfg["hairSideFrom"]
+        hw = np.maximum(hw, sm(x0, x1, np.abs(P[:, 0])) * sm(y0, y1, P[:, 1]))
+    hw *= (P[:, 1] > hr)
+    hi, he = BONES.index("hair"), BONES.index("head")
+    m = hw > 0.01
+    W[m, :] = 1e-12
+    W[m, he] = 1.0 - hw[m] + 1e-6
+    W[m, hi] = hw[m]
     order = np.argsort(-W, axis=1)[:, :4]
     w4 = np.take_along_axis(W, order, 1)
     w4 /= w4.sum(1, keepdims=True)

@@ -73,3 +73,16 @@ float wg_shadow(vec3 wp)
     float fade = 1.0 - smoothstep(u_shadowRange.x, u_shadowRange.y, d);
     return mix(1.0, s, u_shadowParams.x * fade);
 }
+
+// Große kahle Stellen in Wiesen (gleiche Formel wie meadowBareAt in DetailPatch.cpp,
+// damit dort auch kein Gras wächst): 0 = Wiese … 1 = kahl
+float wg_meadowBare(vec2 xz)
+{
+    float n = wg_noise(xz / 85.0) * 0.65 + wg_noise(xz / 29.0 + vec2(7.0, -3.0)) * 0.35;
+    return smoothstep(0.58, 0.72, n);
+}
+// Gestein schimmert ganz leicht durch (0 … 1)
+float wg_rockPeek(vec2 xz)
+{
+    return smoothstep(0.70, 0.88, wg_noise(xz / 47.0 + vec2(-13.0, 21.0)) * 0.7 + wg_noise(xz / 13.0 + vec2(3.0, 9.0)) * 0.3);
+}

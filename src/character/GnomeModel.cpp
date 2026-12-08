@@ -384,6 +384,20 @@ void GnomeModel::update(f32 dt, f32 fwdSpeed, f32 sideSpeed, f32 runSpeed, bool 
     m_bones[ThighR]    = tR;
     m_bones[ShinR]     = tR * about(pv[ShinR], rx(kneeR));
     m_bones[FootR]     = m_bones[ShinR] * fR;
+
+    // ── Haare: wippen im Schritt-Rhythmus, federn weich nach ──
+    {
+        const f32 stepBounce = std::sin(4.f * kPi * (p - 0.18f));           // zweimal je Doppelschritt
+        const f32 sideSwing  = std::sin(2.f * kPi * p - 0.9f);
+        const f32 tx = fw * (0.07f + 0.05f * run) * stepBounce + fw * (0.05f + 0.08f * run) + a * 0.14f
+                     + id * 0.012f * std::sin(t * 1.3f);
+        const f32 tz = fw * (0.05f + 0.03f * run) * sideSwing + id * 0.01f * std::sin(t * 0.9f + 1.f);
+        // Feder mit Dämpfung (zieht nach, schwingt kaum über)
+        const f32 k = 90.f, dmp = 11.f, h = std::min(dt, 0.05f);
+        m_hairVX += ((tx - m_hairX) * k - m_hairVX * dmp) * h; m_hairX += m_hairVX * h;
+        m_hairVZ += ((tz - m_hairZ) * k - m_hairVZ * dmp) * h; m_hairZ += m_hairVZ * h;
+        m_bones[Hair] = head * about(pv[Hair], rx(-m_hairX) * rz(m_hairZ));
+    }
     m_bones[UpperArmL] = uL;
     m_bones[ForeArmL]  = uL * about(pv[ForeArmL], rx(-elbowL));
     m_bones[UpperArmR] = uR;

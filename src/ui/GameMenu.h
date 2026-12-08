@@ -32,6 +32,7 @@ public:
     void open();
     void close();
     void openGraphics();   // direkt die Grafik-Seite (Test: WG_MENUTEST)
+    void openCharacters(); // direkt die Figurenauswahl (Test: WG_MENUTEST=chars)
     [[nodiscard]] bool isOpen() const { return m_open; }
     [[nodiscard]] bool visible() const { return m_anim > 0.001f; }
 
@@ -45,6 +46,10 @@ public:
     // Figuren zur Auswahl (Anzeigenamen) und die gewählte
     void setCharacters(const std::vector<std::string>& names, int selected);
     int  selectedCharacter = 0;
+    // Figurenauswahl: Bildflächen für die stehenden Figuren (leer, wenn die
+    // Seite nicht zu sehen ist); alpha = Einblendung
+    std::vector<glm::vec4> characterCards(u32 sw, u32 sh, f32& alpha) const;
+    [[nodiscard]] int cardSelection() const { return m_cardSel; }
 
     Font& textFont() { return m_text; }
 
@@ -73,6 +78,10 @@ private:
     std::vector<Button> m_main, m_settings, m_keys, m_chars, m_graphicsBtns;
     // Seite „Grafik“: Zeilen (0 = Qualitätsregler, danach Einzelwerte)
     int  m_gFocus = 0;
+    std::vector<std::string> m_charNames;
+    int  m_cardSel = 0;       // in der Figurenauswahl markierte Figur
+    f32  m_cardHover[8] = {};
+    glm::vec4 cardRect(size_t i, f32 px, f32 py, f32 pw, f32 s) const;
     f32  m_gHover[16] = {};
     bool m_dragSlider = false;
     int  graphicsRows() const;

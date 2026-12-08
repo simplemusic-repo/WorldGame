@@ -5,6 +5,8 @@
 #include "renderer/Shaders.h"
 #include "renderer/Frustum.h"
 #include "core/GraphicsSettings.h"
+#include <memory>
+#include <cstring>
 #include "renderer/Texture.h"
 #include "camera/Camera.h"
 #include "character/Character.h"
@@ -154,9 +156,16 @@ int main(int /*argc*/, char** /*argv*/) {
     std::string assets = "assets";
     if (char* base = SDL_GetBasePath()) { assets = (fs::path(base) / "assets").string(); SDL_free(base); }
     hero.load(assets, heroes[0].id);
+    // Vorschau-Figuren für die Figurenauswahl (stehen und bewegen sich leicht)
+    std::vector<std::unique_ptr<wg::GnomeModel>> previews;
+    for (const Hero& h : heroes) {
+        previews.push_back(std::make_unique<wg::GnomeModel>());
+        previews.back()->load(assets, h.id);
+    }
     menu.init(assets);
     menu.graphics = &gfx;
-    if (std::getenv("WG_MENUTEST")) menu.openGraphics();
+    if (const char* mt = std::getenv("WG_MENUTEST"))
+        std::strcmp(mt, "chars") == 0 ? menu.openCharacters() : menu.openGraphics();
     {
         std::vector<std::string> names;
         for (const Hero& h : heroes) names.push_back(h.name);
@@ -359,8 +368,9 @@ int main(int /*argc*/, char** /*argv*/) {
                     worldMap.setOpen(true, la, lo);
                 }
                 break;
-            case wg::GameMenu::Action::SelectCharacter:
+            case wg::GameMenu::Action::SelectCharacter:   // übernehmen, alles zu, zurück ins Spiel
                 hero.load(assets, heroes[menu.selectedCharacter].id);
+                menu.close();
                 break;
             case wg::GameMenu::Action::GraphicsChanged:   // sofort übernehmen und merken
                 renderer.setResetFlags(gfx.resetFlags());
@@ -692,6 +702,37 @@ int main(int /*argc*/, char** /*argv*/) {
         if (menu.visible()) {
             if (!worldReady) ui.begin(3, sw, sh);
             menu.draw(ui, sw, sh);
+            // Figurenauswahl: jede Figur stehend in ihrer Karte (eigene Ansicht je Karte)
+            f32 cardA = 0.f;
+            const auto cards = menu.characterCards(sw, sh, cardA);
+            if (cardA > 0.5f && bgfx::isValid(skinProgram)) {
+                const float ld[4] = { -0.35f, -0.75f, -0.55f, 0.f };
+                const float lc[4] = { 1.0f, 0.97f, 0.90f, 0.55f };
+                const float cp[4] = { 0.f, 0.62f, 2.7f, 0.f };
+                const float noShadow[4] = { 0.f, 1.f / kShadowSize, 0.f, 0.f };
+                const float fogOff[4] = { 1e6f, 2e6f, 0.f, 0.f };
+                bgfx::setUniform(u_lightDir, ld);
+                bgfx::setUniform(u_lightColor, lc);
+                bgfx::setUniform(u_camPos, cp);
+                bgfx::setUniform(u_shadowParams, noShadow);
+                bgfx::setUniform(u_fogParams, fogOff);
+                for (size_t i = 0; i < cards.size() && i < previews.size(); ++i) {
+                    if (!previews[i]->valid()) continue;
+                    const bgfx::ViewId pvView = (bgfx::ViewId)(10 + i);
+                    const glm::vec4 r = cards[i];
+                    bgfx::setViewRect(pvView, (u16)r.x, (u16)r.y, (u16)std::max(r.z, 1.f), (u16)std::max(r.w, 1.f));
+                    bgfx::setViewClear(pvView, BGFX_CLEAR_DEPTH, 0, 1.f, 0);
+                    const glm::mat4 pv = glm::lookAt(glm::vec3(0.f, 0.62f, 2.7f), glm::vec3(0.f, 0.50f, 0.f), glm::vec3(0, 1, 0));
+                    const bool hd = bgfx::getCaps()->homogeneousDepth;
+                    const glm::mat4 pp = hd ? glm::perspectiveRH_NO(glm::radians(30.f), r.z / std::max(r.w, 1.f), 0.1f, 20.f)
+                                            : glm::perspectiveRH_ZO(glm::radians(30.f), r.z / std::max(r.w, 1.f), 0.1f, 20.f);
+                    bgfx::setViewTransform(pvView, &pv[0][0], &pp[0][0]);
+                    bgfx::touch(pvView);
+                    previews[i]->update(dt, 0.f, 0.f, player.runSpeed, false);
+                    const glm::mat4 w = glm::rotate(glm::mat4(1.f), 0.25f * std::sin(timeSec * 0.4f + (f32)i * 1.7f), glm::vec3(0, 1, 0));
+                    previews[i]->draw(pvView, skinProgram, charProgram, w, 0.f);
+                }
+            }
         }
 
         // ── Info-Zeile ───────────────────────────────────────
@@ -737,6 +778,7 @@ int main(int /*argc*/, char** /*argv*/) {
     clouds.release();
     gnome.release();
     hero.release();
+    for (auto& p : previews) p->release();
     if (bgfx::isValid(skinProgram)) bgfx::destroy(skinProgram);
     worldMap.shutdown();
     menu.shutdown();
