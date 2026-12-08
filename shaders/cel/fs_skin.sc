@@ -17,7 +17,9 @@ uniform vec4 u_camPos;
 void main()
 {
     // leicht unscharf und verwaschen wie in BotW (nächstgröbere Mipmap-Stufe)
-    vec3  col = texture2DBias(s_tex, v_info, 1.3).rgb;
+    // deutlich weicher: gröbere Mipmap + leicht entsättigt (verwaschen wie gemalt)
+    vec3  col = texture2DBias(s_tex, v_info, 2.3).rgb;
+    col = mix(col, vec3_splat(dot(col, vec3(0.299, 0.587, 0.114))), 0.08);
     vec3  n   = normalize(v_normal);
     vec3  V   = normalize(u_camPos.xyz - v_worldPos);
     vec3  L   = normalize(-u_lightDir.xyz);
@@ -35,6 +37,6 @@ void main()
 
     // feine dunkle Kontur an der Silhouette
     lit *= 1.0 - (1.0 - smoothstep(0.08, 0.26, ndv)) * 0.45;
-    lit = wg_wash(lit, 1.0);
+    lit = wg_wash(lit, 1.25);
     gl_FragColor = vec4(clamp(lit, 0.0, 1.0), 1.0);
 }
