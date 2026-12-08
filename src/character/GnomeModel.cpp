@@ -37,7 +37,7 @@ bgfx::VertexLayout& skinLayout() {
             .add(bgfx::Attrib::Position,  3, bgfx::AttribType::Float)
             .add(bgfx::Attrib::Normal,    3, bgfx::AttribType::Float)
             .add(bgfx::Attrib::TexCoord0, 2, bgfx::AttribType::Float)
-            .add(bgfx::Attrib::Indices,   4, bgfx::AttribType::Uint8, false, false)
+            .add(bgfx::Attrib::Indices,   4, bgfx::AttribType::Uint8, true)    // normiert: auf allen Grafiksystemen gleich (Metal liest ganze Zahlen sonst falsch)
             .add(bgfx::Attrib::Weight,    4, bgfx::AttribType::Uint8, true)
             .end();
         init = true;
