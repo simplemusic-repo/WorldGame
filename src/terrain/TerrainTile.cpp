@@ -199,6 +199,16 @@ f32 waterLevelAt(WorldData& world, f64 lat, f64 lon) {
             sampleGround(world, r + dr, c + dc, g, l, w);
             if (w) best = best == kNoWater ? l : std::min(best, l);
         }
+    // Meer reicht weiter: der geglättete Boden (4×4 Zellen) sinkt bis zu zwei
+    // Zellen vor der Küste unter null. Ohne Meeresspiegel dort entstünden
+    // trockene Senken mit geraden Zellkanten (Treppen in der Karte).
+    if (best == kNoWater)
+        for (i64 dr = -2; dr <= 2; ++dr)
+            for (i64 dc = -2; dc <= 2; ++dc) {
+                if (std::abs(dr) < 2 && std::abs(dc) < 2) continue;
+                sampleGround(world, r + dr, c + dc, g, l, w);
+                if (w && l == 0.f) return 0.f;
+            }
     return best;
 }
 
@@ -334,6 +344,10 @@ void TerrainTile::build(WorldData& world, const WorldOrigin& o) {
                             const f32 l = cellL(ni + di, nj + dj);
                             if (l != kNoWater) level = level == kNoWater ? l : std::min(level, l);
                         }
+                if (level == kNoWater)   // Meer reicht zwei Zellen weit (wie waterLevelAt)
+                    for (i32 di = -2; di <= 2 && level == kNoWater; ++di)
+                        for (i32 dj = -2; dj <= 2; ++dj)
+                            if (cellL(ni + di, nj + dj) == 0.f) { level = 0.f; break; }
                 lv[(size_t)i * V + j] = level;
                 WaterVertex& w = m_waterVerts[(size_t)i * V + j];
                 f32 l3[3][3];

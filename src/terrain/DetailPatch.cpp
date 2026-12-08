@@ -61,9 +61,11 @@ f32 groundDetailAt(f64 lat, f64 lon) {
 f32 groundBumpsAt(WorldData& world, f64 lat, f64 lon, f32 smoothM) {
     f32 gd = groundDetailAt(lat, lon);
     const f64 deg = world.info().cellDeg;
-    f32 g, l; bool w;
-    sampleGround(world, (i64)std::floor((90.0 - lat) / deg), (i64)std::floor((lon + 180.0) / deg), g, l, w);
-    if (w) {
+    (void)deg;
+    // derselbe Wasserspiegel wie Wasserfläche und Karte (auch in Ufernähe),
+    // sonst springt die Dämpfung an Zellgrenzen → gerade Kanten am Strand
+    const f32 l = waterLevelAt(world, lat, lon);
+    if (l != kNoWater) {
         const f32 below = l - smoothM;                       // so tief liegt der Grund unter dem Spiegel
         const f32 t = std::clamp(below / 6.f, 0.f, 1.f);
         gd *= 1.f - t * t * (3.f - 2.f * t);

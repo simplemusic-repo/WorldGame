@@ -101,14 +101,15 @@ void main()
 
     // Farbe nach Tiefe: am Strand klar (Grund sichtbar), dann hellblau,
     // immer dunkler bis fast schwarz über der Tiefsee
-    float tD = log(1.0 + depth) / log(1.0 + 4000.0);
-    vec3 shallow = vec3(0.48, 0.90, 0.86);
-    vec3 light   = vec3(0.20, 0.64, 0.86);
-    vec3 blue    = vec3(0.07, 0.34, 0.64);
-    vec3 dark    = vec3(0.02, 0.12, 0.30);
-    vec3 abyss   = vec3(0.005, 0.025, 0.07);
-    vec3 col = mix(shallow, light, smoothstep(0.0, 0.34, tD));
-    col = mix(col, blue,  smoothstep(0.30, 0.58, tD));
+    float tD = log(1.0 + depth) / log(1.0 + 2500.0);
+    // kräftiges, tiefes Blau (nur ganz am Strand türkis)
+    vec3 shallow = vec3(0.22, 0.74, 0.84);
+    vec3 light   = vec3(0.06, 0.48, 0.82);
+    vec3 blue    = vec3(0.02, 0.27, 0.66);
+    vec3 dark    = vec3(0.01, 0.12, 0.40);
+    vec3 abyss   = vec3(0.004, 0.03, 0.12);
+    vec3 col = mix(shallow, light, smoothstep(0.0, 0.22, tD));
+    col = mix(col, blue,  smoothstep(0.22, 0.50, tD));
     col = mix(col, dark,  smoothstep(0.55, 0.80, tD));
     col = mix(col, abyss, smoothstep(0.78, 1.0, tD));
     float d1 = smoothstep(0.0, 2.5, depth);
@@ -118,8 +119,8 @@ void main()
     vec2  wuv1 = (p + o1) * 0.031 - vec2(t * 0.005, -t * 0.007);
     vec3  wt   = mix(texture2DBias(s_waterTex, wuv0, 0.6).rgb, texture2DBias(s_waterTex, wuv1, 0.6).rgb, 0.5);
     float wl   = dot(wt, vec3(0.299, 0.587, 0.114));
-    col *= 0.82 + 0.45 * wl / 0.52;                                   // Struktur ins Wasser malen
-    col += smoothstep(0.62, 0.85, wl) * 0.18 * (1.0 - smoothstep(20.0, 300.0, depth));   // helle Lichtlinien
+    col *= 0.90 + 0.22 * wl / 0.52;                                   // Struktur ins Wasser malen
+    col += smoothstep(0.62, 0.85, wl) * 0.10 * (1.0 - smoothstep(20.0, 300.0, depth));   // helle Lichtlinien
 
     // helle Lichtstreifen im Flachwasser (wie Sonnenkringel am Grund)
     float band0 = vnoise((p + o0) * 0.18 + vec2(0.07, -0.05) * tw) + vnoise((p + o0) * 0.41 - vec2(0.03, 0.09) * tw) * 0.6;
@@ -147,8 +148,9 @@ void main()
     vec2  cuv  = (v_worldPos.xz + Rv.xz / max(Rv.y, 0.05) * 3500.0) / 9000.0 + vec2(t * 0.001, 0.0);
     float cl   = smoothstep(0.55, 0.85, vnoise(cuv) * 0.6 + vnoise(cuv * 2.3) * 0.4);
     skyR = mix(skyR, mix(u_fogColor.rgb, vec3_splat(1.0), 0.6) * (u_lightColor.rgb * 0.8 + u_lightColor.a * 0.5), cl * 0.55);
+    skyR *= vec3(0.70, 0.85, 1.0);   // Spiegelung blau getönt: Wasser bleibt blau
     float fres = 0.04 + 0.96 * pow(1.0 - max(dot(n, V), 0.0), 5.0);
-    col = mix(col, skyR, clamp(fres * 0.9 + 0.12, 0.0, 0.85));
+    col = mix(col, skyR, clamp(fres * 0.7 + 0.06, 0.0, 0.55));
 
     // Sonnenglitzern in harten Stufen (Comic-Look)
     vec3  R    = reflect(-L, n);
@@ -163,9 +165,9 @@ void main()
     col = mix(col, vec3(0.97, 0.99, 1.0), foam * 0.85);
 
     // Durchsichtig im Flachen, deckend in der Tiefe
-    float alpha = mix(0.18, 1.0, smoothstep(0.0, 28.0, depth));    // am Strand durchsichtig, tief deckend
+    float alpha = mix(0.30, 1.0, smoothstep(0.0, 10.0, depth));    // am Strand durchsichtig, tief deckend
     alpha = max(alpha, foam * 0.9);
-    alpha = mix(alpha, 1.0, fres * 0.5);
+    alpha = mix(alpha, 1.0, fres * 0.35);
 
     float dist = length(v_worldPos - u_camPos.xyz);
     // Dunst: setzt früh und ganz sanft ein, wird zum Horizont dicht
