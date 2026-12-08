@@ -172,8 +172,12 @@ void GnomeModel::update(f32 dt, f32 fwdSpeed, f32 sideSpeed, f32 runSpeed, bool 
 
     // Schrittzyklus (0…1): kurze Gnombeine → kurze, schnelle Schritte
     // normales Tempo = ausdrucksvolles Gehen, erst beim Sprinten Rennen
-    const f32 run = smoothstepf(0.95f, 1.45f, m_pace);
-    const f32 stride = (1.9f + 0.2f * run) * (1.f - 0.45f * m_side);    // m je Doppelschritt (große Schritte)
+    // Gehen (~2,2 m/s, mit „/“) = Geh-Animation, normales Laufen (6 m/s) =
+    // Jogging-Animation, Rennen (Shift) = Jogging mit längeren Schritten.
+    // Schrittlänge so, dass die Animationen in ihrem eigenen Takt laufen
+    // (Gehen ~1 s, Joggen ~0,6 s je Doppelschritt) – kein hektisches Trippeln
+    const f32 run = smoothstepf(0.45f, 0.85f, m_pace);
+    const f32 stride = (2.2f + 1.4f * run + 1.6f * std::max(0.f, m_pace - 1.f)) * (1.f - 0.45f * m_side);
     const f32 dir = 1.f - 2.f * m_backward * (1.f - m_side);            // rückwärts: Zyklus läuft rückwärts
     m_phase += dt * speed / stride * dir;
     m_phase -= std::floor(m_phase);
@@ -261,7 +265,7 @@ void GnomeModel::update(f32 dt, f32 fwdSpeed, f32 sideSpeed, f32 runSpeed, bool 
     const f32 bobSide = 0.015f * -std::cos(2.f * kPi * p * 2.f);
     const f32 bob   = fw * bobGait + sw * bobSide - fw * 0.01f * run
                     + id * (0.004f * breathe - 0.012f * is.bounceAmp * bounce - 0.006f) - a * 0.02f;
-    const f32 lean  = fw * (0.05f + 0.13f * run + gaitRad(kWalk_lean, kJog_lean, p, run)) * (1.f - 2.f * m_backward) + a * 0.18f;
+    const f32 lean  = fw * (0.05f + 0.13f * run + 0.10f * std::max(0.f, m_pace - 1.f) + gaitRad(kWalk_lean, kJog_lean, p, run)) * (1.f - 2.f * m_backward) + a * 0.18f;
     const f32 twist = fw * gaitRad(kWalk_twist, kJog_twist, p, run) + id * 0.05f * std::sin(t * is.swayFreq * 0.6f);
     // Hüfte senkt sich zur Schwungbeinseite, Oberkörper pendelt zum Standbein
     const f32 sway  = id * (is.swayAmp * std::sin(t * is.swayFreq) + is.swayAmp * 0.8f * shift)

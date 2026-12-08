@@ -50,6 +50,7 @@ public:
     const RockField*   rocks  = nullptr;   // Steine: fest, man kann draufspringen
 
     f32 runSpeed    = 6.0f;    // m/s (normales Laufen)
+    f32 walkSpeed   = 2.2f;    // m/s (Gehen, mit „/“ umschalten)
     f32 sprintScale = 1.6f;    // Shift: Rennen
     f32 turnRate    = 3.0f;    // rad/s
     f32 mouseSens   = 0.004f;  // rad pro Pixel (20 % sanfter als zuvor)
@@ -69,6 +70,7 @@ private:
     f32 m_camPitch = 0.35f;  // > 0 = Kamera schaut von oben
     f32 m_camDist  = 7.0f;
     f32 m_camDistTarget = 7.0f;
+    bool m_walkMode = false;   // „/“: Gehen statt Laufen
 };
 
 } // namespace wg

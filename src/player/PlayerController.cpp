@@ -74,8 +74,10 @@ void PlayerController::update(Window& win, f32 dt, WorldData& world, const World
     glm::vec3 move = fwd * ((w ? 1.f : 0.f) - (s ? 0.6f : 0.f)) + left * strafe * 0.8f;
     const f32 len = glm::length(move);
     if (len > 1.f) move /= len;
+    // Gehen ein/aus (wie in WoW mit „/“; auch Num-/ und die Taste rechts neben „.“)
+    if (win.keyPressed(SDL_SCANCODE_SLASH) || win.keyPressed(SDL_SCANCODE_KP_DIVIDE)) m_walkMode = !m_walkMode;
     const bool sprint = win.keyDown(SDL_SCANCODE_LSHIFT) || win.keyDown(SDL_SCANCODE_RSHIFT);
-    const f32 speed = runSpeed * (sprint ? sprintScale : 1.f);
+    const f32 speed = sprint ? runSpeed * sprintScale : (m_walkMode ? walkSpeed : runSpeed);
     const glm::vec3 before = m_pos;
     m_pos += move * speed * dt;
     // Steine sind fest: zu hohe Brocken versperren den Weg (man gleitet daran

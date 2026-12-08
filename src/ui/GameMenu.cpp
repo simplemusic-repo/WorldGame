@@ -274,6 +274,7 @@ const char* kKeys[][2] = {
     { "beide Maustasten", "laufen" },
     { "Daumentaste / Num", "von allein laufen" },
     { "Shift",            "rennen" },
+    { "/ (Num /)",        "gehen ein/aus" },
     { "Leertaste",        "springen" },
     { "linke Maus",       "Kamera drehen" },
     { "rechte Maus",      "lenken" },
