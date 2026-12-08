@@ -18,10 +18,15 @@ set(CMAKE_ARCHIVE_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/lib)
 if(WIN32)
     message(STATUS "Platform: Windows → bgfx will use DirectX 11/12")
     add_compile_definitions(WG_PLATFORM_WINDOWS)
+    # NOMINMAX: windows.h definiert sonst min/max als Makros (bricht std::min/max)
+    # _USE_MATH_DEFINES: MSVC liefert M_PI nur damit
+    add_compile_definitions(NOMINMAX _USE_MATH_DEFINES WIN32_LEAN_AND_MEAN)
 elseif(APPLE)
     message(STATUS "Platform: macOS → bgfx will use Metal")
     add_compile_definitions(WG_PLATFORM_MACOS)
-    enable_language(OBJCXX)
+    # Beide aktivieren: OBJCXX für bgfx (.mm), OBJC für SDL2 (.m).
+    # Nur OBJCXX → CMake kompiliert SDLs .m-Dateien als C++ und es kracht.
+    enable_language(OBJC OBJCXX)
 elseif(UNIX)
     message(STATUS "Platform: Linux → bgfx will use Vulkan")
     add_compile_definitions(WG_PLATFORM_LINUX)
@@ -106,6 +111,12 @@ add_executable(WorldGame ${WG_SOURCES})
 
 # bgfx/bx/bimg Include-Pfade kommen automatisch über die Targets
 target_include_directories(WorldGame PRIVATE src)
+
+# Eigenes main() statt SDL2main (sonst fehlt unter Windows der Einstiegspunkt)
+target_compile_definitions(WorldGame PRIVATE SDL_MAIN_HANDLED)
+if(MSVC)
+    target_compile_definitions(WorldGame PRIVATE _CRT_SECURE_NO_WARNINGS)
+endif()
 
 target_link_libraries(WorldGame PRIVATE
     bgfx

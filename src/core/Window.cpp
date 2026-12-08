@@ -6,6 +6,7 @@
 namespace wg {
 
 bool Window::init(const WindowConfig& cfg) {
+    SDL_SetMainReady(); // wir nutzen unser eigenes main() (SDL_MAIN_HANDLED)
     if (SDL_Init(SDL_INIT_VIDEO | SDL_INIT_EVENTS) != 0) {
         WG_LOG_ERROR("SDL_Init failed: %s", SDL_GetError());
         return false;
