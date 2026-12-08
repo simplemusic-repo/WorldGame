@@ -101,8 +101,6 @@ WorldMap::Image WorldMap::paint(WorldData* world, f64 lat0, f64 lon0, f64 lat1, 
     };
     static const f64 kReliefWl[]  = { 3200, 1200, 450, 170, 65 };
     static const f32 kReliefAmp[] = { 1.0f, 0.5f, 0.24f, 0.11f, 0.05f };
-    static const f64 kShoreWl[]   = { 2600, 900, 320, 110 };
-    static const f32 kShoreAmp[]  = { 6.0f, 3.0f, 1.4f, 0.6f };
 
     parallelRows(h, [&](u32 j) {
         const f64 lat = lat0 + (j + 0.5) * dlat;
@@ -112,7 +110,7 @@ WorldMap::Image WorldMap::paint(WorldData* world, f64 lat0, f64 lon0, f64 lat1, 
             const size_t k = (size_t)j * w + i;
             if (!fine) {   // schnell: Weltkarte im Überblick
                 bool water = false;
-                hgt[k] = terrainHeightAt(*world, lat, lon, &water);
+                hgt[k] = cellHeightAt(*world, lat, lon, &water);
                 if (water) { depth[k] = 6.f; ocean[k] = hgt[k] + kWaterDepth == 0.f; }
                 continue;
             }
@@ -128,8 +126,8 @@ WorldMap::Image WorldMap::paint(WorldData* world, f64 lat0, f64 lon0, f64 lat1, 
             const f32 level = it != levelCache.end() ? it->second
                             : (levelCache[key] = waterLevelAt(*world, lat, lon));
             if (level != kNoWater) {
-                // unregelmäßige, weiche Küsten
-                const f32 shore = g + fbm(xm, zm, kShoreWl, kShoreAmp, 4);
+                // Ufer genau wie in der Welt: weicher Boden + dieselben Bodenwellen
+                const f32 shore = g + groundDetailAt(lat, lon);
                 if (shore < level) { depth[k] = level - shore; ocean[k] = level == 0.f; }
             }
         }
@@ -166,9 +164,9 @@ WorldMap::Image WorldMap::paint(WorldData* world, f64 lat0, f64 lon0, f64 lat1, 
                     c = glm::mix(c, glm::vec3(146, 136, 124), std::clamp((slope - 0.35f) * 3.f, 0.f, 0.85f));
                     // Schnee mit natürlicher, ausgefranster Grenze
                     const f32 sl = snowLine(std::abs(lat)) + gradientNoise(xm / 800.0, zm / 800.0) * 260.f;
-                    const f32 snow = std::clamp((hgt[k] - sl) / 60.f, 0.f, 1.f) * (1.f - std::clamp((slope - 0.8f) * 2.f, 0.f, 0.7f));
+                    const f32 snow = std::clamp((WorldData::realHeight(hgt[k]) - sl) / 60.f, 0.f, 1.f) * (1.f - std::clamp((slope - 0.8f) * 2.f, 0.f, 0.7f));
                     c = glm::mix(c, glm::vec3(244, 248, 252), snow);
-                } else if (hgt[k] > snowLine(std::abs(lat))) {
+                } else if (WorldData::realHeight(hgt[k]) > snowLine(std::abs(lat))) {
                     c = glm::vec3(240, 244, 248);
                 }
                 // Schattierung: Licht von Nordwest, weich, leicht überzeichnet
@@ -417,11 +415,9 @@ bool WorldMap::handleInput(Window& win, u32 sw, u32 sh, f64& outLat, f64& outLon
     // weicher Zoom um den Mauszeiger herum
     if (win.mouseWheel() != 0.f) {
         m_zoomTarget = std::clamp(m_zoomTarget * std::pow(1.3, (f64)win.mouseWheel()), 0.9, 3000.0);
-        if (onGlobe && inRect) {
-            m_anchor = true;
-            m_anchorX = mx; m_anchorY = my;
-            m_anchorLat = lat; m_anchorLon = lon;
-        } else m_anchor = false;
+        // Zoom immer um die Kartenmitte: das ist die Figur, bis man die
+        // Karte selbst verschiebt – dann der neue Mittelpunkt
+        m_anchor = false;
         win.consumeWheel();
     }
     // Drehen mit gedrückter linker Maustaste: der gepackte Punkt folgt dem Zeiger

@@ -23,15 +23,15 @@ compile() {   # name typ profil plattform ordner endung
     mkdir -p "$OUT/$dir"
     "$SHADERC" -f "$SRC/$name.sc" -o "$OUT/$dir/$name.sc.bin.h" \
         --bin2c "${name}_${ext}" --type "$type" --platform "$platform" -p "$profile" \
-        --varyingdef "$SRC/varying.def.sc" -i "$BGFX_SRC/src" -O 3
+        --varyingdef "$SRC/varying.def.sc" -i "$BGFX_SRC/src" -i "$SRC" -O 3
     echo "  $dir/$name.sc.bin.h"
 }
 
-for s in vs_terrain vs_char vs_grass vs_ui vs_water vs_rock vs_cloud vs_skin; do
+for s in vs_terrain vs_char vs_grass vs_ui vs_water vs_rock vs_cloud vs_skin vs_sky; do
     compile $s vertex metal osx metal mtl
     compile $s vertex spirv linux spirv spv
 done
-for s in fs_terrain fs_char fs_grass fs_ui fs_water fs_cloud fs_map fs_skin fs_rock fs_text; do
+for s in fs_terrain fs_char fs_grass fs_ui fs_water fs_cloud fs_map fs_skin fs_rock fs_text fs_sky fs_shadow_rock fs_shadow_skin; do
     compile $s fragment metal osx metal mtl
     compile $s fragment spirv linux spirv spv
 done

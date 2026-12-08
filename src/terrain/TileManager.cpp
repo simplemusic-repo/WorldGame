@@ -1,3 +1,4 @@
+#include "renderer/Shaders.h"
 #include "TileManager.h"
 #include "world/WorldData.h"
 #include "core/Log.h"
@@ -123,6 +124,7 @@ void TileManager::drawAll(bgfx::ProgramHandle program, bgfx::ViewId view) {
         bgfx::setVertexBuffer(0, tile->vbh());
         bgfx::setIndexBuffer(ibh);
         bgfx::setState(state);
+        bindShadowMap();
         bgfx::submit(view, program);
     }
 }
@@ -141,7 +143,8 @@ void TileManager::drawNear(bgfx::ProgramHandle program, bgfx::ViewId view, f64 c
             bgfx::setVertexBuffer(0, it->second->vbh());
             bgfx::setIndexBuffer(ibh);
             bgfx::setState(state);
-            bgfx::submit(view, program);
+            bindShadowMap();
+        bgfx::submit(view, program);
         }
 }
 
@@ -157,6 +160,7 @@ void TileManager::drawWaterAll(bgfx::ProgramHandle program, bgfx::ViewId view) {
         bgfx::setVertexBuffer(0, tile->waterVbh());
         bgfx::setIndexBuffer(ibh);
         bgfx::setState(kWaterState);
+        bindShadowMap();
         bgfx::submit(view, program);
     }
 }
@@ -173,7 +177,8 @@ void TileManager::drawWaterNear(bgfx::ProgramHandle program, bgfx::ViewId view, 
             bgfx::setVertexBuffer(0, it->second->waterVbh());
             bgfx::setIndexBuffer(ibh);
             bgfx::setState(kWaterState);
-            bgfx::submit(view, program);
+            bindShadowMap();
+        bgfx::submit(view, program);
         }
 }
 

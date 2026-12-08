@@ -1,0 +1,55 @@
+#include "DayNight.h"
+
+#include <algorithm>
+#include <cmath>
+
+namespace wg {
+
+namespace {
+constexpr f32 kPi = 3.14159265358979f;
+f32 sstep(f32 a, f32 b, f32 x) { const f32 t = std::clamp((x - a) / (b - a), 0.f, 1.f); return t * t * (3.f - 2.f * t); }
+} // namespace
+
+void DayNight::update(f32 dt) {
+    time += dt / dayLength;
+    time -= std::floor(time);
+
+    // Sonnenbahn: Aufgang im Osten (+x), mittags hoch im Süden (+z), Untergang im Westen
+    const f32 th = 2.f * kPi * (time - 0.25f);
+    const f32 tilt = 62.f * kPi / 180.f;   // Mittagshöhe der Sonne
+    sunDir  = glm::normalize(glm::vec3(std::cos(th), std::sin(th) * std::sin(tilt), std::sin(th) * std::cos(tilt)));
+    // Mond: gegenüber, etwas versetzt
+    moonDir = glm::normalize(-sunDir + glm::vec3(0.15f, 0.12f, -0.2f));
+
+    const f32 se = sunDir.y, me = moonDir.y;
+    const f32 day    = sstep(-0.10f, 0.18f, se);           // 0 Nacht … 1 Tag
+    const f32 low    = 1.f - sstep(0.05f, 0.40f, se);      // tief stehende Sonne
+    sunset = day * low * sstep(-0.12f, 0.02f, se) * 0.9f + (1.f - day) * sstep(-0.18f, -0.02f, se) * 0.6f;
+    sunset = std::clamp(sunset, 0.f, 1.f);
+
+    sunVisible  = sstep(-0.06f, 0.02f, se);
+    moonVisible = sstep(-0.06f, 0.04f, me) * (1.f - day * 0.6f);
+    stars       = 1.f - sstep(-0.18f, 0.02f, se);
+
+    // Licht: tagsüber die Sonne, nachts der Mond (Wechsel, wenn beide schwach sind)
+    const f32 wSun  = sstep(-0.05f, 0.15f, se);
+    const f32 wMoon = sstep(0.0f, 0.2f, me) * (1.f - wSun);
+    const glm::vec3 sunCol  = glm::mix(glm::vec3(1.00f, 0.96f, 0.88f), glm::vec3(1.0f, 0.62f, 0.40f), low);
+    const glm::vec3 moonCol = glm::vec3(0.42f, 0.50f, 0.70f) * 0.75f;
+    lightColor = sunCol * wSun + moonCol * wMoon;
+    lightDir   = -(wSun >= wMoon ? sunDir : moonDir);
+    // tief stehendes Licht nie ganz waagerecht (sonst fast nur Schatten)
+    lightDir.y = std::min(lightDir.y, -0.12f);
+    lightDir   = glm::normalize(lightDir);
+    ambient    = glm::mix(0.36f, 0.55f, day);               // nachts nicht ganz dunkel
+    shadowStrength = 0.62f * wSun + 0.35f * wMoon;
+
+    // Himmel
+    const glm::vec3 dayZ(0.36f, 0.64f, 0.93f), dayH(0.66f, 0.85f, 0.97f);
+    const glm::vec3 nightZ(0.07f, 0.10f, 0.24f), nightH(0.16f, 0.22f, 0.38f);
+    const glm::vec3 duskZ(0.34f, 0.42f, 0.66f), duskH(0.98f, 0.70f, 0.52f);
+    skyZenith  = glm::mix(glm::mix(nightZ, dayZ, day), duskZ, sunset * 0.6f);
+    skyHorizon = glm::mix(glm::mix(nightH, dayH, day), duskH, sunset * 0.75f);
+}
+
+} // namespace wg

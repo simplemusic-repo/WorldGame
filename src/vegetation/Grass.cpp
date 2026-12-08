@@ -1,3 +1,4 @@
+#include "renderer/Shaders.h"
 #include "Grass.h"
 #include "terrain/DetailPatch.h"
 #include "world/WorldData.h"
@@ -129,7 +130,7 @@ GrassField::Chunk GrassField::build(i32 cx, i32 cz, i32 lod, WorldData& world, c
         if (rng.f() > std::clamp(clump * 1.1f - 0.1f, 0.f, 1.f)) continue;
 
         const f32 y = heightAt(x, z);
-        if (y / o.heightScale > snow) continue;
+        if (WorldData::realHeight(y / o.heightScale) > snow) continue;
         if (waterY != kNoWater && y < waterY + 0.05f) continue;   // kein Gras unter Wasser
 
         const glm::vec3 clumpCol = groundTint(x, z, baseCol);
@@ -210,6 +211,7 @@ void GrassField::draw(bgfx::ViewId view, bgfx::ProgramHandle program) const {
         bgfx::setIndexBuffer(c.ib);
         bgfx::setState(BGFX_STATE_WRITE_RGB | BGFX_STATE_WRITE_A | BGFX_STATE_WRITE_Z
                        | BGFX_STATE_DEPTH_TEST_LESS | BGFX_STATE_MSAA);
+        bindShadowMap();
         bgfx::submit(view, program);
     }
 }

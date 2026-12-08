@@ -4,6 +4,7 @@ $input v_normal, v_color0, v_info, v_worldPos
 // die im Gegenlicht leuchten
 
 #include <bgfx_shader.sh>
+#include "wg_common.sh"
 
 uniform vec4 u_lightDir;
 uniform vec4 u_lightColor;  // rgb = Sonne, a = Umgebungslicht
@@ -22,16 +23,16 @@ void main()
     col  = mix(col, vec3(0.86, 0.93, 0.56), tip * tip * 0.45);
     col *= 0.94 + seed * 0.12;
 
-    vec3 lit = col * (u_lightColor.rgb * 0.95 + vec3_splat(u_lightColor.a) * 0.22);
+    float sh  = wg_shadow(v_worldPos);
+    vec3  lit = col * (u_lightColor.rgb * mix(0.62, 1.0, sh) + vec3_splat(u_lightColor.a) * 0.30);
 
     // Gegenlicht: Spitzen leuchten, wenn man Richtung Sonne schaut
     vec3  V    = normalize(u_camPos.xyz - v_worldPos);
     vec3  L    = normalize(-u_lightDir.xyz);
     float back = pow(max(dot(-V, L), 0.0), 3.0) * tip;
-    lit += back * vec3(0.30, 0.32, 0.12);
+    lit += back * vec3(0.30, 0.32, 0.12) * u_lightColor.rgb * sh;
 
-    float lum = dot(lit, vec3(0.299, 0.587, 0.114));
-    lit = mix(vec3_splat(lum), lit, 1.15);
+    lit = wg_wash(lit, 0.8);   // leicht verwaschen wie gemalt
 
     float dist = length(v_worldPos - u_camPos.xyz);
     // Dunst: setzt früh und ganz sanft ein, wird zum Horizont dicht

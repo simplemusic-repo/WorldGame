@@ -23,6 +23,10 @@
 #include "fs_skin.sc.bin.h"
 #include "fs_rock.sc.bin.h"
 #include "fs_text.sc.bin.h"
+#include "vs_sky.sc.bin.h"
+#include "fs_sky.sc.bin.h"
+#include "fs_shadow_rock.sc.bin.h"
+#include "fs_shadow_skin.sc.bin.h"
 
 #if WG_MACOS
     #define WG_SHADER(name) name##_mtl
@@ -33,6 +37,19 @@
 #endif
 
 namespace wg {
+
+namespace {
+bgfx::UniformHandle g_shadowSampler = BGFX_INVALID_HANDLE;
+bgfx::TextureHandle g_shadowTex = BGFX_INVALID_HANDLE;
+bool g_shadowOn = true;
+} // namespace
+
+void setShadowMap(bgfx::UniformHandle sampler, bgfx::TextureHandle tex) { g_shadowSampler = sampler; g_shadowTex = tex; }
+void enableShadowBinding(bool on) { g_shadowOn = on; }
+void bindShadowMap() {
+    if (g_shadowOn && bgfx::isValid(g_shadowSampler) && bgfx::isValid(g_shadowTex))
+        bgfx::setTexture(4, g_shadowSampler, g_shadowTex);
+}
 
 namespace {
 bgfx::ShaderHandle make(const uint8_t* data, uint32_t size, const char* name) {
@@ -100,6 +117,25 @@ bgfx::ProgramHandle createSkinProgram() {
 bgfx::ProgramHandle createTextProgram() {
     bgfx::ShaderHandle vs = make(WG_SHADER(vs_ui), sizeof(WG_SHADER(vs_ui)), "vs_ui");
     bgfx::ShaderHandle fs = make(WG_SHADER(fs_text), sizeof(WG_SHADER(fs_text)), "fs_text");
+    return bgfx::createProgram(vs, fs, true);
+}
+
+bgfx::ProgramHandle createSkyProgram() {
+    bgfx::ShaderHandle vs = make(WG_SHADER(vs_sky), sizeof(WG_SHADER(vs_sky)), "vs_sky");
+    bgfx::ShaderHandle fs = make(WG_SHADER(fs_sky), sizeof(WG_SHADER(fs_sky)), "fs_sky");
+    return bgfx::createProgram(vs, fs, true);
+}
+
+// Schattenkarte: gleiche Vertex-Shader wie beim normalen Zeichnen, nur Tiefe
+bgfx::ProgramHandle createShadowSkinProgram() {
+    bgfx::ShaderHandle vs = make(WG_SHADER(vs_skin), sizeof(WG_SHADER(vs_skin)), "vs_skin");
+    bgfx::ShaderHandle fs = make(WG_SHADER(fs_shadow_skin), sizeof(WG_SHADER(fs_shadow_skin)), "fs_shadow_skin");
+    return bgfx::createProgram(vs, fs, true);
+}
+
+bgfx::ProgramHandle createShadowRockProgram() {
+    bgfx::ShaderHandle vs = make(WG_SHADER(vs_rock), sizeof(WG_SHADER(vs_rock)), "vs_rock");
+    bgfx::ShaderHandle fs = make(WG_SHADER(fs_shadow_rock), sizeof(WG_SHADER(fs_shadow_rock)), "fs_shadow_rock");
     return bgfx::createProgram(vs, fs, true);
 }
 

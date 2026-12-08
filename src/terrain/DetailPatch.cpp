@@ -1,3 +1,4 @@
+#include "renderer/Shaders.h"
 #include "DetailPatch.h"
 #include "world/WorldData.h"
 
@@ -47,6 +48,14 @@ f32 groundDetail(f64 x, f64 z) {
     return std::max(n * 0.75f + 6.5f, 0.f);   // immer ≥ 0 → liegt über dem groben Gelände
 }
 
+// Gleiche Bodenwellen, aber an der Erde festgemacht (unabhängig vom
+// Ursprung) → Karte und Welt zeigen dieselben Ufer
+f32 groundDetailAt(f64 lat, f64 lon) {
+    const f64 z = -lat * 111320.0;
+    const f64 x = lon * 111320.0 * std::cos(lat * 3.14159265358979 / 180.0);
+    return groundDetail(x, z);
+}
+
 glm::vec3 groundTint(f64 x, f64 z, const glm::vec3& base) {
     // fleckige Grüntöne + vereinzelt trockenere, gelbliche Stellen (wie gemalt)
     const f32 a = noise2(x / 45.0 + 101.0, z / 45.0 - 33.0);    // -0.7 … 0.7
@@ -81,13 +90,20 @@ f32 smoothHeightAt(WorldData& world, f64 lat, f64 lon) {
 f32 detailedHeight(WorldData& world, const WorldOrigin& o, f32 x, f32 z, f32 weight, bool* waterOut) {
     f64 lat, lon;
     o.toLatLon({ x, 0.f, z }, lat, lon);
-    bool water = false;
-    const f32 tri = terrainHeightAt(world, lat, lon, &water) * o.heightScale;
-    if (waterOut) *waterOut = water;
-    if (weight <= 0.f) return tri;
+    if (waterOut) {
+        f32 g, l; bool w;
+        const f64 deg = world.info().cellDeg;
+        sampleGround(world, (i64)std::floor((90.0 - lat) / deg), (i64)std::floor((lon + 180.0) / deg), g, l, w);
+        *waterOut = w;
+    }
     // auch unter Wasser glätten und wellen → Ufer werden weich und unregelmäßig
     const f32 sm = smoothHeightAt(world, lat, lon) * o.heightScale;
-    return tri + (sm - tri) * weight + groundDetail(x, z) * weight;
+    const f32 gd = groundDetailAt(lat, lon);
+    if (weight >= 1.f) return sm + gd;
+    // am Rand exakt in die Oberfläche der Gelände-Kacheln übergehen (keine Naht)
+    const f32 tri = terrainHeightAt(world, lat, lon) * o.heightScale;
+    if (weight <= 0.f) return tri;
+    return tri + (sm - tri) * weight + gd * weight;
 }
 
 DetailPatch::~DetailPatch() { release(); }
@@ -145,15 +161,16 @@ void DetailPatch::update(const glm::vec3& focus, WorldData& world, const WorldOr
             const size_t k = (size_t)i * V + j;
             h[k] = detailedHeight(world, o, x, z, fadeWeight(x, z), &water);
             wat[k] = water;
-            const f32 hm = h[k] / o.heightScale;   // für Schnee/Fels im Shader
+            const f32 hm = WorldData::realHeight(h[k] / o.heightScale);   // echte Meter für Schnee/Fels im Shader
 
             TerrainVertex& v = verts[k];
             v.x = x; v.y = h[k]; v.z = z;
             v.heightM = hm;
             v.latDeg  = (f32)lat;
             // Farbe wie das grobe Gelände, mit leichten natürlichen Farbtupfern
-            glm::vec3 col = terrainColorAt(world, lat, lon);
-            col = groundTint(x, z, col);
+            // zum Rand hin genau wie das grobe Gelände (keine sichtbare Kante)
+            const glm::vec3 base = terrainColorAt(world, lat, lon);
+            const glm::vec3 col = glm::mix(base, groundTint(x, z, base), fadeWeight(x, z));
             v.abgr = (water ? 0xFFu << 24 : 0u)
                    | (u32)std::clamp(col.b, 0.f, 255.f) << 16
                    | (u32)std::clamp(col.g, 0.f, 255.f) << 8
@@ -237,6 +254,7 @@ void DetailPatch::drawWater(bgfx::ViewId view, bgfx::ProgramHandle program) cons
     bgfx::setIndexBuffer(m_ibh);
     bgfx::setState(BGFX_STATE_WRITE_RGB | BGFX_STATE_WRITE_A | BGFX_STATE_DEPTH_TEST_LESS
                    | BGFX_STATE_BLEND_ALPHA | BGFX_STATE_MSAA);
+    bindShadowMap();
     bgfx::submit(view, program);
 }
 
@@ -246,6 +264,7 @@ void DetailPatch::draw(bgfx::ViewId view, bgfx::ProgramHandle program) const {
     bgfx::setIndexBuffer(m_ibh);
     bgfx::setState(BGFX_STATE_WRITE_RGB | BGFX_STATE_WRITE_A | BGFX_STATE_WRITE_Z
                    | BGFX_STATE_DEPTH_TEST_LESS | BGFX_STATE_MSAA);
+    bindShadowMap();
     bgfx::submit(view, program);
 }
 

@@ -1,6 +1,7 @@
 #include "GnomeModel.h"
 #include "MeshBuilder.h"
 #include "core/Log.h"
+#include "renderer/Shaders.h"
 
 #include <algorithm>
 #include <cmath>
@@ -258,6 +259,21 @@ void GnomeModel::update(f32 dt, f32 fwdSpeed, f32 sideSpeed, f32 runSpeed, bool 
     thighL += id * (0.03f + 0.05f * std::max(0.f, -shift) + is.bounceAmp * bounce * 0.5f);
     thighR += id * (0.03f + 0.05f * std::max(0.f,  shift) + is.bounceAmp * bounce * 0.5f);
 
+    // ── Inverse Kinematik: höheres Bein anwinkeln (Zweigelenk, Kosinussatz) ──
+    {
+        const f32 l1 = m_pivot[ThighL].y - m_pivot[ShinL].y, l2 = m_pivot[ShinL].y - 0.02f;
+        auto bend = [&](f32 raise, f32& thigh, f32& knee) {
+            const f32 D0 = l1 + l2 - 0.005f;
+            const f32 D  = std::clamp(D0 - raise, 0.35f * (l1 + l2), D0);
+            const f32 kneeA  = kPi - std::acos(std::clamp((l1 * l1 + l2 * l2 - D * D) / (2.f * l1 * l2), -1.f, 1.f));
+            const f32 thighA = std::acos(std::clamp((l1 * l1 + D * D - l2 * l2) / (2.f * l1 * D), -1.f, 1.f));
+            thigh += thighA; knee += kneeA;
+        };
+        const f32 ikW = 1.f - a;   // in der Luft aus
+        bend(m_ikRaiseL * ikW, thighL, kneeL);
+        bend(m_ikRaiseR * ikW, thighR, kneeR);
+    }
+
     // Beine beim Laufen dichter zusammen (Füße Richtung Mitte)
     const f32 narrow = 0.07f * fw;
     abdL -= narrow; abdR += narrow;
@@ -271,7 +287,7 @@ void GnomeModel::update(f32 dt, f32 fwdSpeed, f32 sideSpeed, f32 runSpeed, bool 
     // Sprung: Arme kraftvoll nach oben (vorne-oben und seitlich hoch)
     const f32 uaL = swingL + armIdle + id * 0.03f * breathe - a * 1.35f - sw * 0.1f;
     const f32 uaR = swingR - armIdle * 0.8f + id * 0.03f * breathe - a * 1.35f - sw * 0.1f;
-    const f32 adduct = 0.22f * (1.f - a) - a * 0.75f + id * 0.03f * breathe - sw * 0.12f;
+    const f32 adduct = 0.22f * (1.f - a) - a * 0.55f + id * 0.03f * breathe - sw * 0.12f;
     const f32 elbow = 0.25f + fw * (0.25f + 0.85f * run) + a * 0.35f + sw * 0.35f
                     + id * 0.06f * (0.5f + 0.5f * std::sin(t * 0.8f));
 
@@ -294,7 +310,7 @@ void GnomeModel::update(f32 dt, f32 fwdSpeed, f32 sideSpeed, f32 runSpeed, bool 
 
     using glm::mat4;
     const glm::vec3* pv = m_pivot;
-    const mat4 pelvis = glm::translate(mat4(1.f), { shiftX, bob, 0.f })
+    const mat4 pelvis = glm::translate(mat4(1.f), { shiftX, bob + m_ikPelvis * (1.f - a), 0.f })
                       * about(pv[Pelvis], ry(twist) * rz(sway));
     const mat4 spine  = pelvis * about(pv[Spine], rx(lean + id * is.breatheAmp * breathe) * ry(-twist * 1.6f) * rz(-sway * 1.5f));
     const mat4 head   = spine * about(pv[Head], ry(lookY - twist * 0.3f) * rx(lookX) * rz(tilt - sway * 0.5f));
@@ -315,6 +331,36 @@ void GnomeModel::update(f32 dt, f32 fwdSpeed, f32 sideSpeed, f32 runSpeed, bool 
     m_bones[ForeArmL]  = uL * about(pv[ForeArmL], rx(-elbow));
     m_bones[UpperArmR] = uR;
     m_bones[ForeArmR]  = uR * about(pv[ForeArmR], rx(-elbow));
+}
+
+void GnomeModel::footIK(const glm::mat4& world, const std::function<f32(f32, f32)>& groundY, f32 dt, bool airborne) {
+    const f32 y0 = world[3][1];
+    // Fußsohlen (Ruhelage) in der Welt
+    const glm::vec3 fl = glm::vec3(world * glm::vec4(m_pivot[ThighL].x * height, 0.f, 0.04f * height, 1.f));
+    const glm::vec3 fr = glm::vec3(world * glm::vec4(m_pivot[ThighR].x * height, 0.f, 0.04f * height, 1.f));
+    const f32 dL = groundY(fl.x, fl.z) - y0, dR = groundY(fr.x, fr.z) - y0;   // Boden relativ zur Figur (m)
+    f32 pel = 0.f, rL = 0.f, rR = 0.f;
+    if (!airborne) {
+        pel = std::clamp(std::min({ dL, dR, 0.f }), -0.30f * height, 0.f);        // Becken senken
+        rL  = std::clamp(dL - pel, 0.f, 0.30f * height);                           // Bein anwinkeln
+        rR  = std::clamp(dR - pel, 0.f, 0.30f * height);
+    }
+    const f32 k = 1.f - std::exp(-dt * 14.f);
+    m_ikPelvis += (pel / height - m_ikPelvis) * k;
+    m_ikRaiseL += (rL / height - m_ikRaiseL) * k;
+    m_ikRaiseR += (rR / height - m_ikRaiseR) * k;
+}
+
+void GnomeModel::drawDepth(bgfx::ViewId view, bgfx::ProgramHandle program, const glm::mat4& world) {
+    if (!valid() || !bgfx::isValid(program)) return;
+    const glm::mat4 base = world * glm::scale(glm::mat4(1.f), glm::vec3(height));
+    glm::mat4 mtx[BoneCount];
+    for (int i = 0; i < BoneCount; ++i) mtx[i] = base * m_bones[i];
+    bgfx::setTransform(&mtx[0][0][0], BoneCount);
+    bgfx::setVertexBuffer(0, m_vb);
+    bgfx::setIndexBuffer(m_ib);
+    bgfx::setState(BGFX_STATE_WRITE_Z | BGFX_STATE_DEPTH_TEST_LESS);
+    bgfx::submit(view, program);
 }
 
 void GnomeModel::draw(bgfx::ViewId view, bgfx::ProgramHandle skinProgram, bgfx::ProgramHandle shadowProgram,
@@ -340,6 +386,7 @@ void GnomeModel::draw(bgfx::ViewId view, bgfx::ProgramHandle skinProgram, bgfx::
     bgfx::setVertexBuffer(0, m_vb);
     bgfx::setIndexBuffer(m_ib);
     bgfx::setTexture(0, m_sampler, m_tex);
+    bindShadowMap();
     bgfx::setState(BGFX_STATE_WRITE_RGB | BGFX_STATE_WRITE_A | BGFX_STATE_WRITE_Z
                    | BGFX_STATE_DEPTH_TEST_LESS | BGFX_STATE_MSAA);
     bgfx::submit(view, skinProgram);

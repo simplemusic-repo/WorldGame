@@ -11,6 +11,7 @@ $input v_info, v_worldPos
 #include <bgfx_shader.sh>
 
 uniform vec4 u_lightDir;
+uniform vec4 u_lightColor;
 uniform vec4 u_camPos;
 uniform vec4 u_fogColor;
 uniform vec4 u_cloud;      // xy = Windversatz (m), z = Bedeckung 0..1, w = Radius der Schicht (m)
@@ -66,6 +67,7 @@ void main()
     vec3  sunCol    = vec3(1.00, 0.99, 0.96);
     vec3  col = mix(shadowCol, sunCol, lit);
     col = mix(col, sunCol, smoothstep(0.3, 1.0, 1.0 - dens) * 0.4);   // zarte Ränder heller
+    col *= u_lightColor.rgb * 0.85 + vec3_splat(u_lightColor.a) * 0.45;   // Tageszeit (Abendrot, Nacht)
 
     // zum Rand der Schicht (Horizont) ausblenden und in den Himmel übergehen
     float dist = length(v_worldPos.xz - u_camPos.xz);

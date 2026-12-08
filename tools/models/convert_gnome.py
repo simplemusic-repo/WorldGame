@@ -111,6 +111,12 @@ def main(src, outdir, mid="gnome"):
     side = np.array([0, 0, 0, 1, 1, -1, -1, 1, 1, -1, -1])
     for k, sgn in enumerate(side):
         if sgn: D[sgn * P[:, 0] < -0.015, k] = 1e3
+    # Rumpf-Flanken unter den Achseln gehören zum Oberkörper, nie zum Arm
+    # (sonst wird der Körper breiter, wenn die Arme hochgehen)
+    shx, shy = cfg["shoulder"]
+    flank = (np.abs(P[:, 0]) < shx - 0.015) & (P[:, 1] < shy - 0.01)
+    for k in (BONES.index("upperArmL"), BONES.index("upperArmR"), BONES.index("foreArmL"), BONES.index("foreArmR")):
+        D[flank, k] = 1e3
     # Kopf bekommt alles oberhalb des Halses fest, nichts darunter außer dem Bart
     hr = cfg["headRigid"]
     D[P[:, 1] > hr, :] = 1e3; D[P[:, 1] > hr, 2] = 0.0

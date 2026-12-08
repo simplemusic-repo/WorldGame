@@ -43,8 +43,8 @@ void PlayerController::update(Window& win, f32 dt, WorldData& world, const World
 
     // Zoom (WoW: Mausrad) – weich zum Ziel gleiten statt springen
     if (win.mouseWheel() != 0.f)
-        m_camDistTarget = std::clamp(m_camDistTarget * std::pow(0.85f, win.mouseWheel()), 1.2f, maxCamDist);
-    m_camDist += (m_camDistTarget - m_camDist) * (1.f - std::exp(-dt * 9.f));
+        m_camDistTarget = std::clamp(m_camDistTarget * std::pow(0.865f, win.mouseWheel()), 1.2f, maxCamDist);   // 10 % langsamer
+    m_camDist += (m_camDistTarget - m_camDist) * (1.f - std::exp(-dt * 6.f));   // weicher
 
     // ── Tastatur ──────────────────────────────────────────────
     // Automatisch laufen (wie in WoW): Daumentaste der Maus oder Num-Taste
@@ -130,7 +130,15 @@ void PlayerController::applyCamera(Camera& cam, WorldData& world, const WorldOri
     const glm::vec3 look(std::sin(m_camYaw) * std::cos(m_camPitch),
                          -std::sin(m_camPitch),
                          std::cos(m_camYaw) * std::cos(m_camPitch));
-    glm::vec3 eye = target - look * m_camDist;
+    // Kamera nie durch den Berg: entlang der Sichtlinie prüfen und bei
+    // Bedarf näher an die Figur heranrücken
+    f32 dist = m_camDist;
+    for (int k = 1; k <= 24; ++k) {
+        const f32 d = m_camDist * (f32)k / 24.f;
+        const glm::vec3 p = target - look * d;
+        if (p.y < groundY(world, origin, p, ground) + 0.35f) { dist = std::max(d - m_camDist / 24.f, 0.6f); break; }
+    }
+    glm::vec3 eye = target - look * dist;
     eye.y = std::max(eye.y, groundY(world, origin, eye, ground) + 0.3f);   // nicht in den Boden
     cam.lookAt(eye, target);
 }

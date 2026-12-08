@@ -3,6 +3,7 @@
 
 #include <bgfx/bgfx.h>
 #include <glm/glm.hpp>
+#include <functional>
 #include <string>
 
 // ─────────────────────────────────────────────────────────────
@@ -34,6 +35,12 @@ public:
     // world: Position + Blickrichtung der Figur; groundY: Boden für den Schatten
     void draw(bgfx::ViewId view, bgfx::ProgramHandle skinProgram, bgfx::ProgramHandle shadowProgram,
               const glm::mat4& world, f32 groundY);
+    // Füße auf dem Boden (inverse Kinematik): Boden unter beiden Füßen
+    // messen; Becken senkt sich, das höhere Bein winkelt sich an
+    void footIK(const glm::mat4& world, const std::function<f32(f32, f32)>& groundY, f32 dt, bool airborne);
+
+    // nur Tiefe (für die Schattenkarte)
+    void drawDepth(bgfx::ViewId view, bgfx::ProgramHandle program, const glm::mat4& world);
 
     f32 height = 1.05f;   // Größe der Figur (m)
 
@@ -68,6 +75,8 @@ private:
     f32 m_walk = 0.f;       // 0 = steht … 1 = läuft
     f32 m_pace = 0.f;       // Tempo relativ zum Laufen (0 … ~1,6)
     f32 m_air = 0.f;        // 0 = am Boden … 1 = in der Luft
+    // inverse Kinematik (Modelleinheiten, weich nachgeführt)
+    f32 m_ikPelvis = 0.f, m_ikRaiseL = 0.f, m_ikRaiseR = 0.f;
 };
 
 } // namespace wg

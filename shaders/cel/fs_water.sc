@@ -58,7 +58,7 @@ void main()
     float t     = u_time.x;
     float depth = max(v_info.x, 0.0);
     // Wiederholung nach 8 km – praktisch unsichtbar, hält die Zahlen genau
-    vec2  p     = mod(v_worldPos.xz, 8192.0);
+    vec2  p     = v_worldPos.xz;   // ohne Umbruch (sonst Trennlinien)
 
     // Wellennormale aus Differenzen
     // Strömung: Muster wird mit dem Wasser mitgetragen. Zwei Phasen,
@@ -105,6 +105,7 @@ void main()
         col += smoothstep(0.72, 0.9, st) * smoothstep(0.0, 0.5, fsp) * 0.16;
     }
 
+    col *= u_lightColor.rgb * 0.75 + vec3_splat(u_lightColor.a) * 0.45;   // Tageszeit
     // Himmel spiegelt sich bei flachem Blick
     float fres = pow(1.0 - max(dot(n, V), 0.0), 4.0);
     col = mix(col, u_fogColor.rgb * 1.05, fres * 0.55);
@@ -120,7 +121,7 @@ void main()
     col = mix(col, vec3(0.97, 0.99, 1.0), foam * 0.85);
 
     // Durchsichtig im Flachen, deckend in der Tiefe
-    float alpha = mix(0.50, 0.95, smoothstep(0.0, 6.0, depth));
+    float alpha = mix(0.32, 0.78, smoothstep(0.0, 10.0, depth));   // leicht durchsichtig
     alpha = max(alpha, foam * 0.9);
     alpha = mix(alpha, 1.0, fres * 0.5);
 

@@ -28,6 +28,8 @@ f32 smoothHeightAt(WorldData& world, f64 lat, f64 lon);
 
 // Natürliche Unebenheit in Metern (0 … ~9), nur von der Position abhängig
 f32 groundDetail(f64 x, f64 z);
+// dieselben Bodenwellen an einem Ort der Erde (Meter, ≥ 0)
+f32 groundDetailAt(f64 lat, f64 lon);
 // Bodenhöhe (Welt-y) mit glattem Untergrund + Unebenheiten; weight 0 = grobes Gelände
 f32 detailedHeight(WorldData& world, const WorldOrigin& o, f32 x, f32 z, f32 weight, bool* water);
 // Bodenfarbe mit natürlichen Farbflecken (RGB 0..255)

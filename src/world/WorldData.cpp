@@ -104,6 +104,34 @@ bool WorldData::load(const std::string& path) {
     return true;
 }
 
+namespace {
+// Gradientenrauschen über Zellkoordinaten (für Grate im Hochgebirge)
+f32 hash2(i64 x, i64 y) {
+    u64 h = (u64)x * 0x9E3779B97F4A7C15ull ^ (u64)y * 0xC2B2AE3D27D4EB4Full;
+    h ^= h >> 29; h *= 0xBF58476D1CE4E5B9ull; h ^= h >> 32;
+    return (f32)(h & 0xFFFFFF) / (f32)0x1000000;
+}
+f32 noise2(f64 x, f64 y) {
+    const f64 fx = std::floor(x), fy = std::floor(y);
+    const i64 ix = (i64)fx, iy = (i64)fy;
+    const f32 tx = (f32)(x - fx), ty = (f32)(y - fy);
+    auto grad = [&](i64 gx, i64 gy, f32 dx, f32 dy) {
+        const f32 a = hash2(gx, gy) * 6.2831853f;
+        return std::cos(a) * dx + std::sin(a) * dy;
+    };
+    const f32 ux = tx * tx * (3 - 2 * tx), uy = ty * ty * (3 - 2 * ty);
+    const f32 n00 = grad(ix, iy, tx, ty), n10 = grad(ix + 1, iy, tx - 1, ty);
+    const f32 n01 = grad(ix, iy + 1, tx, ty - 1), n11 = grad(ix + 1, iy + 1, tx - 1, ty - 1);
+    return (n00 + (n10 - n00) * ux) + ((n01 + (n11 - n01) * ux) - (n00 + (n10 - n00) * ux)) * uy;   // ~ -0.7 … 0.7
+}
+// Grate: "geknicktes" Rauschen (scharfe Kämme), nur nach oben
+f32 ridges(f64 col, f64 row) {
+    const f32 r1 = 1.f - std::abs(noise2(col / 4.2, row / 4.2) * 1.4f);
+    const f32 r2 = 1.f - std::abs(noise2(col / 1.9 + 37.0, row / 1.9 - 11.0) * 1.4f);
+    return std::clamp(r1 * r1 * 0.7f + r2 * r2 * 0.3f, 0.f, 1.f);
+}
+} // namespace
+
 WorldData::ChunkPtr WorldData::decodeChunk(u32 cx, u32 cy) const {
     const u32 idx = cy * m_info.chunksX + cx;
     if (m_size[idx] == 0) return m_oceanChunk;
@@ -143,8 +171,17 @@ WorldData::ChunkPtr WorldData::decodeChunk(u32 cx, u32 cy) const {
             }
             code[k] = p + res;
             const i32 cl = std::clamp(code[k], 0, (i32)m_codeToMeters.size() - 1);
-            c->height[k] = m_codeToMeters[(size_t)cl];
             c->water[k]  = (wb[k >> 3] >> (7 - (k & 7))) & 1;
+            // Fantasy-Gebirge: oberhalb ~1.200 m scharfe Grate und Spitzen
+            // dazu (je höher, desto mehr), danach stark überhöhen.
+            // Wasser bleibt eben (Seen behalten ihren Spiegel).
+            f32 m = (f32)m_codeToMeters[(size_t)cl];
+            if (!c->water[k] && m > 1200.f) {
+                const f64 row = (f64)cy * n + i, col = (f64)cx * n + j;
+                const f32 amp = std::min((m - 1200.f) * 0.26f, 1600.f);
+                m += amp * ridges(col, row);
+            }
+            c->height[k] = (i16)std::clamp(exaggerate(m), -32000.f, 32000.f);
         }
     }
     return c;

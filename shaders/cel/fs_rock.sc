@@ -9,6 +9,7 @@ $input v_normal, v_color0, v_worldPos
 // ─────────────────────────────────────────────────────────────
 
 #include <bgfx_shader.sh>
+#include "wg_common.sh"
 
 uniform vec4 u_lightDir;
 uniform vec4 u_lightColor;
@@ -58,21 +59,21 @@ void main()
     vec3 V  = normalize(u_camPos.xyz - p);
     vec3 L  = normalize(-u_lightDir.xyz);
     // Weltkoordinaten klein halten (Genauigkeit)
-    vec3 q  = mod(p, 512.0);
+    vec3 q  = p;
 
     vec3 base = v_color0.rgb;
 
     // große, weiche Farbflecken
     float blot = fbm3(q * 0.9);
-    vec3  col  = base * (0.86 + 0.28 * blot);
+    vec3  col  = base * (0.90 + 0.18 * blot);
     // kühle und warme Zonen wie gemalt
     float tint = vnoise3(q * 0.35 + vec3(7.0, 3.0, 1.0));
     col *= mix(vec3(0.96, 0.98, 1.03), vec3(1.04, 0.99, 0.95), tint);
 
     // feine Risse (schmale dunkle Linien)
     float cr   = fbm3(q * 2.6 + vec3(3.0, 1.0, 5.0));
-    float crack = 1.0 - smoothstep(0.0, 0.025, abs(cr - 0.5));
-    col *= 1.0 - crack * 0.35;
+    float crack = 1.0 - smoothstep(0.0, 0.03, abs(cr - 0.5));
+    col *= 1.0 - crack * 0.18;
 
     // kleine Löcher und helle Splitter
     float pit = vnoise3(q * 9.0);
@@ -87,12 +88,16 @@ void main()
 
     // Licht: weich, mit Himmelsaufhellung von oben
     float ndl   = dot(n, L);
-    float light = mix(0.66, 1.06, smoothstep(-0.25, 0.55, ndl));
-    vec3  lit   = col * light * mix(vec3_splat(1.0), u_lightColor.rgb, 0.6);
-    lit += col * vec3(0.04, 0.06, 0.09) * max(n.y, 0.0);
+    float sh    = wg_shadow(p);
+    float toon  = smoothstep(0.0, 0.25, ndl);
+    float light = mix(0.60, 1.04, mix(toon, smoothstep(-0.25, 0.55, ndl), 0.4) * sh);
+    vec3  lit   = col * (u_lightColor.rgb * light + vec3_splat(u_lightColor.a) * (0.32 + 0.10 * max(n.y, 0.0)));
     // zarter heller Saum am Rand (BotW)
     float ndv = max(dot(n, V), 0.0);
     lit += smoothstep(0.7, 0.92, 1.0 - ndv) * step(0.0, ndl) * 0.08;
 
+    // weiche dunkle Kontur an der Silhouette (Comic)
+    lit *= 1.0 - (1.0 - smoothstep(0.10, 0.30, ndv)) * 0.35;
+    lit = wg_wash(lit, 1.2);   // weich und leicht verwaschen wie in BotW
     gl_FragColor = vec4(clamp(lit, 0.0, 1.0), 1.0);
 }

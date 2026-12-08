@@ -92,6 +92,11 @@ glm::vec2 waterFlowAt(WorldData& world, f64 lat, f64 lon);
 // Strömung aus 3 × 3 Wasserspiegeln (Mitte = [1][1], kNoWater = Land)
 glm::vec2 flowFromLevels(const f32 l[3][3]);
 
+// Grobe Höhe (Dreiecke über Zellmitten) – schnell, z. B. für die Weltkarte
+f32 cellHeightAt(WorldData& world, f64 lat, f64 lon, bool* water = nullptr);
+// Weiche Höhe an einer gebrochenen Zellkoordinate (Catmull-Rom)
+f32 smoothCellHeight(WorldData& world, f64 fr, f64 fc);
+
 f32 waterLevelAt(WorldData& world, f64 lat, f64 lon);
 
 // Vegetation am Ort (nächster Rasterpunkt; ohne Vegetationsdaten aus dem Klima abgeleitet)
@@ -104,6 +109,7 @@ glm::vec3 terrainColorAt(const WorldData& world, f64 lat, f64 lon);
 class TerrainTile {
 public:
     static constexpr i32 kCells = 60;          // Zellen pro Kante (1° bei 1')
+    static constexpr i32 kSub   = 2;           // Unterteilung je Zelle (weiche Hügel)
 
     explicit TerrainTile(TileKey key) : m_key(key) {}
     ~TerrainTile();

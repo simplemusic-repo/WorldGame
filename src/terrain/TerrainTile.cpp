@@ -29,8 +29,15 @@ void TerrainVertex::initLayout() {
 namespace {
 
 constexpr i32 N = TerrainTile::kCells;
-constexpr i32 V = N + 1;          // Vertices pro Kante
-constexpr i32 G = N + 3;          // Stichproben-Raster inkl. 1 Zelle Rand
+constexpr i32 S = TerrainTile::kSub;   // Unterteilung je Zelle (weiche Hügel statt 1,8-km-Dreiecke)
+constexpr i32 Q = N * S;               // Vierecke pro Kante
+constexpr i32 V = Q + 1;               // Vertices pro Kante
+constexpr i32 B = 2;                   // Rand in Zellen (für die weiche Interpolation)
+constexpr i32 G = N + 1 + 2 * B;       // Stichproben-Raster inkl. Rand
+
+inline f32 catmullRom(f32 p0, f32 p1, f32 p2, f32 p3, f32 t) {
+    return p1 + 0.5f * t * (p2 - p0 + t * (2.f * p0 - 5.f * p1 + 4.f * p2 - p3 + t * (3.f * (p1 - p2) + p3 - p0)));
+}
 
 // Grundfarben der Klimazonen (BotW-artig, leicht überzeichnet)
 const glm::vec3 kClimateColor[(int)Climate::Count] = {
@@ -184,7 +191,7 @@ f32 waterLevelAt(WorldData& world, f64 lat, f64 lon) {
     return best;
 }
 
-f32 terrainHeightAt(WorldData& world, f64 lat, f64 lon, bool* water) {
+f32 cellHeightAt(WorldData& world, f64 lat, f64 lon, bool* water) {
     const f64 deg = world.info().cellDeg;
     const f64 fr = (90.0 - lat) / deg - 0.5;     // Vertices liegen auf Zellmitten
     const f64 fc = (lon + 180.0) / deg - 0.5;
@@ -200,6 +207,36 @@ f32 terrainHeightAt(WorldData& world, f64 lat, f64 lon, bool* water) {
     return hd + (1.f - u) * (hc - hd) + (1.f - v) * (hb - hd);
 }
 
+// Weiche Höhe an einer (gebrochenen) Zellkoordinate: Catmull-Rom über 4×4 Zellen
+f32 smoothCellHeight(WorldData& world, f64 fr, f64 fc) {
+    const i64 r = (i64)std::floor(fr), c = (i64)std::floor(fc);
+    const f32 v = (f32)(fr - r), u = (f32)(fc - c);
+    f32 rows[4];
+    for (int i = 0; i < 4; ++i) {
+        f32 h[4], l; bool w;
+        for (int j = 0; j < 4; ++j) sampleGround(world, r - 1 + i, c - 1 + j, h[j], l, w);
+        rows[i] = catmullRom(h[0], h[1], h[2], h[3], u);
+    }
+    return catmullRom(rows[0], rows[1], rows[2], rows[3], v);
+}
+
+// Exakt die Oberfläche der Gelände-Kacheln (weiche Punkte im 1/S-Raster, dazwischen Dreiecke)
+f32 terrainHeightAt(WorldData& world, f64 lat, f64 lon, bool* water) {
+    const f64 deg = world.info().cellDeg;
+    const f64 fr = ((90.0 - lat) / deg - 0.5) * S, fc = ((lon + 180.0) / deg - 0.5) * S;
+    const f64 r = std::floor(fr), c = std::floor(fc);
+    const f32 v = (f32)(fr - r), u = (f32)(fc - c);
+    const f32 ha = smoothCellHeight(world, r / S, c / S), hb = smoothCellHeight(world, r / S, (c + 1) / S);
+    const f32 hc = smoothCellHeight(world, (r + 1) / S, c / S), hd = smoothCellHeight(world, (r + 1) / S, (c + 1) / S);
+    if (water) {
+        f32 g, l; bool w;
+        sampleGround(world, (i64)std::floor(fr / S + 0.5), (i64)std::floor(fc / S + 0.5), g, l, w);
+        *water = w;
+    }
+    if (u + v <= 1.f) return ha + u * (hb - ha) + v * (hc - ha);
+    return hd + (1.f - u) * (hc - hd) + (1.f - v) * (hb - hd);
+}
+
 TerrainTile::~TerrainTile() {
     if (bgfx::isValid(m_vbh)) bgfx::destroy(m_vbh);
     if (bgfx::isValid(m_waterVbh)) bgfx::destroy(m_waterVbh);
@@ -210,35 +247,54 @@ void TerrainTile::build(WorldData& world, const WorldOrigin& o) {
     const i64 row0 = (i64)m_key.ty * N;
     const i64 col0 = (i64)m_key.tx * N;
 
-    // Höhen + Wasser mit 1 Zelle Rand (für Normalen)
+    // Zellhöhen + Wasser mit B Zellen Rand
     std::vector<f32> h((size_t)G * G), lvl((size_t)G * G);
     std::vector<u8>  wat((size_t)G * G);
     bool anyWater = false;
     for (i32 i = 0; i < G; ++i)
         for (i32 j = 0; j < G; ++j) {
             f32 g, l; bool wt;
-            sampleGround(world, row0 + i - 1, col0 + j - 1, g, l, wt);
+            sampleGround(world, row0 + i - B, col0 + j - B, g, l, wt);
             h[(size_t)i * G + j]   = g;
             lvl[(size_t)i * G + j] = l;
             wat[(size_t)i * G + j] = wt;
-            anyWater |= wt;
+            anyWater |= (i >= B && i <= N + B && j >= B && j <= N + B && wt);
         }
+    auto cellH = [&](i32 ci, i32 cj) { return h[(size_t)(ci + B) * G + (cj + B)]; };
+    auto cellL = [&](i32 ci, i32 cj) { return lvl[(size_t)(std::clamp(ci, -B, N + B) + B) * G + (std::clamp(cj, -B, N + B) + B)]; };
+    // weiche Höhe an gebrochener Zellkoordinate (relativ zu row0/col0)
+    auto smoothAt = [&](f32 fr, f32 fc) {
+        const i32 r = (i32)std::floor(fr), c = (i32)std::floor(fc);
+        const f32 v = fr - r, u = fc - c;
+        f32 rows[4];
+        for (int i = 0; i < 4; ++i) {
+            const i32 ri = std::clamp(r - 1 + i, -B, N + B);
+            rows[i] = catmullRom(cellH(ri, std::clamp(c - 1, -B, N + B)), cellH(ri, std::clamp(c, -B, N + B)),
+                                 cellH(ri, std::clamp(c + 1, -B, N + B)), cellH(ri, std::clamp(c + 2, -B, N + B)), u);
+        }
+        return catmullRom(rows[0], rows[1], rows[2], rows[3], v);
+    };
 
     const f32 s   = o.heightScale;
-    const f32 dxm = (f32)(2.0 * deg * o.metersPerDegLon);
-    const f32 dzm = (f32)(2.0 * deg * o.metersPerDegLat);
+    const f32 step = 1.f / S;
+    const f32 dxm = (f32)(2.0 * deg / S * o.metersPerDegLon);
+    const f32 dzm = (f32)(2.0 * deg / S * o.metersPerDegLat);
 
     m_verts.resize((size_t)V * V);
+    std::vector<f32> vh((size_t)V * V);
     for (i32 i = 0; i < V; ++i) {
-        const f64 lat = world.cellLat(row0 + i);
+        const f32 fr = i * step;
+        const f64 lat = 90.0 - (row0 + fr + 0.5) * deg;
         for (i32 j = 0; j < V; ++j) {
-            const f64 lon = -180.0 + (col0 + j + 0.5) * deg;   // ungewickelt
-            const size_t g = (size_t)(i + 1) * G + (j + 1);
-            const bool water = wat[g] != 0;
-            const f32 hm = h[g];
+            const f32 fc = j * step;
+            const f64 lon = -180.0 + (col0 + fc + 0.5) * deg;   // ungewickelt
+            const f32 hm = smoothAt(fr, fc);
+            vh[(size_t)i * V + j] = hm;
+            const i32 ni = (i32)std::lround(fr), nj = (i32)std::lround(fc);   // nächste Zelle
+            const bool water = wat[(size_t)(ni + B) * G + (nj + B)] != 0;
 
-            const f32 dhdx = (h[g + 1] - h[g - 1]) * s / dxm;
-            const f32 dhdz = (h[g + G] - h[g - G]) * s / dzm;   // +z = Süden
+            const f32 dhdx = (smoothAt(fr, fc + step) - smoothAt(fr, fc - step)) * s / dxm;
+            const f32 dhdz = (smoothAt(fr + step, fc) - smoothAt(fr - step, fc)) * s / dzm;   // +z = Süden
             const glm::vec3 n = glm::normalize(glm::vec3(-dhdx, 1.f, -dhdz));
 
             const glm::vec3 p = o.toLocal(lat, lon, hm);
@@ -246,34 +302,50 @@ void TerrainTile::build(WorldData& world, const WorldOrigin& o) {
             v.x = p.x; v.y = p.y; v.z = p.z;
             v.nx = n.x; v.ny = n.y; v.nz = n.z;
             v.abgr    = packAbgr(terrainColorAt(world, lat, lon), water);
-            v.heightM = hm;
+            v.heightM = WorldData::realHeight(hm);   // echte Meter für Schnee/Fels
             v.latDeg  = (f32)lat;
         }
     }
 
-    // Wasserfläche: Wasserspiegel der Zelle bzw. des Nachbarwassers am Ufer
+    // Wasserfläche: Spiegel der nächsten Zelle bzw. des Nachbarwassers am Ufer.
+    // Punkte ohne Wasser in der Nähe liegen IMMER unter dem benachbarten
+    // Wasserspiegel und unter dem Land → keine Splitter am Hang.
     if (anyWater) {
         m_waterVerts.resize((size_t)V * V);
+        std::vector<f32> lv((size_t)V * V, kNoWater);
         for (i32 i = 0; i < V; ++i)
             for (i32 j = 0; j < V; ++j) {
-                const size_t g = (size_t)(i + 1) * G + (j + 1);
-                f32 level = lvl[g];
+                const i32 ni = (i32)std::lround(i * step), nj = (i32)std::lround(j * step);
+                f32 level = cellL(ni, nj);
                 if (level == kNoWater)
                     for (i32 di = -1; di <= 1; ++di)
-                        for (i32 dj = -1; dj <= 1; ++dj)
-                            level = std::max(level, lvl[(size_t)(i + 1 + di) * G + (j + 1 + dj)]);
-                const TerrainVertex& tv = m_verts[(size_t)i * V + j];
+                        for (i32 dj = -1; dj <= 1; ++dj) level = std::max(level, cellL(ni + di, nj + dj));
+                lv[(size_t)i * V + j] = level;
                 WaterVertex& w = m_waterVerts[(size_t)i * V + j];
+                f32 l3[3][3];
+                for (i32 di = 0; di < 3; ++di)
+                    for (i32 dj = 0; dj < 3; ++dj) l3[di][dj] = cellL(ni + di - 1, nj + dj - 1);
+                const glm::vec2 f = flowFromLevels(l3);
+                w.fx = f.x; w.fz = f.y;
+            }
+        for (i32 i = 0; i < V; ++i)
+            for (i32 j = 0; j < V; ++j) {
+                const size_t k = (size_t)i * V + j;
+                const TerrainVertex& tv = m_verts[k];
+                WaterVertex& w = m_waterVerts[k];
                 w.x = tv.x; w.z = tv.z; w.pad = 0.f;
-                {
-                    f32 l3[3][3];
-                    for (i32 di = 0; di < 3; ++di)
-                        for (i32 dj = 0; dj < 3; ++dj) l3[di][dj] = lvl[(size_t)(i + di) * G + (j + dj)];
-                    const glm::vec2 f = flowFromLevels(l3);
-                    w.fx = f.x; w.fz = f.y;
-                }
-                if (level == kNoWater) { w.y = tv.y - 3.f * s; w.depth = 0.f; }   // unter dem Land verstecken
-                else { w.y = level * s; w.depth = std::max(level - h[g], 0.f); }
+                const f32 level = lv[k];
+                if (level != kNoWater) { w.y = level * s; w.depth = std::max(level - vh[k], 0.f); continue; }
+                f32 nearL = 1e30f;   // niedrigster Wasserspiegel der Nachbarpunkte
+                for (i32 di = -1; di <= 1; ++di)
+                    for (i32 dj = -1; dj <= 1; ++dj) {
+                        const i32 ii = i + di, jj = j + dj;
+                        if (ii < 0 || jj < 0 || ii >= V || jj >= V) continue;
+                        const f32 l = lv[(size_t)ii * V + jj];
+                        if (l != kNoWater) nearL = std::min(nearL, l * s);
+                    }
+                w.y = std::min(tv.y, nearL) - 25.f * s;
+                w.depth = 0.f;
             }
     }
     m_built = true;
@@ -298,9 +370,9 @@ void TerrainTile::upload() {
 bgfx::IndexBufferHandle TerrainTile::sharedIndexBuffer() {
     if (!bgfx::isValid(g_ibh)) {
         std::vector<u16> idx;
-        idx.reserve((size_t)N * N * 6);
-        for (i32 i = 0; i < N; ++i)
-            for (i32 j = 0; j < N; ++j) {
+        idx.reserve((size_t)Q * Q * 6);
+        for (i32 i = 0; i < Q; ++i)
+            for (i32 j = 0; j < Q; ++j) {
                 const u16 a = (u16)(i * V + j), b = (u16)(a + 1);
                 const u16 c = (u16)(a + V),     d = (u16)(c + 1);
                 // Gegen den Uhrzeigersinn von oben gesehen (y nach oben, z = Süden)

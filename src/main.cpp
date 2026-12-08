@@ -15,6 +15,7 @@
 #include "vegetation/Grass.h"
 #include "vegetation/Rocks.h"
 #include "sky/Clouds.h"
+#include "sky/DayNight.h"
 #include "world/WorldData.h"
 #include "world/WorldDownloader.h"
 
@@ -22,6 +23,8 @@
 #include <curl/curl.h>
 #include <glm/glm.hpp>
 #include <glm/gtc/matrix_inverse.hpp>
+#include <glm/gtc/matrix_transform.hpp>
+#include <cmath>
 
 #include <algorithm>
 #include <cstdio>
@@ -190,8 +193,35 @@ int main(int /*argc*/, char** /*argv*/) {
     auto u_holeRect   = bgfx::createUniform("u_holeRect",   bgfx::UniformType::Vec4);
     const float noHole[4] = { 1e30f, 1e30f, -1e30f, -1e30f };
 
-    const u32 skyRgba = 0x9DD3F5ff;   // heller BotW-Himmel
-    const float sky[4] = { 0x9D / 255.f, 0xD3 / 255.f, 0xF5 / 255.f, 1.f };
+    const u32 skyRgba = 0x9DD3F5ff;   // nur bis der Himmel gezeichnet ist
+
+    // ── Tageszeit, Himmel, Schatten ─────────────────────────
+    wg::DayNight dayNight;            // 1 Stunde = 1 Tag
+    if (const char* tt = std::getenv("WG_TIME")) dayNight.time = (f32)std::atof(tt);   // Test: Tageszeit 0…1
+    bgfx::ProgramHandle skyProgram = wg::createSkyProgram();
+    bgfx::ProgramHandle shadowSkinProgram = wg::createShadowSkinProgram();
+    bgfx::ProgramHandle shadowRockProgram = wg::createShadowRockProgram();
+    auto u_skyZenith   = bgfx::createUniform("u_skyZenith",   bgfx::UniformType::Vec4);
+    auto u_sunDir      = bgfx::createUniform("u_sunDir",      bgfx::UniformType::Vec4);
+    auto u_moonDir     = bgfx::createUniform("u_moonDir",     bgfx::UniformType::Vec4);
+    auto u_skyParams   = bgfx::createUniform("u_skyParams",   bgfx::UniformType::Vec4);
+    auto u_shadowMtx   = bgfx::createUniform("u_shadowMtx",   bgfx::UniformType::Mat4);
+    auto u_shadowParams= bgfx::createUniform("u_shadowParams",bgfx::UniformType::Vec4);
+    auto u_shadowRange = bgfx::createUniform("u_shadowRange", bgfx::UniformType::Vec4);
+    auto s_shadowMap   = bgfx::createUniform("s_shadowMap",   bgfx::UniformType::Sampler);
+    // Himmel: ein Dreieck über den ganzen Bildschirm
+    bgfx::VertexLayout skyLayout;
+    skyLayout.begin().add(bgfx::Attrib::Position, 3, bgfx::AttribType::Float).end();
+    const float skyTri[9] = { -1.f, -1.f, 0.f, 3.f, -1.f, 0.f, -1.f, 3.f, 0.f };
+    bgfx::VertexBufferHandle skyVb = bgfx::createVertexBuffer(bgfx::copy(skyTri, sizeof(skyTri)), skyLayout);
+    // Schattenkarte (Tiefe mit Hardware-Vergleich)
+    constexpr u16 kShadowSize = 2048;
+    constexpr f32 kShadowHalf = 40.f;   // Schatten im Umkreis von ~40 m um die Figur
+    bgfx::TextureHandle shadowTex = bgfx::createTexture2D(kShadowSize, kShadowSize, false, 1, bgfx::TextureFormat::D16,
+        BGFX_TEXTURE_RT | BGFX_SAMPLER_COMPARE_LEQUAL | BGFX_SAMPLER_U_CLAMP | BGFX_SAMPLER_V_CLAMP);
+    bgfx::FrameBufferHandle shadowFb = bgfx::createFrameBuffer(1, &shadowTex, false);
+    const bool shadowsOk = bgfx::isValid(shadowFb) && !std::getenv("WG_NOSHADOW");
+    wg::setShadowMap(s_shadowMap, shadowTex);
 
     // Standhöhe an einer Stelle: exakt der feine Boden, im Wasser schwimmend
     auto standY = [&](f32 x, f32 z) {
@@ -337,8 +367,8 @@ int main(int /*argc*/, char** /*argv*/) {
             // Strahl abtasten, Treffer per Halbierung verfeinern
             f32 t0 = 0.f, t = 0.f;
             bool hit = false;
-            // bis weit in die Landschaft (150 km); Schrittweite wächst mit der Entfernung
-            for (f32 step = 0.5f; t < 150000.f; t += step, step = std::max(0.5f, t * 0.004f)) {
+            // bis weit in die Landschaft (300 km); Schrittweite wächst mit der Entfernung
+            for (f32 step = 0.5f; t < 300000.f; t += step, step = std::max(0.5f, t * 0.004f)) {
                 const glm::vec3 p = ro + rd * t;
                 if (p.y <= standY(p.x, p.z)) { hit = true; break; }
                 t0 = t;
@@ -371,6 +401,12 @@ int main(int /*argc*/, char** /*argv*/) {
             if (control) player.update(window, dt, world, origin);
             const f32 moving = control ? player.speed() : 0.f;
             gnome.update(dt, moving, player.airborne());
+            hero.footIK(player.worldMatrix(), [&](f32 x, f32 z) {
+                f32 g = detail.groundY(x, z, world, origin);
+                f32 top;
+                if (rocks.surfaceAt(x, z, 0.f, top) && top > g && top < player.position().y + 0.5f) g = top;
+                return g;
+            }, dt, player.airborne());
             hero.update(dt, control ? player.fwdSpeed() : 0.f, control ? player.sideSpeed() : 0.f,
                         player.runSpeed, player.airborne());
             player.applyCamera(camera, world, origin);
@@ -405,36 +441,104 @@ int main(int /*argc*/, char** /*argv*/) {
             clouds.update(dt, camera.position(), groundM * origin.heightScale);
         }
 
+        dayNight.update(dt);
+
         // ── Zeichnen ─────────────────────────────────────────
         // Zwei Durchgänge mit eigenem Tiefenbereich: fern (Landschaft bis
         // 600 km) und nah (Figur + Boden bis 4 km). So flackert weder die
         // Ferne noch die 1 m kleine Figur direkt vor der Kamera.
-        const bgfx::ViewId VIEW_FAR = 0, VIEW_NEAR = 1;
+        const bgfx::ViewId VIEW_SHADOW = 0, VIEW_FAR = 1, VIEW_NEAR = 2;
         const u16 vw = (u16)renderer.width(), vh = (u16)renderer.height();
         auto proj = [&](f32 n, f32 f) { camera.nearPlane = n; camera.farPlane = f; return camera.projectionMatrix(); };
         const glm::mat4 view = camera.viewMatrix();
 
         renderer.setViewClear(VIEW_FAR, skyRgba);
         renderer.setViewRect(VIEW_FAR, 0, 0, vw, vh);
-        renderer.setViewTransform(VIEW_FAR, view, proj(2000.f, 170000.f));   // dahinter nur noch Dunst
+        renderer.setViewTransform(VIEW_FAR, view, proj(2000.f, 330000.f));   // flaches Land verschwindet ab ~150 km im Dunst, Gipfel reichen weiter
+        bgfx::setViewMode(VIEW_FAR, bgfx::ViewMode::Sequential);              // Himmel zuerst, dann Landschaft
         bgfx::touch(VIEW_FAR);
 
+        // Nah-Ansicht endet genau dort, wo die ferne beginnt (2 km) → Wasser
+        // wird nirgends doppelt gezeichnet (keine Trennlinien)
         bgfx::setViewClear(VIEW_NEAR, BGFX_CLEAR_DEPTH, 0, 1.f, 0);
         renderer.setViewRect(VIEW_NEAR, 0, 0, vw, vh);
-        renderer.setViewTransform(VIEW_NEAR, view, proj(0.1f, 4000.f));
+        renderer.setViewTransform(VIEW_NEAR, view, proj(0.1f, 2000.f));
         bgfx::touch(VIEW_NEAR);
 
+        // Himmel mit Sonne, Mond und Sternen
+        {
+            const glm::vec3 z = dayNight.skyZenith, hz = dayNight.skyHorizon;
+            const float zen[4] = { z.r, z.g, z.b, 1.f }, hor[4] = { hz.r, hz.g, hz.b, 1.f };
+            const float sd[4] = { dayNight.sunDir.x, dayNight.sunDir.y, dayNight.sunDir.z, dayNight.sunVisible };
+            const float md[4] = { dayNight.moonDir.x, dayNight.moonDir.y, dayNight.moonDir.z, dayNight.moonVisible };
+            const float sp[4] = { dayNight.stars, dayNight.sunset, 0.f, 0.f };
+            bgfx::setUniform(u_skyZenith, zen);
+            bgfx::setUniform(u_fogColor, hor);
+            bgfx::setUniform(u_sunDir, sd);
+            bgfx::setUniform(u_moonDir, md);
+            bgfx::setUniform(u_skyParams, sp);
+            if (!std::getenv("WG_NOSKY")) {
+                bgfx::setVertexBuffer(0, skyVb);
+                bgfx::setState(BGFX_STATE_WRITE_RGB | BGFX_STATE_WRITE_A);
+                bgfx::submit(VIEW_FAR, skyProgram);
+            }
+        }
+
+        // Schattenkarte: Figur und Steine aus Sicht des Lichts
+        const f32 shadowAmount = shadowsOk && worldReady && !flying ? dayNight.shadowStrength : 0.f;
+        {
+            const glm::vec3 pp = player.position();
+            const glm::vec3 L = dayNight.lightDir;
+            const glm::vec3 upv = std::abs(L.y) > 0.99f ? glm::vec3(0, 0, 1) : glm::vec3(0, 1, 0);
+            // Mitte auf das Texelraster einrasten → Schatten flimmern nicht beim Laufen
+            const f32 texel = 2.f * kShadowHalf / kShadowSize;
+            glm::mat4 lv = glm::lookAt(pp - L * 200.f, pp, upv);
+            glm::vec4 c = lv * glm::vec4(pp, 1.f);
+            const glm::vec2 snap(std::floor(c.x / texel) * texel - c.x, std::floor(c.y / texel) * texel - c.y);
+            lv = glm::translate(glm::mat4(1.f), glm::vec3(snap, 0.f)) * lv;
+            const bool hd = bgfx::getCaps()->homogeneousDepth;
+            const glm::mat4 lp = hd ? glm::orthoRH_NO(-kShadowHalf, kShadowHalf, -kShadowHalf, kShadowHalf, 1.f, 400.f)
+                                    : glm::orthoRH_ZO(-kShadowHalf, kShadowHalf, -kShadowHalf, kShadowHalf, 1.f, 400.f);
+            const f32 sy = bgfx::getCaps()->originBottomLeft ? 0.5f : -0.5f;
+            const f32 sz = hd ? 0.5f : 1.f, tz = hd ? 0.5f : 0.f;
+            glm::mat4 crop(1.f);
+            crop[0][0] = 0.5f; crop[1][1] = sy; crop[2][2] = sz;
+            crop[3][0] = 0.5f; crop[3][1] = 0.5f; crop[3][2] = tz;
+            const glm::mat4 shadowMtx = crop * lp * lv;
+            bgfx::setUniform(u_shadowMtx, &shadowMtx[0][0]);
+            const float spar[4] = { shadowAmount, 1.f / kShadowSize, pp.x, pp.z };
+            const float srng[4] = { kShadowHalf * 0.7f, kShadowHalf * 0.95f, 0.f, 0.f };
+            bgfx::setUniform(u_shadowParams, spar);
+            bgfx::setUniform(u_shadowRange, srng);
+            if (shadowsOk) {
+                bgfx::setViewFrameBuffer(VIEW_SHADOW, shadowFb);
+                bgfx::setViewRect(VIEW_SHADOW, 0, 0, kShadowSize, kShadowSize);
+                bgfx::setViewClear(VIEW_SHADOW, BGFX_CLEAR_DEPTH, 0, 1.f, 0);
+                bgfx::setViewTransform(VIEW_SHADOW, &lv[0][0], &lp[0][0]);
+                bgfx::touch(VIEW_SHADOW);
+                if (shadowAmount > 0.f && !std::getenv("WG_NOCASTERS")) {
+                    wg::enableShadowBinding(false);
+                    const float up[4] = { pp.x, pp.y, pp.z, 0.9f };
+                    const float rf[4] = { wg::RockField::fadeStart(), wg::RockField::fadeEnd(), 0, 0 };
+                    bgfx::setUniform(u_player, up);
+                    bgfx::setUniform(u_rockFade, rf);
+                    if (hero.valid()) hero.drawDepth(VIEW_SHADOW, shadowSkinProgram, player.worldMatrix());
+                    rocks.draw(VIEW_SHADOW, shadowRockProgram);
+                    wg::enableShadowBinding(true);
+                }
+            }
+        }
+
         if (worldReady && bgfx::isValid(terrainProgram)) {
-            const glm::vec3 lightDir = glm::normalize(glm::vec3(-0.5f, -0.75f, 0.45f));
+            const glm::vec3 lightDir = dayNight.lightDir;
             const float ld[4] = { lightDir.x, lightDir.y, lightDir.z, 0.f };
-            const float lc[4] = { 1.0f, 0.96f, 0.88f, 0.55f };
+            const float lc[4] = { dayNight.lightColor.r, dayNight.lightColor.g, dayNight.lightColor.b, dayNight.ambient };
             const glm::vec3 cp = camera.position();
             const float cpos[4] = { cp.x, cp.y, cp.z, 0.f };
             const float fogP[4] = { 2500.f, 150000.f, 1.0f, 0.f };   // Dunst ab 2,5 km, am Horizont dicht
             bgfx::setUniform(u_lightDir, ld);
             bgfx::setUniform(u_lightColor, lc);
             bgfx::setUniform(u_camPos, cpos);
-            bgfx::setUniform(u_fogColor, sky);
             bgfx::setUniform(u_fogParams, fogP);
             bgfx::setUniform(u_holeRect, noHole);
             const float tm[4] = { timeSec, 0, 0, 0 };
@@ -476,12 +580,12 @@ int main(int /*argc*/, char** /*argv*/) {
             worldMap.update(pLat, pLon, dt);
             const f32 hd = player.heading();
             const f32 mapAngle = std::atan2(std::sin(hd), -std::cos(hd));   // 0 = Norden, im Uhrzeigersinn
-            ui.begin(2, sw, sh);
+            ui.begin(3, sw, sh);
             if (worldMap.isOpen()) worldMap.drawMap(ui, sw, sh, pLat, pLon, mapAngle);
             else                   worldMap.drawMinimap(ui, sw, sh, pLat, pLon, mapAngle);
         }
         if (menu.visible()) {
-            if (!worldReady) ui.begin(2, sw, sh);
+            if (!worldReady) ui.begin(3, sw, sh);
             menu.draw(ui, sw, sh);
         }
 
@@ -503,8 +607,9 @@ int main(int /*argc*/, char** /*argv*/) {
                                 kWorldFile);
             break;
         case S::Ready:
-            bgfx::dbgTextPrintf(1, 1, 0x0f, "%s | %.0f fps | %.3f N  %.3f E | Kacheln %d (+%d)",
+            bgfx::dbgTextPrintf(1, 1, 0x0f, "%s | %.0f fps | %.3f N  %.3f E | %02d:%02d Uhr | Kacheln %d (+%d)",
                 renderer.backendName(), fpsSmooth, camLat, camLon,
+                (int)dayNight.hours(), (int)(std::fmod(dayNight.hours(), 1.f) * 60.f),
                 tiles.tilesReady(), tiles.tilesLoading());
             if (worldMap.isOpen())
                 bgfx::dbgTextPrintf(1, 2, 0x0e, "WELTKARTE%s | Mausrad: Zoom | Ziehen: drehen | Doppelklick: dorthin reisen | M/ESC: schliessen | Zeiger: %.3f N  %.3f E",
@@ -540,6 +645,12 @@ int main(int /*argc*/, char** /*argv*/) {
     if (bgfx::isValid(charProgram))    bgfx::destroy(charProgram);
     for (auto u : { u_lightDir, u_lightColor, u_camPos, u_fogColor, u_fogParams, u_holeRect })
         bgfx::destroy(u);
+    for (auto p : { skyProgram, shadowSkinProgram, shadowRockProgram })
+        if (bgfx::isValid(p)) bgfx::destroy(p);
+    for (auto u : { u_skyZenith, u_sunDir, u_moonDir, u_skyParams, u_shadowMtx, u_shadowParams, u_shadowRange, s_shadowMap })
+        bgfx::destroy(u);
+    bgfx::destroy(skyVb);
+    if (bgfx::isValid(shadowFb)) bgfx::destroy(shadowFb);   // zerstört auch die Schattentextur
     renderer.shutdown();
     window.shutdown();
     curl_global_cleanup();

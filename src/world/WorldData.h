@@ -1,4 +1,6 @@
 #pragma once
+#include <cmath>
+#include <algorithm>
 #include "core/Types.h"
 
 #include <list>
@@ -61,9 +63,31 @@ public:
     [[nodiscard]] f64 cellLat(i64 row) const { return 90.0 - (row + 0.5) * m_info.cellDeg; }
     [[nodiscard]] f64 cellLon(i64 col) const { return -180.0 + (col + 0.5) * m_info.cellDeg; }
 
+    // ── Gebirge überhöhen (Fantasy-Maßstab) ───────────────────
+    // Flachland bleibt, je höher, desto stärker überhöht:
+    // 1.000 m → ~1.200, 4.000 m → ~6.300, 8.848 m → ~16.700 (vor heightScale)
+    static f32 exaggerate(f32 m) {
+        const f32 e = m > kExagBase ? m - kExagBase : 0.f;
+        return m + kExagA * std::pow(e, kExagP);
+    }
+    // Umkehrung: aus der überhöhten Höhe wieder echte Meter (für Schneegrenze usw.)
+    static f32 realHeight(f32 v) {
+        if (v <= kExagBase) return v;
+        f32 x = v;
+        for (int i = 0; i < 8; ++i) {   // Newton
+            const f32 e = std::max(x - kExagBase, 0.f);
+            const f32 f = x + kExagA * std::pow(e, kExagP) - v;
+            const f32 d = 1.f + kExagA * kExagP * std::pow(std::max(e, 1e-3f), kExagP - 1.f);
+            x -= f / d;
+        }
+        return x;
+    }
+
 private:
+    static constexpr f32 kExagBase = 400.f, kExagA = 0.0189f, kExagP = 1.43f;
+
     struct Chunk {
-        std::vector<i16> height;   // Meter
+        std::vector<i16> height;   // Meter (Gebirge überhöht und mit Graten, siehe decodeChunk)
         std::vector<u8>  water;    // 0/1
     };
     using ChunkPtr = std::shared_ptr<const Chunk>;

@@ -1,3 +1,4 @@
+#include "renderer/Shaders.h"
 #include "Rocks.h"
 #include "terrain/DetailPatch.h"
 #include "world/WorldData.h"
@@ -248,6 +249,7 @@ void RockField::draw(bgfx::ViewId view, bgfx::ProgramHandle program) const {
         bgfx::setIndexBuffer(c.ib);
         bgfx::setState(BGFX_STATE_WRITE_RGB | BGFX_STATE_WRITE_A | BGFX_STATE_WRITE_Z
                        | BGFX_STATE_DEPTH_TEST_LESS | BGFX_STATE_MSAA);
+        bindShadowMap();
         bgfx::submit(view, program);
     }
 }
