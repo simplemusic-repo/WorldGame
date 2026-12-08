@@ -1,0 +1,129 @@
+name: Build WorldGame
+
+on:
+  push:
+    branches: [ main, dev ]
+  pull_request:
+    branches: [ main ]
+
+jobs:
+  # ─────────────────────────────────────────────
+  #  Windows — DirectX 11/12
+  # ─────────────────────────────────────────────
+  build-windows:
+    name: Windows (DX11/DX12)
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+
+      - name: Cache CMake dependencies
+        uses: actions/cache@v4
+        with:
+          path: |
+            build/windows/_deps
+            ~/.cmake
+          key: windows-deps-${{ hashFiles('CMakeLists.txt') }}
+          restore-keys: windows-deps-
+
+      - name: Configure
+        run: |
+          cmake --preset windows-release `
+            -DFETCHCONTENT_UPDATES_DISCONNECTED=ON
+
+      - name: Build
+        run: cmake --build --preset windows-release --parallel
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: WorldGame-Windows
+          path: build/windows/bin/Release/WorldGame.exe
+          retention-days: 30
+
+  # ─────────────────────────────────────────────
+  #  macOS — Metal
+  # ─────────────────────────────────────────────
+  build-macos:
+    name: macOS (Metal)
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+
+      - name: Cache CMake dependencies
+        uses: actions/cache@v4
+        with:
+          path: |
+            build/macos/_deps
+            ~/.cmake
+          key: macos-deps-${{ hashFiles('CMakeLists.txt') }}
+          restore-keys: macos-deps-
+
+      - name: Configure
+        run: |
+          cmake --preset macos-release \
+            -DFETCHCONTENT_UPDATES_DISCONNECTED=ON
+
+      - name: Build
+        run: cmake --build --preset macos-release --parallel
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: WorldGame-macOS
+          path: build/macos/bin/WorldGame
+          retention-days: 30
+
+  # ─────────────────────────────────────────────
+  #  Linux — Vulkan
+  # ─────────────────────────────────────────────
+  build-linux:
+    name: Linux (Vulkan)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+
+      - name: Install system dependencies
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends \
+            ninja-build \
+            libvulkan-dev \
+            vulkan-tools \
+            libx11-dev \
+            libxrandr-dev \
+            libxi-dev \
+            libgl-dev \
+            libglu1-mesa-dev \
+            libssl-dev \
+            zlib1g-dev \
+            pkg-config
+
+      - name: Cache CMake dependencies
+        uses: actions/cache@v4
+        with:
+          path: |
+            build/linux/_deps
+            ~/.cmake
+          key: linux-deps-${{ hashFiles('CMakeLists.txt') }}
+          restore-keys: linux-deps-
+
+      - name: Configure
+        run: |
+          cmake --preset linux-release \
+            -DFETCHCONTENT_UPDATES_DISCONNECTED=ON
+
+      - name: Build
+        run: cmake --build --preset linux-release --parallel
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: WorldGame-Linux
+          path: build/linux/bin/WorldGame
+          retention-days: 30

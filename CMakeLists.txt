@@ -28,51 +28,83 @@ elseif(UNIX)
 endif()
 
 # ─────────────────────────────────────────────
-#  Third-party dependencies (Git Submodules)
+#  FetchContent – downloads deps automatically
+#  on first cmake configure, then caches them
 # ─────────────────────────────────────────────
+include(FetchContent)
+set(FETCHCONTENT_QUIET OFF)   # show progress
 
-# bgfx (includes bx and bimg)
-set(BGFX_BUILD_TOOLS        ON  CACHE BOOL "" FORCE)
-set(BGFX_BUILD_EXAMPLES     OFF CACHE BOOL "" FORCE)
-set(BGFX_INSTALL            OFF CACHE BOOL "" FORCE)
-set(BGFX_CUSTOM_TARGETS     OFF CACHE BOOL "" FORCE)
-add_subdirectory(third_party/bgfx.cmake)
+# ── bgfx.cmake ───────────────────────────────
+FetchContent_Declare(bgfx
+    GIT_REPOSITORY https://github.com/bkaradzic/bgfx.cmake.git
+    GIT_TAG        master
+    GIT_SHALLOW    TRUE
+)
+set(BGFX_BUILD_TOOLS    ON  CACHE BOOL "" FORCE)
+set(BGFX_BUILD_EXAMPLES OFF CACHE BOOL "" FORCE)
+set(BGFX_INSTALL        OFF CACHE BOOL "" FORCE)
 
-# SDL2
+# ── SDL2 ─────────────────────────────────────
+FetchContent_Declare(SDL2
+    GIT_REPOSITORY https://github.com/libsdl-org/SDL.git
+    GIT_TAG        release-2.30.9
+    GIT_SHALLOW    TRUE
+)
 set(SDL_SHARED  OFF CACHE BOOL "" FORCE)
 set(SDL_STATIC  ON  CACHE BOOL "" FORCE)
 set(SDL_TEST    OFF CACHE BOOL "" FORCE)
-add_subdirectory(third_party/SDL)
 
-# GLM (header-only)
-add_subdirectory(third_party/glm)
+# ── GLM ──────────────────────────────────────
+FetchContent_Declare(glm
+    GIT_REPOSITORY https://github.com/g-truc/glm.git
+    GIT_TAG        1.0.1
+    GIT_SHALLOW    TRUE
+)
 
-# stb (header-only – single header, no CMake needed)
-add_library(stb INTERFACE)
-target_include_directories(stb INTERFACE third_party/stb)
+# ── stb ──────────────────────────────────────
+FetchContent_Declare(stb
+    GIT_REPOSITORY https://github.com/nothings/stb.git
+    GIT_TAG        master
+    GIT_SHALLOW    TRUE
+)
 
-# libcurl
+# ── curl ─────────────────────────────────────
+FetchContent_Declare(curl
+    GIT_REPOSITORY https://github.com/curl/curl.git
+    GIT_TAG        curl-8_11_0
+    GIT_SHALLOW    TRUE
+)
 set(BUILD_CURL_EXE     OFF CACHE BOOL "" FORCE)
 set(BUILD_SHARED_LIBS  OFF CACHE BOOL "" FORCE)
 set(HTTP_ONLY          ON  CACHE BOOL "" FORCE)
 set(CURL_DISABLE_TESTS ON  CACHE BOOL "" FORCE)
-add_subdirectory(third_party/curl)
+set(CURL_USE_OPENSSL   OFF CACHE BOOL "" FORCE)
+set(CURL_USE_SCHANNEL  OFF CACHE BOOL "" FORCE)
+set(CURL_USE_SECTRANSP OFF CACHE BOOL "" FORCE)
+set(CURL_DISABLE_LDAP  ON  CACHE BOOL "" FORCE)
+
+# Download all at once
+FetchContent_MakeAvailable(bgfx SDL2 glm stb curl)
+
+# stb is header-only, no CMake target
+add_library(stb INTERFACE)
+target_include_directories(stb INTERFACE ${stb_SOURCE_DIR})
 
 # ─────────────────────────────────────────────
 #  WorldGame sources
 # ─────────────────────────────────────────────
 file(GLOB_RECURSE WG_SOURCES
     "src/*.cpp"
-    "src/*.mm"   # Objective-C++ for macOS Metal helpers
+    "src/*.mm"
 )
 
 add_executable(WorldGame ${WG_SOURCES})
 
 target_include_directories(WorldGame PRIVATE
     src
-    third_party/bgfx.cmake/bgfx/include
-    third_party/bgfx.cmake/bx/include
-    third_party/bgfx.cmake/bimg/include
+    ${bgfx_SOURCE_DIR}/bgfx/include
+    ${bgfx_SOURCE_DIR}/bx/include
+    ${bgfx_SOURCE_DIR}/bimg/include
 )
 
 target_link_libraries(WorldGame PRIVATE
