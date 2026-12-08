@@ -48,9 +48,10 @@ void main()
     vec2  pdir  = pd > 0.001 ? away / pd : vec2(1.0, 0.0);
 
     vec3 off = a_normal * shrink;
-    off.y   *= 1.0 - push * 0.55 * tip;
+    // halb so starkes Knicken wie zuvor
+    off.y   *= 1.0 - push * 0.275 * tip;
     vec3 wp  = base + off;
-    wp.xz   += (wind * (1.0 - push) + pdir * push * 0.55) * tip * tip * shrink;
+    wp.xz   += (wind * (1.0 - push * 0.5) + pdir * push * 0.275) * tip * tip * shrink;
 
     v_worldPos  = wp;
     v_normal    = vec3(0.0, 1.0, 0.0);

@@ -27,6 +27,19 @@ public:
                     bgfx::ProgramHandle program, bgfx::TextureHandle tex0,
                     bgfx::UniformHandle sampler1 = BGFX_INVALID_HANDLE,
                     bgfx::TextureHandle tex1 = BGFX_INVALID_HANDLE);
+    // Beliebiges Viereck (Ecken im Uhrzeigersinn ab oben links), optional eigenes Programm
+    void quad(const glm::vec2 pos[4], const glm::vec2 uv[4], const glm::vec4& color,
+              bgfx::TextureHandle tex, bgfx::ProgramHandle program = BGFX_INVALID_HANDLE);
+    // Gedrehtes Bild um seinen Mittelpunkt
+    void image(glm::vec2 center, glm::vec2 size, f32 angle, bgfx::TextureHandle tex, const glm::vec4& color);
+    // 9-Teile-Bild: Ecken bleiben unverzerrt, Kanten/Mitte werden gedehnt
+    // texBorder = Randbreite in Texturpixeln, texSize = Texturgröße, border = Randbreite am Bildschirm
+    void nineSlice(f32 x, f32 y, f32 w, f32 h, bgfx::TextureHandle tex, glm::vec2 texSize,
+                   f32 texBorder, f32 border, const glm::vec4& color);
+    // Viele Rechtecke mit einer Textur und eigenem Programm auf einmal (z. B. Schrift)
+    // je Eintrag: rect = x, y, w, h; uv = u0, v0, u1, v1
+    void batch(const glm::vec4* rects, const glm::vec4* uvs, u32 count, const glm::vec4& color,
+               bgfx::TextureHandle tex, bgfx::ProgramHandle program);
     void triangle(glm::vec2 a, glm::vec2 b, glm::vec2 c, const glm::vec4& color);
 
     // Pfeil (Spielerposition), zeigt in Richtung angleRad (0 = nach oben/Norden, im Uhrzeigersinn)

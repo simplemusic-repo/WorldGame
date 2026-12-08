@@ -34,7 +34,9 @@ void main()
     lit = mix(vec3_splat(lum), lit, 1.15);
 
     float dist = length(v_worldPos - u_camPos.xyz);
-    float fog  = smoothstep(u_fogParams.x, u_fogParams.y, dist) * u_fogParams.z;
+    // Dunst: setzt früh und ganz sanft ein, wird zum Horizont dicht
+    float ft   = clamp((dist - u_fogParams.x) / (u_fogParams.y - u_fogParams.x), 0.0, 1.0);
+    float fog  = (1.0 - exp(-3.0 * ft)) / (1.0 - exp(-3.0)) * u_fogParams.z;
     lit = mix(lit, u_fogColor.rgb, fog);
 
     gl_FragColor = vec4(clamp(lit, 0.0, 1.0), 1.0);

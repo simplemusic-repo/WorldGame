@@ -1,0 +1,72 @@
+#pragma once
+#include "core/Types.h"
+#include "ui/Font.h"
+
+#include <bgfx/bgfx.h>
+#include <glm/glm.hpp>
+#include <string>
+#include <vector>
+
+// ─────────────────────────────────────────────────────────────
+//  GameMenu.h  –  Spielmenü (ESC) im Stil der Gnom-Tüftler:
+//  Lederpanel mit Ziernaht, Messingrahmen und Nieten, drehende
+//  Zahnräder, türkise Knöpfe wie das Haar des Gnoms.
+//  Alle Grafiken werden beim Start erzeugt (keine Bilddateien).
+//  Öffnen/Schließen und Hervorheben blenden immer weich.
+// ─────────────────────────────────────────────────────────────
+
+namespace wg {
+
+class UiRenderer;
+class Window;
+
+class GameMenu {
+public:
+    enum class Action { None, Resume, OpenMap, Quit, ToggleDisplayMode, SelectCharacter };
+
+    ~GameMenu();
+    void init(const std::string& assetsDir);
+    void shutdown();
+
+    void open();
+    void close();
+    [[nodiscard]] bool isOpen() const { return m_open; }
+    [[nodiscard]] bool visible() const { return m_anim > 0.001f; }
+
+    // Eingaben (nur wenn offen); liefert die gewählte Aktion
+    Action handleInput(Window& win, u32 sw, u32 sh);
+    void update(f32 dt);
+    void draw(UiRenderer& ui, u32 sw, u32 sh);
+
+    bool fullscreen = false;   // nur zur Anzeige im Einstellungs-Knopf
+
+    // Figuren zur Auswahl (Anzeigenamen) und die gewählte
+    void setCharacters(const std::vector<std::string>& names, int selected);
+    int  selectedCharacter = 0;
+
+    Font& textFont() { return m_text; }
+
+private:
+    enum class Page { Main, Settings, Keys, Characters };
+    struct Button { std::string label; Action action; Page target; bool gapBefore; f32 hover = 0.f; int value = 0; };
+    std::vector<Button>& buttons();
+    void layout(u32 sw, u32 sh, f32& px, f32& py, f32& pw, f32& ph, f32& s) const;
+    [[nodiscard]] f32 targetHeight(Page p, f32 s) const;
+    glm::vec4 buttonRect(size_t i, f32 px, f32 py, f32 pw, f32 s) const;
+
+    Font m_title, m_text;
+    bgfx::TextureHandle m_panel = BGFX_INVALID_HANDLE, m_button = BGFX_INVALID_HANDLE,
+                        m_plaque = BGFX_INVALID_HANDLE, m_gear = BGFX_INVALID_HANDLE,
+                        m_glow = BGFX_INVALID_HANDLE, m_vignette = BGFX_INVALID_HANDLE;
+    bool m_open = false;
+    f32  m_anim = 0.f;        // 0 = zu … 1 = offen (weich)
+    f32  m_time = 0.f;
+    Page m_page = Page::Main, m_nextPage = Page::Main;
+    f32  m_pageFade = 1.f;    // Seitenwechsel weich überblenden
+    f32  m_panelH = 0.f;      // Panelhöhe gleitet weich zur Zielhöhe
+    int  m_focus = 0;         // per Tastatur gewählter Knopf
+    std::vector<Button> m_main, m_settings, m_keys, m_chars;
+    f32  m_lastMx = -1.f, m_lastMy = -1.f;
+};
+
+} // namespace wg

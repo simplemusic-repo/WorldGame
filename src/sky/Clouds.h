@@ -17,7 +17,7 @@ namespace wg {
 
 class Clouds {
 public:
-    static constexpr f32 kRadius = 220000.f;   // m, Ausdehnung der Schicht
+    static constexpr f32 kRadius = 150000.f;   // m, Ausdehnung der Schicht
 
     ~Clouds();
     void init();

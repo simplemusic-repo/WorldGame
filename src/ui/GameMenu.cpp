@@ -1,0 +1,453 @@
+#include "GameMenu.h"
+#include "UiRenderer.h"
+#include "core/Window.h"
+
+#include <algorithm>
+#include <cmath>
+#include <functional>
+
+namespace wg {
+
+namespace {
+
+constexpr f32 kPi = 3.14159265358979f;
+
+// ── kleine Helfer zum Malen der Menü-Grafiken ───────────────────
+struct Img {
+    int w, h; std::vector<u8> px;
+    Img(int W, int H) : w(W), h(H), px((size_t)W * H * 4, 0) {}
+    void set(int x, int y, glm::vec3 c, f32 a) {
+        u8* p = &px[((size_t)y * w + x) * 4];
+        p[0] = (u8)std::clamp(c.r * 255.f, 0.f, 255.f);
+        p[1] = (u8)std::clamp(c.g * 255.f, 0.f, 255.f);
+        p[2] = (u8)std::clamp(c.b * 255.f, 0.f, 255.f);
+        p[3] = (u8)std::clamp(a * 255.f, 0.f, 255.f);
+    }
+    bgfx::TextureHandle upload() const {
+        return bgfx::createTexture2D((u16)w, (u16)h, false, 1, bgfx::TextureFormat::RGBA8,
+                                     BGFX_SAMPLER_U_CLAMP | BGFX_SAMPLER_V_CLAMP,
+                                     bgfx::copy(px.data(), (u32)px.size()));
+    }
+};
+
+f32 sdRoundRect(glm::vec2 p, glm::vec2 halfSize, f32 r) {
+    const glm::vec2 q = glm::abs(p) - halfSize + glm::vec2(r);
+    return glm::length(glm::max(q, glm::vec2(0.f))) + std::min(std::max(q.x, q.y), 0.f) - r;
+}
+f32 hash2(f32 x, f32 y) { const f32 h = std::sin(x * 127.1f + y * 311.7f) * 43758.5453f; return h - std::floor(h); }
+f32 vnoise(f32 x, f32 y) {
+    const f32 ix = std::floor(x), iy = std::floor(y), fx = x - ix, fy = y - iy;
+    const f32 ux = fx * fx * (3 - 2 * fx), uy = fy * fy * (3 - 2 * fy);
+    const f32 a = hash2(ix, iy), b = hash2(ix + 1, iy), c = hash2(ix, iy + 1), d = hash2(ix + 1, iy + 1);
+    return a + (b - a) * ux + (c - a) * uy + (a - b - c + d) * ux * uy;
+}
+f32 sat(f32 v) { return std::clamp(v, 0.f, 1.f); }
+f32 smooth(f32 a, f32 b, f32 x) { const f32 t = sat((x - a) / (b - a)); return t * t * (3 - 2 * t); }
+
+const glm::vec3 kBrassDark(0.42f, 0.27f, 0.10f), kBrass(0.86f, 0.64f, 0.30f), kBrassLight(1.0f, 0.88f, 0.56f);
+
+// Messing mit Wölbung: t = 0 … 1 quer über das Band, top = Lichteinfall von oben
+glm::vec3 brass(f32 t, f32 top) {
+    const f32 bevel = std::sin(t * kPi);
+    glm::vec3 c = glm::mix(kBrassDark, kBrass, smooth(0.f, 0.6f, bevel));
+    c = glm::mix(c, kBrassLight, smooth(0.65f, 1.f, bevel) * (0.5f + 0.5f * top));
+    return c * (0.85f + 0.25f * top);
+}
+
+// Niete: gewölbter Messingknopf mit Glanzpunkt
+bool rivet(glm::vec2 p, glm::vec2 c, f32 r, glm::vec3& out, f32& a) {
+    const f32 d = glm::length(p - c);
+    if (d > r + 1.f) return false;
+    const glm::vec2 l = (p - c) / r;
+    const f32 h = std::sqrt(std::max(0.f, 1.f - glm::dot(l, l)));
+    const f32 light = sat(0.55f + 0.6f * (-l.x * 0.4f - l.y * 0.7f + h * 0.5f));
+    out = glm::mix(kBrassDark, kBrassLight, light);
+    out = glm::mix(out, glm::vec3(1.f, 0.97f, 0.85f), smooth(0.25f, 0.0f, glm::length(l - glm::vec2(-0.35f, -0.4f))) * 0.8f);
+    out = glm::mix(out, kBrassDark * 0.6f, smooth(r - 1.5f, r, d));
+    a = sat(r + 0.5f - d);
+    return true;
+}
+
+bgfx::TextureHandle makePanel() {
+    constexpr int N = 256;
+    Img img(N, N);
+    for (int y = 0; y < N; ++y)
+        for (int x = 0; x < N; ++x) {
+            const glm::vec2 p(x + 0.5f - N * 0.5f, y + 0.5f - N * 0.5f);
+            const f32 sd = sdRoundRect(p, glm::vec2(N * 0.5f - 3.f), 46.f);
+            const f32 alpha = sat(0.5f - sd);
+            if (alpha <= 0.f) continue;
+            const f32 top = 1.f - (f32)y / N;
+            glm::vec3 c;
+            if (sd > -15.f) {                         // Messingrahmen
+                c = brass((-sd) / 15.f, top);
+            } else if (sd > -18.f) {                  // dunkle Fuge
+                c = glm::vec3(0.12f, 0.07f, 0.04f);
+            } else {                                  // Leder
+                const f32 grain = vnoise(x * 0.35f, y * 0.35f) * 0.6f + vnoise(x * 0.09f, y * 0.09f) * 0.4f;
+                c = glm::vec3(0.36f, 0.23f, 0.15f) * (0.86f + 0.22f * grain);
+                c *= 0.72f + 0.28f * smooth(-18.f, -48.f, sd);    // zum Rand dunkler
+                // Ziernaht
+                const f32 seam = 1.f - smooth(0.6f, 1.6f, std::abs(sd + 28.f));
+                c = glm::mix(c, glm::vec3(0.86f, 0.70f, 0.48f), seam * 0.75f);
+            }
+            glm::vec3 rc; f32 ra;
+            for (glm::vec2 rp : { glm::vec2(-N * 0.5f + 30, -N * 0.5f + 30), glm::vec2(N * 0.5f - 30, -N * 0.5f + 30),
+                                  glm::vec2(-N * 0.5f + 30, N * 0.5f - 30), glm::vec2(N * 0.5f - 30, N * 0.5f - 30) })
+                if (rivet(p, rp, 7.f, rc, ra)) c = glm::mix(c, rc, ra);
+            img.set(x, y, c, alpha);
+        }
+    return img.upload();
+}
+
+bgfx::TextureHandle makeButton() {
+    constexpr int W = 256, H = 96;
+    Img img(W, H);
+    for (int y = 0; y < H; ++y)
+        for (int x = 0; x < W; ++x) {
+            const glm::vec2 p(x + 0.5f - W * 0.5f, y + 0.5f - H * 0.5f);
+            const f32 sd = sdRoundRect(p, glm::vec2(W * 0.5f - 3.f, H * 0.5f - 3.f), 34.f);
+            const f32 alpha = sat(0.5f - sd);
+            if (alpha <= 0.f) continue;
+            const f32 v = (f32)y / H, top = 1.f - v;
+            glm::vec3 c;
+            if (sd > -6.f) c = brass((-sd) / 6.f, top);
+            else {
+                // Türkis wie das Haar des Gnoms, oben hell, unten tief
+                c = glm::mix(glm::vec3(0.36f, 0.80f, 0.80f), glm::vec3(0.07f, 0.34f, 0.40f), smooth(0.05f, 0.95f, v));
+                c *= 0.80f + 0.20f * smooth(-6.f, -16.f, sd);               // Schatten unter dem Rand
+                const f32 gloss = smooth(0.42f, 0.30f, v) * smooth(-8.f, -16.f, sd);
+                c = glm::mix(c, glm::vec3(0.82f, 0.98f, 0.96f), gloss * 0.28f);  // Glanz
+                c *= 0.95f + 0.08f * vnoise(x * 0.3f, y * 0.3f);
+            }
+            img.set(x, y, c, alpha);
+        }
+    return img.upload();
+}
+
+bgfx::TextureHandle makePlaque() {
+    constexpr int W = 320, H = 96;
+    Img img(W, H);
+    for (int y = 0; y < H; ++y)
+        for (int x = 0; x < W; ++x) {
+            const glm::vec2 p(x + 0.5f - W * 0.5f, y + 0.5f - H * 0.5f);
+            const f32 sd = sdRoundRect(p, glm::vec2(W * 0.5f - 3.f, H * 0.5f - 3.f), 22.f);
+            const f32 alpha = sat(0.5f - sd);
+            if (alpha <= 0.f) continue;
+            const f32 top = 1.f - (f32)y / H;
+            glm::vec3 c;
+            if (sd > -4.f) c = kBrassDark * 0.7f;
+            else {
+                c = glm::mix(kBrass, kBrassLight, smooth(0.3f, 1.f, top)) * (0.9f + 0.12f * vnoise(x * 0.06f, y * 0.5f));
+                c = glm::mix(c, kBrassDark, (1.f - smooth(-4.f, -9.f, sd)) * 0.6f);
+            }
+            glm::vec3 rc; f32 ra;
+            for (glm::vec2 rp : { glm::vec2(-W * 0.5f + 24, 0.f), glm::vec2(W * 0.5f - 24, 0.f) })
+                if (rivet(p, rp, 7.f, rc, ra)) c = glm::mix(c, rc, ra);
+            img.set(x, y, c, alpha);
+        }
+    return img.upload();
+}
+
+bgfx::TextureHandle makeGear() {
+    constexpr int N = 256;
+    constexpr int teeth = 12;
+    Img img(N, N);
+    for (int y = 0; y < N; ++y)
+        for (int x = 0; x < N; ++x) {
+            const glm::vec2 p(x + 0.5f - N * 0.5f, y + 0.5f - N * 0.5f);
+            const f32 r = glm::length(p), a = std::atan2(p.y, p.x);
+            // Zähne: abgerundete Rechteckwelle
+            const f32 tw = std::cos(a * teeth);
+            const f32 outer = 104.f + 18.f * smooth(-0.25f, 0.25f, tw);
+            f32 d = r - outer;                                 // < 0 = innen
+            d = std::max(d, 34.f - r);                         // Nabenloch
+            // fünf runde Fenster
+            for (int k = 0; k < 5; ++k) {
+                const f32 wa = k * 2.f * kPi / 5.f;
+                const glm::vec2 wc(std::cos(wa) * 70.f, std::sin(wa) * 70.f);
+                d = std::max(d, 20.f - glm::length(p - wc));
+            }
+            const f32 alpha = sat(0.5f - d);
+            if (alpha <= 0.f) continue;
+            const f32 light = sat(0.6f - (p.y / N) * 0.9f - (p.x / N) * 0.3f);
+            glm::vec3 c = glm::mix(kBrassDark, kBrass, light);
+            c = glm::mix(c, kBrassLight, smooth(-6.f, -1.5f, d) * 0.6f * light);   // helle Kante
+            c = glm::mix(c, kBrassDark * 0.5f, smooth(-1.5f, 0.f, d));            // Umriss
+            const f32 ring = 1.f - smooth(1.f, 2.5f, std::abs(r - 52.f));           // Zierrille
+            c *= 1.f - ring * 0.25f;
+            img.set(x, y, c, alpha);
+        }
+    return img.upload();
+}
+
+bgfx::TextureHandle makeGlow() {
+    constexpr int W = 128, H = 64;
+    Img img(W, H);
+    for (int y = 0; y < H; ++y)
+        for (int x = 0; x < W; ++x) {
+            const glm::vec2 p(x + 0.5f - W * 0.5f, y + 0.5f - H * 0.5f);
+            const f32 sd = sdRoundRect(p, glm::vec2(W * 0.5f - 22.f, H * 0.5f - 22.f), 8.f);
+            const f32 a = std::exp(-std::max(sd, 0.f) / 7.f) * sat(1.f - sd / 22.f);
+            img.set(x, y, glm::vec3(1.f), a);
+        }
+    return img.upload();
+}
+
+bgfx::TextureHandle makeVignette() {
+    constexpr int N = 128;
+    Img img(N, N);
+    for (int y = 0; y < N; ++y)
+        for (int x = 0; x < N; ++x) {
+            const glm::vec2 p((x + 0.5f) / N * 2.f - 1.f, (y + 0.5f) / N * 2.f - 1.f);
+            img.set(x, y, glm::vec3(0.02f, 0.04f, 0.06f), 0.25f + 0.5f * smooth(0.3f, 1.4f, glm::length(p)));
+        }
+    return img.upload();
+}
+
+} // namespace
+
+GameMenu::~GameMenu() { shutdown(); }
+
+void GameMenu::init(const std::string& assets) {
+    m_title.load(assets + "/fonts/CinzelDecorative-Bold.ttf", 56.f);
+    m_text.load(assets + "/fonts/Sniglet-ExtraBold.ttf", 56.f);
+    m_panel = makePanel();
+    m_button = makeButton();
+    m_plaque = makePlaque();
+    m_gear = makeGear();
+    m_glow = makeGlow();
+    m_vignette = makeVignette();
+
+    m_main = {
+        { "Zurück ins Spiel", Action::Resume,  Page::Main,     false },
+        { "Weltkarte",        Action::OpenMap, Page::Main,     false },
+        { "Figur wählen",     Action::None,    Page::Characters, true },
+        { "Einstellungen",    Action::None,    Page::Settings, false },
+        { "Tastenbelegung",   Action::None,    Page::Keys,     false },
+        { "Spiel beenden",    Action::Quit,    Page::Main,     true  },
+    };
+    m_settings = {
+        { "",       Action::ToggleDisplayMode, Page::Settings, false },
+        { "Zurück", Action::None,              Page::Main,     true  },
+    };
+    m_keys = {
+        { "Zurück", Action::None, Page::Main, false },
+    };
+}
+
+void GameMenu::setCharacters(const std::vector<std::string>& names, int selected) {
+    m_chars.clear();
+    for (size_t i = 0; i < names.size(); ++i) {
+        Button b{ names[i], Action::SelectCharacter, Page::Characters, false };
+        b.value = (int)i;
+        m_chars.push_back(b);
+    }
+    m_chars.push_back({ "Zurück", Action::None, Page::Main, true });
+    selectedCharacter = selected;
+}
+
+void GameMenu::shutdown() {
+    m_title.release();
+    m_text.release();
+    for (auto* t : { &m_panel, &m_button, &m_plaque, &m_gear, &m_glow, &m_vignette })
+        if (bgfx::isValid(*t)) { bgfx::destroy(*t); *t = BGFX_INVALID_HANDLE; }
+}
+
+void GameMenu::open()  { m_open = true; m_page = m_nextPage = Page::Main; m_pageFade = 1.f; m_focus = -1; m_lastMx = m_lastMy = -1.f; }
+void GameMenu::close() { m_open = false; }
+
+std::vector<GameMenu::Button>& GameMenu::buttons() {
+    switch (m_page) {
+    case Page::Settings:   return m_settings;
+    case Page::Keys:       return m_keys;
+    case Page::Characters: return m_chars;
+    default:               return m_main;
+    }
+}
+
+namespace {
+const char* kKeys[][2] = {
+    { "W / S",            "vor / zurück" },
+    { "A / D",            "drehen" },
+    { "Q / E",            "seitwärts" },
+    { "beide Maustasten", "laufen" },
+    { "Daumentaste / Num", "von allein laufen" },
+    { "Shift",            "rennen" },
+    { "Leertaste",        "springen" },
+    { "linke Maus",       "Kamera drehen" },
+    { "rechte Maus",      "lenken" },
+    { "Mausrad",          "Zoom" },
+    { "M",                "Weltkarte" },
+    { "Doppelklick",      "hinspringen" },
+    { "F",                "fliegen" },
+    { "ESC",              "Menü" },
+};
+constexpr int kKeyRows = (int)(sizeof(kKeys) / sizeof(kKeys[0]));
+constexpr f32 kBtnH = 58.f, kBtnGap = 12.f, kGroupGap = 20.f, kTopPad = 78.f, kBottomPad = 42.f, kRowH = 33.f;
+} // namespace
+
+f32 GameMenu::targetHeight(Page p, f32 s) const {
+    const auto& b = p == Page::Main ? m_main : p == Page::Settings ? m_settings : p == Page::Keys ? m_keys : m_chars;
+    f32 h = kTopPad + kBottomPad;
+    if (p == Page::Keys) h += kKeyRows * kRowH + 18.f;
+    for (size_t i = 0; i < b.size(); ++i) h += kBtnH + (i ? kBtnGap : 0.f) + (b[i].gapBefore ? kGroupGap : 0.f);
+    return h * s;
+}
+
+void GameMenu::layout(u32 sw, u32 sh, f32& px, f32& py, f32& pw, f32& ph, f32& s) const {
+    s = (f32)sh / 1080.f;
+    pw = (m_page == Page::Keys ? 540.f : 400.f) * s;
+    ph = m_panelH > 0.f ? m_panelH : targetHeight(m_page, s);
+    px = ((f32)sw - pw) * 0.5f;
+    py = ((f32)sh - ph) * 0.5f + (1.f - m_anim) * 24.f * s;   // gleitet beim Öffnen leicht nach oben
+}
+
+glm::vec4 GameMenu::buttonRect(size_t i, f32 px, f32 py, f32 pw, f32 s) const {
+    auto& self = const_cast<GameMenu&>(*this);
+    const auto& b = self.buttons();
+    f32 y = py + kTopPad * s + (m_page == Page::Keys ? (kKeyRows * kRowH + 18.f) * s : 0.f);
+    for (size_t k = 0; k <= i; ++k) {
+        if (b[k].gapBefore) y += kGroupGap * s;
+        if (k < i) y += (kBtnH + kBtnGap) * s;
+    }
+    const f32 bw = 320.f * s;
+    return { px + (pw - bw) * 0.5f, y, bw, kBtnH * s };
+}
+
+GameMenu::Action GameMenu::handleInput(Window& win, u32 sw, u32 sh) {
+    if (!m_open || m_page != m_nextPage) return Action::None;
+    f32 px, py, pw, ph, s;
+    layout(sw, sh, px, py, pw, ph, s);
+    f32 mx, my;
+    win.mousePosPixels(mx, my);
+    auto& b = buttons();
+    int over = -1;
+    for (size_t i = 0; i < b.size(); ++i) {
+        const glm::vec4 r = buttonRect(i, px, py, pw, s);
+        if (mx >= r.x && mx <= r.x + r.z && my >= r.y && my <= r.y + r.w) over = (int)i;
+    }
+    // Maus wählt nur, wenn sie bewegt wird (sonst stört sie die Tastatur)
+    const bool moved = m_lastMx >= 0.f && (mx != m_lastMx || my != m_lastMy);   // erstes Bild nach dem Öffnen zählt nicht
+    m_lastMx = mx; m_lastMy = my;
+    if (over >= 0 && moved) m_focus = over;
+    const int n = (int)b.size();
+    if (win.keyPressed(SDL_SCANCODE_DOWN) || win.keyPressed(SDL_SCANCODE_S)) m_focus = (m_focus + 1 + n) % n;
+    if (win.keyPressed(SDL_SCANCODE_UP)   || win.keyPressed(SDL_SCANCODE_W)) m_focus = (m_focus - 1 + n) % n;
+    if (m_focus >= n) m_focus = n - 1;
+
+    int chosen = -1;
+    if (win.leftClicked() && over >= 0) chosen = over;
+    if ((win.keyPressed(SDL_SCANCODE_RETURN) || win.keyPressed(SDL_SCANCODE_KP_ENTER) || win.keyPressed(SDL_SCANCODE_SPACE))
+        && m_focus >= 0) chosen = m_focus;
+    if (chosen < 0) return Action::None;
+
+    const Button& c = b[(size_t)chosen];
+    if (c.target != m_page) { m_nextPage = c.target; m_focus = -1; return Action::None; }
+    if (c.action == Action::SelectCharacter) selectedCharacter = c.value;
+    return c.action;
+}
+
+void GameMenu::update(f32 dt) {
+    m_time += dt;
+    const f32 target = m_open ? 1.f : 0.f;
+    m_anim += (target - m_anim) * (1.f - std::exp(-dt * 14.f));
+    if (std::abs(target - m_anim) < 0.001f) m_anim = target;
+
+    // Seitenwechsel: ausblenden, wechseln, einblenden
+    if (m_page != m_nextPage) {
+        m_pageFade = std::max(m_pageFade - dt / 0.12f, 0.f);
+        if (m_pageFade <= 0.f) { m_page = m_nextPage; }
+    } else m_pageFade = std::min(m_pageFade + dt / 0.15f, 1.f);
+
+    const f32 s = 1.f;   // Höhe in 1080p-Einheiten nachführen, Umrechnung beim Zeichnen
+    (void)s;
+    for (auto* list : { &m_main, &m_settings, &m_keys, &m_chars })
+        for (size_t i = 0; i < list->size(); ++i) {
+            Button& b = (*list)[i];
+            const bool hot = list == &buttons() && (int)i == m_focus;
+            b.hover += ((hot ? 1.f : 0.f) - b.hover) * (1.f - std::exp(-dt * 16.f));
+        }
+}
+
+void GameMenu::draw(UiRenderer& ui, u32 sw, u32 sh) {
+    if (!visible()) return;
+    const f32 s = (f32)sh / 1080.f;
+    // Panelhöhe weich anpassen (pro Bild, mit fester Rate)
+    const f32 want = targetHeight(m_page, s);
+    m_panelH = m_panelH <= 0.f ? want : m_panelH + (want - m_panelH) * 0.25f;
+
+    f32 px, py, pw, ph, sc;
+    layout(sw, sh, px, py, pw, ph, sc);
+    const f32 a = m_anim;
+
+    // Welt dahinter abdunkeln (Vignette)
+    ui.rect(0, 0, (f32)sw, (f32)sh, { 1, 1, 1, a }, m_vignette);
+
+    // Zahnräder hinter dem Titel, drehen sich gemächlich gegeneinander
+    const f32 gy = py + 4.f * s;
+    ui.image({ px + pw * 0.5f - 170.f * s, gy }, glm::vec2(124.f * s), m_time * 0.35f, m_gear, { 1, 1, 1, a });
+    ui.image({ px + pw * 0.5f + 170.f * s, gy }, glm::vec2(96.f * s), -m_time * 0.35f * 124.f / 96.f + 0.13f, m_gear, { 1, 1, 1, a });
+
+    // Panel
+    ui.rect(px + 8 * s, py + 12 * s, pw, ph, { 0, 0, 0, 0.28f * a }, m_glow);   // weicher Schatten
+    ui.nineSlice(px, py, pw, ph, m_panel, { 256, 256 }, 72.f, 72.f * s, { 1, 1, 1, a });
+
+    // Titelschild
+    const f32 tw = 290.f * s, th = 74.f * s;
+    ui.nineSlice(px + (pw - tw) * 0.5f, py - th * 0.42f, tw, th, m_plaque, { 320, 96 }, 44.f, 40.f * s, { 1, 1, 1, a });
+    TextStyle title;
+    title.color = { 0.26f, 0.14f, 0.05f, a };
+    title.outline = { 1.f, 0.93f, 0.70f, 0.55f };
+    title.outlineWidth = 0.06f;
+    const char* titles[] = { "Spielmenü", "Einstellungen", "Tasten", "Figur" };
+    m_title.drawCentered(ui, px + pw * 0.5f, py - th * 0.42f + th * 0.5f, 34.f * s, titles[(int)m_page], title);
+
+    const f32 ca = a * m_pageFade;   // Inhalt blendet beim Seitenwechsel
+    TextStyle label;
+    label.color = { 1.f, 0.96f, 0.84f, ca };
+    label.outline = { 0.05f, 0.16f, 0.18f, 0.95f };
+    label.outlineWidth = 0.16f;
+    label.shadowOffset = { 0.f, 2.5f * s };
+    label.shadow = { 0.f, 0.f, 0.f, 0.35f };
+
+    if (m_page == Page::Keys) {
+        TextStyle k = label;
+        k.color = { 1.f, 0.84f, 0.45f, ca };
+        k.outline = { 0.10f, 0.05f, 0.02f, 0.9f };
+        k.shadowOffset = { 0, 0 };
+        TextStyle d = k;
+        d.color = { 0.96f, 0.92f, 0.82f, ca };
+        f32 y = py + kTopPad * s - 6.f * s;
+        for (int i = 0; i < kKeyRows; ++i, y += kRowH * s) {
+            const f32 kw = m_text.measure(kKeys[i][0], 23.f * s);
+            m_text.draw(ui, px + pw * 0.5f - 14.f * s - kw, y, 23.f * s, kKeys[i][0], k);
+            m_text.draw(ui, px + pw * 0.5f + 14.f * s, y, 23.f * s, kKeys[i][1], d);
+        }
+    }
+
+    auto& b = buttons();
+    for (size_t i = 0; i < b.size(); ++i) {
+        const glm::vec4 r = buttonRect(i, px, py, pw, s);
+        const f32 h = b[i].hover;
+        const f32 grow = 1.f + 0.035f * h;
+        const glm::vec4 g(r.x - r.z * (grow - 1.f) * 0.5f, r.y - r.w * (grow - 1.f) * 0.5f, r.z * grow, r.w * grow);
+        if (h > 0.01f)   // goldener Schein beim Darüberfahren
+            ui.nineSlice(g.x - 16 * s, g.y - 16 * s, g.z + 32 * s, g.w + 32 * s, m_glow, { 128, 64 }, 30.f, 30.f * s,
+                         { 1.f, 0.84f, 0.40f, 0.55f * h * ca });
+        const f32 lit = 1.f + 0.16f * h;
+        ui.nineSlice(g.x, g.y, g.z, g.w, m_button, { 256, 96 }, 40.f, 26.f * s, { lit, lit, lit, ca });
+        std::string text = b[i].label;
+        if (b[i].action == Action::ToggleDisplayMode)
+            text = fullscreen ? "Anzeige: Vollbild" : "Anzeige: Fenster-Vollbild";
+        const bool chosenFig = b[i].action == Action::SelectCharacter && b[i].value == selectedCharacter;
+        if (chosenFig) {   // gewählte Figur: goldener Rahmen
+            ui.nineSlice(g.x - 7 * s, g.y - 7 * s, g.z + 14 * s, g.w + 14 * s, m_glow, { 128, 64 }, 30.f, 22.f * s,
+                         { 1.f, 0.80f, 0.30f, 0.9f * ca });
+            text = "· " + text + " ·";
+        }
+        m_text.drawCentered(ui, g.x + g.z * 0.5f, g.y + g.w * 0.5f, 26.f * s * grow, text, label);
+    }
+}
+
+} // namespace wg

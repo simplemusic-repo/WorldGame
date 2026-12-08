@@ -19,6 +19,10 @@
 #include "vs_cloud.sc.bin.h"
 #include "fs_cloud.sc.bin.h"
 #include "fs_map.sc.bin.h"
+#include "vs_skin.sc.bin.h"
+#include "fs_skin.sc.bin.h"
+#include "fs_rock.sc.bin.h"
+#include "fs_text.sc.bin.h"
 
 #if WG_MACOS
     #define WG_SHADER(name) name##_mtl
@@ -71,7 +75,7 @@ bgfx::ProgramHandle createWaterProgram() {
 
 bgfx::ProgramHandle createRockProgram() {
     bgfx::ShaderHandle vs = make(WG_SHADER(vs_rock), sizeof(WG_SHADER(vs_rock)), "vs_rock");
-    bgfx::ShaderHandle fs = make(WG_SHADER(fs_char), sizeof(WG_SHADER(fs_char)), "fs_char");
+    bgfx::ShaderHandle fs = make(WG_SHADER(fs_rock), sizeof(WG_SHADER(fs_rock)), "fs_rock");
     return bgfx::createProgram(vs, fs, true);
 }
 
@@ -84,6 +88,18 @@ bgfx::ProgramHandle createCloudProgram() {
 bgfx::ProgramHandle createMapProgram() {
     bgfx::ShaderHandle vs = make(WG_SHADER(vs_ui), sizeof(WG_SHADER(vs_ui)), "vs_ui");
     bgfx::ShaderHandle fs = make(WG_SHADER(fs_map), sizeof(WG_SHADER(fs_map)), "fs_map");
+    return bgfx::createProgram(vs, fs, true);
+}
+
+bgfx::ProgramHandle createSkinProgram() {
+    bgfx::ShaderHandle vs = make(WG_SHADER(vs_skin), sizeof(WG_SHADER(vs_skin)), "vs_skin");
+    bgfx::ShaderHandle fs = make(WG_SHADER(fs_skin), sizeof(WG_SHADER(fs_skin)), "fs_skin");
+    return bgfx::createProgram(vs, fs, true);
+}
+
+bgfx::ProgramHandle createTextProgram() {
+    bgfx::ShaderHandle vs = make(WG_SHADER(vs_ui), sizeof(WG_SHADER(vs_ui)), "vs_ui");
+    bgfx::ShaderHandle fs = make(WG_SHADER(fs_text), sizeof(WG_SHADER(fs_text)), "fs_text");
     return bgfx::createProgram(vs, fs, true);
 }
 

@@ -14,6 +14,7 @@
 //  linke Maus     Kamera um die Figur drehen
 //  rechte Maus    Kamera drehen und Figur mitlenken
 //  beide Maustasten  vorwärts laufen
+//  Daumentaste / Num  automatisch laufen (an/aus)
 //  Mausrad        heran-/wegzoomen (weich)
 // ─────────────────────────────────────────────────────────────
 
@@ -22,6 +23,7 @@ namespace wg {
 class Window;
 class DetailPatch;
 class Camera;
+class RockField;
 class WorldData;
 
 class PlayerController {
@@ -43,12 +45,13 @@ public:
     [[nodiscard]] bool airborne() const { return !m_grounded; }
 
     const DetailPatch* ground = nullptr;   // feiner Boden (falls vorhanden)
+    const RockField*   rocks  = nullptr;   // Steine: fest, man kann draufspringen
 
     f32 runSpeed    = 6.0f;    // m/s (normales Laufen)
     f32 sprintScale = 1.6f;    // Shift: Rennen
     f32 turnRate    = 3.0f;    // rad/s
     f32 mouseSens   = 0.004f;  // rad pro Pixel (20 % sanfter als zuvor)
-    f32 maxCamDist  = 17.5f;   // höchstens so weit herauszoomen
+    f32 maxCamDist  = 12.25f;  // höchstens so weit herauszoomen (30 % weniger als zuvor)
 
 private:
     glm::vec3 m_pos{ 0.f };
@@ -57,6 +60,7 @@ private:
     bool m_grounded = true;
     f32  m_speed    = 0.f;
     f32  m_groundY  = 0.f;
+    bool m_autoRun  = false;   // Daumentaste: läuft von allein
 
     f32 m_camYaw   = 0.f;    // gleiche Konvention wie m_heading
     f32 m_camPitch = 0.35f;  // > 0 = Kamera schaut von oben

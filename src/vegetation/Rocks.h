@@ -5,6 +5,7 @@
 #include <bgfx/bgfx.h>
 #include <glm/glm.hpp>
 #include <unordered_map>
+#include <vector>
 
 // ─────────────────────────────────────────────────────────────
 //  Rocks.h  –  verstreute Steine und Felsbrocken um die Figur
@@ -38,6 +39,11 @@ public:
     void release();
 
     void update(const glm::vec3& focus, WorldData& world, const WorldOrigin& origin);
+
+    // Oberkante eines Steins an (x,z); pad vergrößert die Grundfläche (Körperbreite)
+    bool surfaceAt(f32 x, f32 z, f32 pad, f32& top) const;
+
+    struct Collider { glm::vec3 c, r; f32 cs = 1.f, sn = 0.f; };   // gedrehtes Ellipsoid
     void draw(bgfx::ViewId view, bgfx::ProgramHandle program) const;
 
     // Ausblenden: Beginn/Ende (m)
@@ -48,6 +54,7 @@ private:
     struct Chunk {
         bgfx::VertexBufferHandle vb = BGFX_INVALID_HANDLE;
         bgfx::IndexBufferHandle  ib = BGFX_INVALID_HANDLE;
+        std::vector<Collider> colliders;
     };
     static i64 key(i32 cx, i32 cz) { return ((i64)cx << 32) ^ (u32)cz; }
     Chunk build(i32 cx, i32 cz, WorldData& world, const WorldOrigin& origin) const;

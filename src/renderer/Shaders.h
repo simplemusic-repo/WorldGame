@@ -13,8 +13,10 @@ bgfx::ProgramHandle createCharacterProgram();
 bgfx::ProgramHandle createGrassProgram();
 bgfx::ProgramHandle createUiProgram();
 bgfx::ProgramHandle createWaterProgram();
-bgfx::ProgramHandle createRockProgram();    // Steine (vs_rock + fs_char)
+bgfx::ProgramHandle createRockProgram();    // Steine (vs_rock + fs_rock)
 bgfx::ProgramHandle createCloudProgram();   // Wolkenschicht
 bgfx::ProgramHandle createMapProgram();     // Weltkarte als Kugel
+bgfx::ProgramHandle createSkinProgram();
+bgfx::ProgramHandle createTextProgram();    // Schrift (Abstandsfeld)    // Figur mit Skelett und Textur
 
 } // namespace wg

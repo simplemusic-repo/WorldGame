@@ -1,0 +1,98 @@
+$input v_normal, v_color0, v_worldPos
+
+// ─────────────────────────────────────────────────────────────
+//  Steine im BotW-Stil – Textur wird hier erzeugt (kein Bild nötig):
+//  - weiche, gemalte Flecken in warmem Grau (triplanar, nie gestreckt)
+//  - feine dunkle Risse, kleine Löcher, helle Splitter
+//  - Moos auf den Oberseiten (nur in grünen Gegenden, v_color0.a)
+//  - sanftes Zweiton-Licht statt harter Kontur
+// ─────────────────────────────────────────────────────────────
+
+#include <bgfx_shader.sh>
+
+uniform vec4 u_lightDir;
+uniform vec4 u_lightColor;
+uniform vec4 u_camPos;
+
+float hash13(vec3 p)
+{
+    p = fract(p * 0.1031);
+    p += dot(p, p.zyx + 31.32);
+    return fract((p.x + p.y) * p.z);
+}
+
+float vnoise3(vec3 p)
+{
+    vec3 i = floor(p);
+    vec3 f = fract(p);
+    vec3 u = f * f * (3.0 - 2.0 * f);
+    float n000 = hash13(i);
+    float n100 = hash13(i + vec3(1.0, 0.0, 0.0));
+    float n010 = hash13(i + vec3(0.0, 1.0, 0.0));
+    float n110 = hash13(i + vec3(1.0, 1.0, 0.0));
+    float n001 = hash13(i + vec3(0.0, 0.0, 1.0));
+    float n101 = hash13(i + vec3(1.0, 0.0, 1.0));
+    float n011 = hash13(i + vec3(0.0, 1.0, 1.0));
+    float n111 = hash13(i + vec3(1.0, 1.0, 1.0));
+    return mix(mix(mix(n000, n100, u.x), mix(n010, n110, u.x), u.y),
+               mix(mix(n001, n101, u.x), mix(n011, n111, u.x), u.y), u.z);
+}
+
+float fbm3(vec3 p)
+{
+    float v = 0.0;
+    float a = 0.5;
+    for (int i = 0; i < 4; i++)
+    {
+        v += a * vnoise3(p);
+        p = p * 2.03 + vec3(1.7, 9.2, 3.1);
+        a *= 0.5;
+    }
+    return v;
+}
+
+void main()
+{
+    vec3 n  = normalize(v_normal);
+    vec3 p  = v_worldPos;
+    vec3 V  = normalize(u_camPos.xyz - p);
+    vec3 L  = normalize(-u_lightDir.xyz);
+    // Weltkoordinaten klein halten (Genauigkeit)
+    vec3 q  = mod(p, 512.0);
+
+    vec3 base = v_color0.rgb;
+
+    // große, weiche Farbflecken
+    float blot = fbm3(q * 0.9);
+    vec3  col  = base * (0.86 + 0.28 * blot);
+    // kühle und warme Zonen wie gemalt
+    float tint = vnoise3(q * 0.35 + vec3(7.0, 3.0, 1.0));
+    col *= mix(vec3(0.96, 0.98, 1.03), vec3(1.04, 0.99, 0.95), tint);
+
+    // feine Risse (schmale dunkle Linien)
+    float cr   = fbm3(q * 2.6 + vec3(3.0, 1.0, 5.0));
+    float crack = 1.0 - smoothstep(0.0, 0.025, abs(cr - 0.5));
+    col *= 1.0 - crack * 0.35;
+
+    // kleine Löcher und helle Splitter
+    float pit = vnoise3(q * 9.0);
+    col *= 1.0 - smoothstep(0.82, 0.92, pit) * 0.25;
+    float chip = vnoise3(q * 6.0 + vec3(11.0, 0.0, 4.0));
+    col += smoothstep(0.86, 0.95, chip) * 0.06;
+
+    // Moos auf den Oberseiten, ausgefranst
+    float mossN = fbm3(q * 1.6 + vec3(2.0, 8.0, 1.0));
+    float moss  = v_color0.a * smoothstep(0.45, 0.85, n.y + (mossN - 0.5) * 0.9) * smoothstep(0.35, 0.6, mossN);
+    col = mix(col, vec3(0.42, 0.58, 0.24) * (0.85 + 0.3 * mossN), moss * 0.85);
+
+    // Licht: weich, mit Himmelsaufhellung von oben
+    float ndl   = dot(n, L);
+    float light = mix(0.66, 1.06, smoothstep(-0.25, 0.55, ndl));
+    vec3  lit   = col * light * mix(vec3_splat(1.0), u_lightColor.rgb, 0.6);
+    lit += col * vec3(0.04, 0.06, 0.09) * max(n.y, 0.0);
+    // zarter heller Saum am Rand (BotW)
+    float ndv = max(dot(n, V), 0.0);
+    lit += smoothstep(0.7, 0.92, 1.0 - ndv) * step(0.0, ndl) * 0.08;
+
+    gl_FragColor = vec4(clamp(lit, 0.0, 1.0), 1.0);
+}

@@ -32,16 +32,16 @@ struct Rng {
 
 // Steine pro m²: klein, groß; Farbton
 struct RockStyle { f32 small, big; bool sandstone; };
-RockStyle styleFor(Vegetation v) {
+RockStyle styleFor(Vegetation v) {   // große Brocken nur selten
     switch (v) {
-        case Vegetation::Desert:      return { 0.020f,  0.0015f,  true  };
-        case Vegetation::DryScrub:    return { 0.010f,  0.0008f,  true  };
-        case Vegetation::Savanna:     return { 0.003f,  0.0003f,  true  };
-        case Vegetation::Mediterranean: return { 0.004f, 0.0004f, false };
-        case Vegetation::Tundra:      return { 0.006f,  0.0006f,  false };
-        case Vegetation::Ice:         return { 0.0f,    0.0f,     false };
-        case Vegetation::Water:       return { 0.0f,    0.0f,     false };
-        default:                      return { 0.0015f, 0.00015f, false };   // Wiesen, Wälder: selten
+        case Vegetation::Desert:        return { 0.020f,  0.00007f, true  };
+        case Vegetation::DryScrub:      return { 0.010f,  0.00004f, true  };
+        case Vegetation::Savanna:       return { 0.003f,  0.00002f, true  };
+        case Vegetation::Mediterranean: return { 0.004f,  0.00008f, false };
+        case Vegetation::Tundra:        return { 0.006f,  0.00010f, false };
+        case Vegetation::Ice:           return { 0.0f,    0.0f,     false };
+        case Vegetation::Water:         return { 0.0f,    0.0f,     false };
+        default:                        return { 0.0015f, 0.00004f, false };   // Wiesen, Wälder
     }
 }
 
@@ -50,23 +50,31 @@ u32 pack(const glm::vec3& c) {
     return 0xFF000000u | b(c.b) << 16 | b(c.g) << 8 | b(c.r);
 }
 
-// Ein Stein: verformte Kugel (Höcker + abgeflachte Seiten), etwas eingesunken
-void addRock(std::vector<RockVertex>& v, std::vector<u16>& idx, Rng& rng,
-             const glm::vec3& base, f32 size, const glm::vec3& col) {
-    constexpr int R = 7, S = 10;
-    const glm::vec3 scale(size * (0.8f + 0.5f * rng.f()), size * (0.45f + 0.35f * rng.f()),
-                          size * (0.8f + 0.5f * rng.f()));
+// Ein Stein wie in BotW: gerundeter Vieleck-Brocken (große, flache Facetten
+// mit weichen Kanten), leicht eingesunken. Gibt die Kollisionsform zurück.
+RockField::Collider addRock(std::vector<RockVertex>& v, std::vector<u16>& idx, Rng& rng,
+                            const glm::vec3& base, f32 size, const glm::vec3& col, f32 moss) {
+    constexpr int R = 12, S = 20;
+    const bool big = size > 0.8f;
+    const glm::vec3 scale(size * (0.85f + 0.3f * rng.f()),
+                          size * (big ? 0.72f + 0.25f * rng.f() : 0.45f + 0.3f * rng.f()),
+                          size * (0.85f + 0.3f * rng.f()));
     const f32 yaw = rng.f() * 2.f * kPi;
     const f32 cy = std::cos(yaw), sy = std::sin(yaw);
-    // Zufällige Ebenen schneiden Facetten ab → kantiger, natürlicher Stein
-    glm::vec3 cutN[4]; f32 cutD[4];
-    for (int k = 0; k < 4; ++k) {
-        const f32 a = rng.f() * 2.f * kPi, e = (rng.f() - 0.3f) * 1.2f;
-        cutN[k] = glm::normalize(glm::vec3(std::cos(a) * std::cos(e), std::sin(e), std::sin(a) * std::cos(e)));
-        cutD[k] = 0.62f + 0.25f * rng.f();
+    // Facetten: 11–15 Ebenen, gleichmäßig verteilt (Fibonacci) mit Zufall
+    constexpr int kMaxCuts = 15;
+    const int cuts = 11 + (int)(rng.f() * 5.f);
+    glm::vec3 cutN[kMaxCuts]; f32 cutD[kMaxCuts];
+    const f32 rot0 = rng.f() * 6.2831853f;
+    for (int k = 0; k < cuts; ++k) {
+        const f32 yk = 1.f - 2.f * (k + 0.5f) / cuts;
+        const f32 rk = std::sqrt(std::max(0.f, 1.f - yk * yk));
+        const f32 ph = rot0 + k * 2.39996323f + (rng.f() - 0.5f) * 0.5f;
+        cutN[k] = glm::normalize(glm::vec3(rk * std::cos(ph), yk + (rng.f() - 0.5f) * 0.25f, rk * std::sin(ph)));
+        cutD[k] = 0.80f + 0.14f * rng.f();
     }
     const f32 ph1 = rng.f() * 6.f, ph2 = rng.f() * 6.f;
-    const glm::vec3 center = base + glm::vec3(0.f, scale.y * 0.35f, 0.f);   // ~⅓ steckt im Boden
+    const glm::vec3 center = base + glm::vec3(0.f, scale.y * 0.55f, 0.f);   // etwas eingesunken
 
     const u16 b0 = (u16)v.size();
     std::vector<glm::vec3> pts((R + 1) * (S + 1));
@@ -74,12 +82,16 @@ void addRock(std::vector<RockVertex>& v, std::vector<u16>& idx, Rng& rng,
         const f32 th = kPi * (f32)r / (f32)R;
         for (int s = 0; s <= S; ++s) {
             const f32 ph = 2.f * kPi * (f32)(s % S) / (f32)S;
-            glm::vec3 d(std::sin(th) * std::cos(ph), std::cos(th), std::sin(th) * std::sin(ph));
-            f32 rad = 1.f + 0.10f * std::sin(ph * 3.f + ph1) * std::sin(th * 2.f + ph2);
-            for (int k = 0; k < 4; ++k) {   // Facetten
-                const f32 dn = glm::dot(d, cutN[k]) * rad;
-                if (dn > cutD[k]) rad *= cutD[k] / dn;
+            const glm::vec3 d(std::sin(th) * std::cos(ph), std::cos(th), std::sin(th) * std::sin(ph));
+            // weiches Minimum der Ebenenabstände → flache Facetten mit runden Kanten
+            constexpr f32 k = 0.035f;
+            f32 sum = std::exp(-1.f / k);   // Kugel als äußere Grenze
+            for (int c = 0; c < cuts; ++c) {
+                const f32 dn = glm::dot(d, cutN[c]);
+                if (dn > 0.05f) sum += std::exp(-(cutD[c] / dn) / k);
             }
+            f32 rad = -k * std::log(sum);
+            rad *= 1.f + 0.025f * std::sin(ph * 5.f + ph1) * std::sin(th * 4.f + ph2);   // kleine Dellen
             glm::vec3 p = d * rad * scale;
             p = glm::vec3(p.x * cy - p.z * sy, p.y, p.x * sy + p.z * cy);
             pts[r * (S + 1) + s] = center + p;
@@ -98,16 +110,21 @@ void addRock(std::vector<RockVertex>& v, std::vector<u16>& idx, Rng& rng,
             const f32 l = glm::length(n);
             n = l > 1e-6f ? n / l : glm::vec3(0, 1, 0);
             if (glm::dot(n, p - center) < 0.f) n = -n;
-            // oben heller (Sonne/ausgeblichen), unten dunkler (Erde, Moos)
-            const f32 up = (p.y - base.y) / (scale.y * 1.35f);
-            const glm::vec3 c = col * (0.82f + 0.28f * std::clamp(up, 0.f, 1.f));
-            v.push_back({ p.x, p.y, p.z, n.x, n.y, n.z, pack(c), center.x, base.y, center.z });
+            // unten dunkler (Erde, Schatten am Boden), oben heller
+            const f32 up = std::clamp((p.y - base.y) / (scale.y * 1.5f), 0.f, 1.f);
+            const glm::vec3 c = col * (0.70f + 0.36f * std::sqrt(up));
+            const u32 packed = (pack(c) & 0x00FFFFFFu) | ((u32)(std::clamp(moss, 0.f, 1.f) * 255.f) << 24);
+            v.push_back({ p.x, p.y, p.z, n.x, n.y, n.z, packed, center.x, base.y, center.z });
         }
     for (int r = 0; r < R; ++r)
         for (int s = 0; s < S; ++s) {
             const u16 a = (u16)(b0 + r * (S + 1) + s), b = (u16)(a + S + 1);
             idx.insert(idx.end(), { a, (u16)(a + 1), b, (u16)(a + 1), (u16)(b + 1), b });
         }
+    // Kollision: Ellipsoid etwas kleiner als die Hülle (Facetten schneiden ab)
+    RockField::Collider cl;
+    cl.c = center; cl.r = scale * glm::vec3(0.88f, 0.86f, 0.88f); cl.cs = cy; cl.sn = sy;
+    return cl;
 }
 
 } // namespace
@@ -137,9 +154,11 @@ RockField::Chunk RockField::build(i32 cx, i32 cz, WorldData& world, const WorldO
     const f32 wl = waterLevelAt(world, lat, lon);
     const f32 waterY = wl == kNoWater ? kNoWater : wl * o.heightScale;
     const glm::vec3 ground = terrainColorAt(world, lat, lon) / 255.f;
-    const glm::vec3 rockBase = st.sandstone
-        ? glm::mix(glm::vec3(0.78f, 0.56f, 0.38f), ground, 0.25f)
-        : glm::vec3(0.58f, 0.58f, 0.56f);
+    // überall ganz normale graue Steine (BotW: helles, leicht warmes Grau);
+    // in trockenen Gegenden (st.sandstone) ohne Moos und etwas heller
+    (void)ground;
+    const glm::vec3 rockBase = st.sandstone ? glm::vec3(0.76f, 0.74f, 0.72f) : glm::vec3(0.72f, 0.70f, 0.68f);
+    const f32 moss = st.sandstone ? 0.f : 1.f;   // Moos nur in grünen Gegenden
 
     std::vector<RockVertex> v;
     std::vector<u16> idx;
@@ -153,22 +172,22 @@ RockField::Chunk RockField::build(i32 cx, i32 cz, WorldData& world, const WorldO
     };
     const i32 nSmall = count(st.small), nBig = count(st.big);
     for (i32 i = 0; i < nSmall + nBig; ++i) {
-        if (v.size() > 60000) break;
+        if (v.size() > 65535 - 2 * 273 * 4) break;
         const bool big = i >= nSmall;
         const f32 x = x0 + rng.f() * kChunk, z = z0 + rng.f() * kChunk;
         const f32 y = detailedHeight(world, o, x, z, 1.f, nullptr);
         const f32 size = big ? 1.2f + 1.8f * rng.f() : 0.12f + 0.3f * rng.f() * rng.f();
         if (waterY != kNoWater && y < waterY - size * 0.3f) { rng.next(); continue; }
         const glm::vec3 c = rockBase * (0.85f + 0.3f * rng.f());
-        addRock(v, idx, rng, { x, y, z }, size, c);
+        ch.colliders.push_back(addRock(v, idx, rng, { x, y, z }, size, c, moss));
         // Große Brocken haben oft kleine Begleiter
         if (big) {
             const i32 extra = (i32)(rng.f() * 3.f);
             for (i32 e = 0; e < extra; ++e) {
                 const f32 a = rng.f() * 2.f * kPi, d = size * (1.0f + 0.8f * rng.f());
                 const f32 ex = x + std::cos(a) * d, ez = z + std::sin(a) * d;
-                addRock(v, idx, rng, { ex, detailedHeight(world, o, ex, ez, 1.f, nullptr), ez },
-                        size * (0.2f + 0.25f * rng.f()), c * 0.95f);
+                ch.colliders.push_back(addRock(v, idx, rng, { ex, detailedHeight(world, o, ex, ez, 1.f, nullptr), ez },
+                                               size * (0.2f + 0.25f * rng.f()), c * 0.95f, moss));
             }
         }
     }
@@ -198,6 +217,28 @@ void RockField::update(const glm::vec3& focus, WorldData& world, const WorldOrig
                 m_chunks[k] = build(fcx + dx, fcz + dz, world, o);
                 ++built;
             }
+}
+
+bool RockField::surfaceAt(f32 x, f32 z, f32 pad, f32& top) const {
+    const i32 cx = (i32)std::floor(x / kChunk), cz = (i32)std::floor(z / kChunk);
+    bool hit = false;
+    top = -1e30f;
+    for (i32 dz = -1; dz <= 1; ++dz)
+        for (i32 dx = -1; dx <= 1; ++dx) {
+            auto it = m_chunks.find(key(cx + dx, cz + dz));
+            if (it == m_chunks.end()) continue;
+            for (const Collider& c : it->second.colliders) {
+                if (c.r.y < 0.12f) continue;   // Kiesel: darüber läuft man einfach
+                const f32 ox = x - c.c.x, oz = z - c.c.z;
+                const f32 lx = ox * c.cs + oz * c.sn, lz = -ox * c.sn + oz * c.cs;
+                const f32 rx = c.r.x + pad, rz = c.r.z + pad;
+                const f32 d = (lx * lx) / (rx * rx) + (lz * lz) / (rz * rz);
+                if (d >= 1.f) continue;
+                const f32 t = c.c.y + c.r.y * std::sqrt(1.f - d);
+                if (t > top) { top = t; hit = true; }
+            }
+        }
+    return hit;
 }
 
 void RockField::draw(bgfx::ViewId view, bgfx::ProgramHandle program) const {

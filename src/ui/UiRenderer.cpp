@@ -113,6 +113,75 @@ void UiRenderer::rectCustom(f32 x, f32 y, f32 w, f32 h, const glm::vec4& color, 
     bgfx::submit(m_view, program);
 }
 
+void UiRenderer::quad(const glm::vec2 pos[4], const glm::vec2 uv[4], const glm::vec4& color,
+                      bgfx::TextureHandle tex, bgfx::ProgramHandle program) {
+    if (bgfx::getAvailTransientVertexBuffer(4, uiLayout()) < 4) return;
+    bgfx::TransientVertexBuffer tvb;
+    bgfx::TransientIndexBuffer  tib;
+    bgfx::allocTransientVertexBuffer(&tvb, 4, uiLayout());
+    bgfx::allocTransientIndexBuffer(&tib, 6);
+    auto* v = (UiVertex*)tvb.data;
+    const u32 c = pack(color);
+    for (int k = 0; k < 4; ++k) v[k] = { pos[k].x, pos[k].y, 0, c, uv[k].x, uv[k].y };
+    auto* i = (u16*)tib.data;
+    i[0] = 0; i[1] = 1; i[2] = 3; i[3] = 0; i[4] = 3; i[5] = 2;   // 0 oben links, 1 oben rechts, 2 unten links, 3 unten rechts
+    bgfx::setVertexBuffer(0, &tvb);
+    bgfx::setIndexBuffer(&tib);
+    bgfx::setTexture(0, m_sampler, bgfx::isValid(tex) ? tex : m_white);
+    bgfx::setState(kState);
+    bgfx::submit(m_view, bgfx::isValid(program) ? program : m_program);
+}
+
+void UiRenderer::image(glm::vec2 c, glm::vec2 size, f32 angle, bgfx::TextureHandle tex, const glm::vec4& color) {
+    const f32 cs = std::cos(angle), sn = std::sin(angle);
+    auto pt = [&](f32 fx, f32 fy) {
+        const glm::vec2 d(fx * size.x * 0.5f, fy * size.y * 0.5f);
+        return glm::vec2(c.x + d.x * cs - d.y * sn, c.y + d.x * sn + d.y * cs);
+    };
+    const glm::vec2 p[4] = { pt(-1, -1), pt(1, -1), pt(-1, 1), pt(1, 1) };
+    const glm::vec2 uv[4] = { { 0, 0 }, { 1, 0 }, { 0, 1 }, { 1, 1 } };
+    quad(p, uv, color, tex);
+}
+
+void UiRenderer::nineSlice(f32 x, f32 y, f32 w, f32 h, bgfx::TextureHandle tex, glm::vec2 ts,
+                           f32 tb, f32 b, const glm::vec4& color) {
+    b = std::min({ b, w * 0.5f, h * 0.5f });
+    const f32 xs[4] = { x, x + b, x + w - b, x + w }, ys[4] = { y, y + b, y + h - b, y + h };
+    const f32 us[4] = { 0.f, tb / ts.x, 1.f - tb / ts.x, 1.f }, vs[4] = { 0.f, tb / ts.y, 1.f - tb / ts.y, 1.f };
+    for (int j = 0; j < 3; ++j)
+        for (int i = 0; i < 3; ++i)
+            rect(xs[i], ys[j], xs[i + 1] - xs[i], ys[j + 1] - ys[j], color, tex, { us[i], vs[j] }, { us[i + 1], vs[j + 1] });
+}
+
+void UiRenderer::batch(const glm::vec4* rects, const glm::vec4* uvs, u32 count, const glm::vec4& color,
+                       bgfx::TextureHandle tex, bgfx::ProgramHandle program) {
+    if (count == 0 || count * 4 > 65000) return;
+    if (bgfx::getAvailTransientVertexBuffer(count * 4, uiLayout()) < count * 4) return;
+    bgfx::TransientVertexBuffer tvb;
+    bgfx::TransientIndexBuffer  tib;
+    bgfx::allocTransientVertexBuffer(&tvb, count * 4, uiLayout());
+    bgfx::allocTransientIndexBuffer(&tib, count * 6);
+    auto* v = (UiVertex*)tvb.data;
+    auto* ix = (u16*)tib.data;
+    const u32 c = pack(color);
+    for (u32 k = 0; k < count; ++k) {
+        const glm::vec4& r = rects[k];
+        const glm::vec4& t = uvs[k];
+        v[k * 4 + 0] = { r.x,       r.y,       0, c, t.x, t.y };
+        v[k * 4 + 1] = { r.x + r.z, r.y,       0, c, t.z, t.y };
+        v[k * 4 + 2] = { r.x,       r.y + r.w, 0, c, t.x, t.w };
+        v[k * 4 + 3] = { r.x + r.z, r.y + r.w, 0, c, t.z, t.w };
+        const u16 b0 = (u16)(k * 4);
+        const u16 q[6] = { b0, (u16)(b0 + 1), (u16)(b0 + 2), (u16)(b0 + 2), (u16)(b0 + 1), (u16)(b0 + 3) };
+        std::copy(q, q + 6, ix + k * 6);
+    }
+    bgfx::setVertexBuffer(0, &tvb);
+    bgfx::setIndexBuffer(&tib);
+    bgfx::setTexture(0, m_sampler, bgfx::isValid(tex) ? tex : m_white);
+    bgfx::setState(kState);
+    bgfx::submit(m_view, program);
+}
+
 void UiRenderer::triangle(glm::vec2 a, glm::vec2 b, glm::vec2 c, const glm::vec4& color) {
     if (bgfx::getAvailTransientVertexBuffer(3, uiLayout()) < 3) return;
     bgfx::TransientVertexBuffer tvb;

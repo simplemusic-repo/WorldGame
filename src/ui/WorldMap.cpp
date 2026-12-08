@@ -10,6 +10,9 @@
 #include <chrono>
 #include <cmath>
 #include <unordered_map>
+#include <atomic>
+#include <functional>
+#include <thread>
 
 namespace wg {
 
@@ -26,6 +29,17 @@ bool ready(const std::future<T>& f) {
 u32 rgba(glm::vec3 c) {
     auto b = [](f32 v) { return (u32)std::clamp(v, 0.f, 255.f); };
     return 0xFF000000u | b(c.b) << 16 | b(c.g) << 8 | b(c.r);
+}
+
+// Zeilen auf alle Rechenkerne verteilen (Karte malt dadurch um ein Vielfaches schneller)
+void parallelRows(u32 h, const std::function<void(u32)>& fn) {
+    const u32 n = std::clamp(std::thread::hardware_concurrency(), 1u, 16u);
+    std::atomic<u32> next{ 0 };
+    std::vector<std::thread> th;
+    for (u32 t = 1; t < n; ++t)
+        th.emplace_back([&] { for (u32 j; (j = next.fetch_add(1)) < h;) fn(j); });
+    for (u32 j; (j = next.fetch_add(1)) < h;) fn(j);
+    for (auto& x : th) x.join();
 }
 
 f32 snowLine(f64 alat) {
@@ -76,7 +90,6 @@ WorldMap::Image WorldMap::paint(WorldData* world, f64 lat0, f64 lon0, f64 lat1, 
 
     std::vector<f32> hgt((size_t)w * h), depth((size_t)w * h, -1.f);
     std::vector<u8>  ocean((size_t)w * h, 0);
-    std::unordered_map<i64, f32> levelCache;
     const f64 cellDeg = world->info().cellDeg;
 
     // Rauschen (Meter-Koordinaten), nur Oktaven, die größer als ein Pixel sind
@@ -91,8 +104,9 @@ WorldMap::Image WorldMap::paint(WorldData* world, f64 lat0, f64 lon0, f64 lat1, 
     static const f64 kShoreWl[]   = { 2600, 900, 320, 110 };
     static const f32 kShoreAmp[]  = { 6.0f, 3.0f, 1.4f, 0.6f };
 
-    for (u32 j = 0; j < h; ++j) {
+    parallelRows(h, [&](u32 j) {
         const f64 lat = lat0 + (j + 0.5) * dlat;
+        std::unordered_map<i64, f32> levelCache;   // je Zeile (jeder Rechenkern hat seine eigene)
         for (u32 i = 0; i < w; ++i) {
             const f64 lon = lon0 + (i + 0.5) * dlon;
             const size_t k = (size_t)j * w + i;
@@ -119,9 +133,9 @@ WorldMap::Image WorldMap::paint(WorldData* world, f64 lat0, f64 lon0, f64 lat1, 
                 if (shore < level) { depth[k] = level - shore; ocean[k] = level == 0.f; }
             }
         }
-    }
+    });
 
-    for (u32 j = 0; j < h; ++j) {
+    parallelRows(h, [&](u32 j) {
         const f64 lat = lat0 + (j + 0.5) * dlat;
         const f64 mX = std::max(std::abs(dlon) * 111320.0 * std::cos(lat * 3.14159265 / 180.0), 1.0);
         for (u32 i = 0; i < w; ++i) {
@@ -163,7 +177,7 @@ WorldMap::Image WorldMap::paint(WorldData* world, f64 lat0, f64 lon0, f64 lat1, 
             }
             img.px[k] = rgba(c);
         }
-    }
+    });
     return img;
 }
 
@@ -204,7 +218,7 @@ void WorldMap::update(f64 lat, f64 lon, f32 dt) {
         m_detFade = 0.f;
     }
     if (m_detFade < 1.f) {
-        m_detFade = std::min(m_detFade + dt / 0.45f, 1.f);
+        m_detFade = std::min(m_detFade + dt / 0.3f, 1.f);
         if (m_detFade >= 1.f && bgfx::isValid(m_detPrevTex)) { bgfx::destroy(m_detPrevTex); m_detPrevTex = BGFX_INVALID_HANDLE; }
     }
 
@@ -230,10 +244,10 @@ void WorldMap::update(f64 lat, f64 lon, f32 dt) {
             }
             if (m_zoom == m_zoomTarget) m_anchor = false;
         }
-        // Ruhig? Dann sichtbaren Ausschnitt fein nachmalen
-        const bool moving = m_zoom != m_zoomTarget || m_dragging;
-        m_stableTime = moving ? 0.f : m_stableTime + dt;
-        if (m_stableTime > 0.25f) requestDetail();
+        // Fein nachmalen: beim Zoomen sofort für das Ziel (fertig, bevor der
+        // Zoom ankommt), beim Ziehen sobald kurz Ruhe ist
+        m_stableTime = m_dragging ? 0.f : m_stableTime + dt;
+        if (m_stableTime > 0.08f) requestDetail();
     }
 
     // Minikarte neu malen, wenn die Figur sich vom Bildmittelpunkt entfernt hat
@@ -255,24 +269,41 @@ void WorldMap::update(f64 lat, f64 lon, f32 dt) {
 }
 
 void WorldMap::requestDetail() {
-    if (!worldReady() || m_detailJob.valid() || m_zoom < 5.0) return;
+    if (!worldReady() || m_detailJob.valid() || m_zoomTarget < 5.0) return;
+    // Ansicht am Ende des Zooms vorausberechnen
+    const f64 saveZ = m_zoom, saveLat = m_cLat, saveLon = m_cLon;
+    m_zoom = m_zoomTarget;
+    if (m_anchor)
+        for (int it = 0; it < 4; ++it) {
+            f64 la, lo;
+            if (!screenToLatLon(m_anchorX, m_anchorY, la, lo)) break;
+            m_cLat += m_anchorLat - la;
+            m_cLon += wrapLon(m_anchorLon - lo);
+            clampView();
+        }
     const f64 unit = unitPx();
+    const f64 cLat = m_cLat, cLon = m_cLon, zoom = m_zoom;
+    m_zoom = saveZ; m_cLat = saveLat; m_cLon = saveLon;
     // sichtbarer Ausschnitt (+ Rand)
-    const f64 halfLat = std::min(std::asin(std::min(1.0, m_rh * 0.5 / unit)) / kDeg * 1.15, 89.0);
-    const f64 cosc = std::max(std::cos(m_cLat * kDeg), 0.02);
-    const f64 halfLon = std::min(std::asin(std::min(1.0, m_rw * 0.5 / unit)) / kDeg * 1.15 / cosc, 180.0);
-    const f64 lat0 = std::min(m_cLat + halfLat, 89.9), lat1 = std::max(m_cLat - halfLat, -89.9);
-    const f64 lon0 = m_cLon - halfLon, lon1 = m_cLon + halfLon;
+    // sichtbarer Ausschnitt mit großzügigem Rand (Verschieben bleibt scharf)
+    const f64 halfLat = std::min(std::asin(std::min(1.0, m_rh * 0.5 / unit)) / kDeg * 1.5, 89.0);
+    const f64 cosc = std::max(std::cos(cLat * kDeg), 0.02);
+    const f64 halfLon = std::min(std::asin(std::min(1.0, m_rw * 0.5 / unit)) / kDeg * 1.5 / cosc, 180.0);
+    const f64 lat0 = std::min(cLat + halfLat, 89.9), lat1 = std::max(cLat - halfLat, -89.9);
+    const f64 lon0 = cLon - halfLon, lon1 = cLon + halfLon;
+    // Kern (ohne Rand) muss abgedeckt sein
+    const f64 cl0 = std::min(cLat + halfLat / 1.5, 89.9), cl1 = std::max(cLat - halfLat / 1.5, -89.9);
+    const f64 co0 = cLon - halfLon / 1.5, co1 = cLon + halfLon / 1.5;
     // schon gut genug abgedeckt?
     if (m_det.w > 0) {
-        const bool inside = lat0 <= m_det.lat0 && lat1 >= m_det.lat1 &&
-                            wrapLon(lon0 - m_det.lon0) >= 0.0 && wrapLon(m_det.lon1 - lon1) >= 0.0 &&
-                            (lon1 - lon0) <= (m_det.lon1 - m_det.lon0);
-        if (inside && m_zoom < m_detZoom * 1.4) return;
+        const bool inside = cl0 <= m_det.lat0 && cl1 >= m_det.lat1 &&
+                            wrapLon(co0 - m_det.lon0) >= 0.0 && wrapLon(m_det.lon1 - co1) >= 0.0 &&
+                            (co1 - co0) <= (m_det.lon1 - m_det.lon0);
+        if (inside && zoom < m_detZoom * 1.3 && zoom > m_detZoom / 2.5) return;
     }
-    const u32 pw = std::min<u32>(1600, (u32)(m_rw * 1.3f)), ph = std::min<u32>(1000, (u32)(m_rh * 1.3f));
+    const u32 pw = std::min<u32>(2048, (u32)(m_rw * 1.6f)), ph = std::min<u32>(1280, (u32)(m_rh * 1.6f));
     WorldData* w = m_world;
-    m_detZoom = m_zoom;
+    m_detZoom = zoom;
     m_detailJob = std::async(std::launch::async, [=] {
         return paint(w, lat0, lon0, lat1, lon1, pw, ph, true);
     });

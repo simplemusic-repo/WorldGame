@@ -53,6 +53,7 @@ bool Window::pollEvents() {
     m_text.clear();
     m_doubleClick = false;
     m_clicked = false;
+    m_pressedButtons = 0;
 
     SDL_Event e;
     while (SDL_PollEvent(&e)) {
@@ -81,6 +82,7 @@ bool Window::pollEvents() {
                 m_text += e.text.text;
                 break;
             case SDL_MOUSEBUTTONDOWN:
+                m_pressedButtons |= 1u << e.button.button;
                 if (e.button.button == SDL_BUTTON_LEFT) {
                     m_clicked = true;
                     if (e.button.clicks >= 2) m_doubleClick = true;

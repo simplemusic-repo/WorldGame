@@ -3,6 +3,7 @@
 #include "core/Window.h"
 #include "world/WorldData.h"
 #include "terrain/DetailPatch.h"
+#include "vegetation/Rocks.h"
 
 #include <algorithm>
 #include <cmath>
@@ -46,8 +47,16 @@ void PlayerController::update(Window& win, f32 dt, WorldData& world, const World
     m_camDist += (m_camDistTarget - m_camDist) * (1.f - std::exp(-dt * 9.f));
 
     // ── Tastatur ──────────────────────────────────────────────
+    // Automatisch laufen (wie in WoW): Daumentaste der Maus oder Num-Taste
+    // schaltet ein/aus; W, S oder beide Maustasten beenden es
+    if (win.mouseButtonPressed(SDL_BUTTON_X1) || win.mouseButtonPressed(SDL_BUTTON_X2)
+        || win.keyPressed(SDL_SCANCODE_NUMLOCKCLEAR))
+        m_autoRun = !m_autoRun;
+    if (win.keyPressed(SDL_SCANCODE_W) || win.keyPressed(SDL_SCANCODE_S) || win.keyPressed(SDL_SCANCODE_UP)
+        || win.keyPressed(SDL_SCANCODE_DOWN) || (lmb && rmb))
+        m_autoRun = false;
     // beide Maustasten zusammen: vorwärts laufen (wie in WoW)
-    const bool w = win.keyDown(SDL_SCANCODE_W) || win.keyDown(SDL_SCANCODE_UP) || (lmb && rmb);
+    const bool w = win.keyDown(SDL_SCANCODE_W) || win.keyDown(SDL_SCANCODE_UP) || (lmb && rmb) || m_autoRun;
     const bool s = win.keyDown(SDL_SCANCODE_S) || win.keyDown(SDL_SCANCODE_DOWN);
     const bool a = win.keyDown(SDL_SCANCODE_A) || win.keyDown(SDL_SCANCODE_LEFT);
     const bool d = win.keyDown(SDL_SCANCODE_D) || win.keyDown(SDL_SCANCODE_RIGHT);
@@ -67,8 +76,24 @@ void PlayerController::update(Window& win, f32 dt, WorldData& world, const World
     if (len > 1.f) move /= len;
     const bool sprint = win.keyDown(SDL_SCANCODE_LSHIFT) || win.keyDown(SDL_SCANCODE_RSHIFT);
     const f32 speed = runSpeed * (sprint ? sprintScale : 1.f);
+    const glm::vec3 before = m_pos;
     m_pos += move * speed * dt;
-    m_speed = glm::length(move) * speed;
+    // Steine sind fest: zu hohe Brocken versperren den Weg (man gleitet daran
+    // entlang), niedrige Kanten steigt man hinauf
+    if (rocks) {
+        constexpr f32 kBody = 0.22f, kStep = 0.4f;
+        auto blocked = [&](const glm::vec3& p) {
+            f32 top;
+            return rocks->surfaceAt(p.x, p.z, kBody, top) && top > m_pos.y + kStep;
+        };
+        if (blocked(m_pos)) {
+            const glm::vec3 slideX(m_pos.x, m_pos.y, before.z), slideZ(before.x, m_pos.y, m_pos.z);
+            if      (!blocked(slideX)) m_pos = slideX;
+            else if (!blocked(slideZ)) m_pos = slideZ;
+            else { m_pos.x = before.x; m_pos.z = before.z; }
+        }
+    }
+    m_speed = glm::length(glm::vec2(m_pos.x - before.x, m_pos.z - before.z)) / std::max(dt, 1e-4f);
 
     // Kamera folgt beim Laufen und Drehen sanft hinter die Figur (wie in WoW);
     // 5.0 = halb so viel Nachziehen wie zuvor (2.5)
@@ -82,6 +107,10 @@ void PlayerController::update(Window& win, f32 dt, WorldData& world, const World
     m_vy -= 18.f * dt;
     m_pos.y += m_vy * dt;
     f32 g = groundY(world, origin, m_pos, ground);
+    if (rocks) {   // auf einem Stein stehen
+        f32 top;
+        if (rocks->surfaceAt(m_pos.x, m_pos.z, 0.05f, top) && top > g && top <= m_pos.y + 0.45f) g = top;
+    }
     m_groundY = g;
     // Im Wasser: Figur treibt mit dem Kopf über Wasser (vorerst statt Schwimmanimation)
     if (ground) {

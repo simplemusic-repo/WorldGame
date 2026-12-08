@@ -1,0 +1,268 @@
+#include "GnomeModel.h"
+#include "MeshBuilder.h"
+#include "core/Log.h"
+
+#include <algorithm>
+#include <cmath>
+#include <cstdio>
+#include <cstring>
+#include <vector>
+#include <glm/gtc/matrix_transform.hpp>
+
+#define STB_IMAGE_IMPLEMENTATION
+#define STBI_ONLY_JPEG
+#define STBI_ONLY_PNG
+#include <stb_image.h>
+
+namespace wg {
+
+namespace {
+
+constexpr f32 kPi = 3.14159265358979f;
+
+struct SkinVertex {
+    f32 x, y, z;
+    f32 nx, ny, nz;
+    f32 u, v;
+    u8  bone[4];
+    u8  weight[4];
+};
+static_assert(sizeof(SkinVertex) == 40, "Format von gnome.wgm");
+
+bgfx::VertexLayout& skinLayout() {
+    static bgfx::VertexLayout l;
+    static bool init = false;
+    if (!init) {
+        l.begin()
+            .add(bgfx::Attrib::Position,  3, bgfx::AttribType::Float)
+            .add(bgfx::Attrib::Normal,    3, bgfx::AttribType::Float)
+            .add(bgfx::Attrib::TexCoord0, 2, bgfx::AttribType::Float)
+            .add(bgfx::Attrib::Indices,   4, bgfx::AttribType::Uint8, false, false)
+            .add(bgfx::Attrib::Weight,    4, bgfx::AttribType::Uint8, true)
+            .end();
+        init = true;
+    }
+    return l;
+}
+
+std::vector<u8> readFile(const std::string& path) {
+    std::vector<u8> d;
+    FILE* f = std::fopen(path.c_str(), "rb");
+    if (!f) return d;
+    std::fseek(f, 0, SEEK_END);
+    const long n = std::ftell(f);
+    std::fseek(f, 0, SEEK_SET);
+    d.resize(n > 0 ? (size_t)n : 0);
+    if (!d.empty() && std::fread(d.data(), 1, d.size(), f) != d.size()) d.clear();
+    std::fclose(f);
+    return d;
+}
+
+glm::mat4 about(const glm::vec3& pivot, const glm::mat4& r) {
+    return glm::translate(glm::mat4(1.f), pivot) * r * glm::translate(glm::mat4(1.f), -pivot);
+}
+glm::mat4 rx(f32 a) { return glm::rotate(glm::mat4(1.f), a, { 1, 0, 0 }); }
+glm::mat4 ry(f32 a) { return glm::rotate(glm::mat4(1.f), a, { 0, 1, 0 }); }
+glm::mat4 rz(f32 a) { return glm::rotate(glm::mat4(1.f), a, { 0, 0, 1 }); }
+f32 approach(f32 v, f32 target, f32 rate, f32 dt) { return v + (target - v) * (1.f - std::exp(-rate * dt)); }
+
+} // namespace
+
+GnomeModel::~GnomeModel() { release(); }
+
+void GnomeModel::release() {
+    for (auto* h : { &m_vb, &m_shadowVb }) if (bgfx::isValid(*h)) { bgfx::destroy(*h); *h = BGFX_INVALID_HANDLE; }
+    for (auto* h : { &m_ib, &m_shadowIb }) if (bgfx::isValid(*h)) { bgfx::destroy(*h); *h = BGFX_INVALID_HANDLE; }
+    if (bgfx::isValid(m_tex))     { bgfx::destroy(m_tex);     m_tex = BGFX_INVALID_HANDLE; }
+    if (bgfx::isValid(m_sampler)) { bgfx::destroy(m_sampler); m_sampler = BGFX_INVALID_HANDLE; }
+}
+
+bool GnomeModel::load(const std::string& dir, const std::string& id) {
+    release();
+    const std::vector<u8> mesh = readFile(dir + "/models/" + id + ".wgm");
+    if (mesh.size() < 16 || std::memcmp(mesh.data(), "WGM2", 4) != 0) {
+        WG_LOG_WARN("Figur nicht gefunden: %s/models/%s.wgm", dir.c_str(), id.c_str());
+        return false;
+    }
+    u32 vc, ic, bc;
+    std::memcpy(&vc, mesh.data() + 4, 4);
+    std::memcpy(&ic, mesh.data() + 8, 4);
+    std::memcpy(&bc, mesh.data() + 12, 4);
+    const size_t head = 16 + (size_t)bc * 12;
+    const size_t need = head + (size_t)vc * sizeof(SkinVertex) + (size_t)ic * 2;
+    if (bc != BoneCount || mesh.size() < need) { WG_LOG_WARN("%s.wgm beschädigt", id.c_str()); return false; }
+    std::memcpy(m_pivot, mesh.data() + 16, sizeof(m_pivot));
+
+    m_vb = bgfx::createVertexBuffer(bgfx::copy(mesh.data() + head, vc * (u32)sizeof(SkinVertex)), skinLayout());
+    m_ib = bgfx::createIndexBuffer(bgfx::copy(mesh.data() + head + (size_t)vc * sizeof(SkinVertex), ic * 2));
+
+    // Ruhe-Animation je Figur
+    m_idle = IdleStyle{};
+    if (id == "gnomin") {   // lebhaft: federt leicht, neigt den Kopf, wippt mit den Armen
+        m_idle.swayFreq = 1.05f; m_idle.swayAmp = 0.035f;
+        m_idle.shiftFreq = 0.31f; m_idle.shiftAmp = 0.010f;
+        m_idle.breatheFreq = 2.3f; m_idle.breatheAmp = 0.018f;
+        m_idle.lookFreq = 0.52f; m_idle.lookAmp = 0.30f;
+        m_idle.tiltAmp = 0.09f;
+        m_idle.bounceFreq = 1.6f; m_idle.bounceAmp = 0.05f;
+        m_idle.armAmp = 0.08f;
+    } else {                // Gnom: ruhig, verlagert gemächlich das Gewicht, schaut sich um
+        m_idle.swayFreq = 0.55f; m_idle.swayAmp = 0.028f;
+        m_idle.shiftFreq = 0.19f; m_idle.shiftAmp = 0.016f;
+        m_idle.breatheFreq = 1.6f; m_idle.breatheAmp = 0.025f;
+        m_idle.lookFreq = 0.29f; m_idle.lookAmp = 0.25f;
+        m_idle.tiltAmp = 0.03f;
+        m_idle.armAmp = 0.05f;
+    }
+
+    // Farbtextur + Mipmaps (scharf und ruhig, auch wenn die Figur klein ist)
+    const std::vector<u8> jpg = readFile(dir + "/models/" + id + "_color.jpg");
+    int w = 0, h = 0, n = 0;
+    stbi_uc* px = jpg.empty() ? nullptr : stbi_load_from_memory(jpg.data(), (int)jpg.size(), &w, &h, &n, 4);
+    if (px) {
+        std::vector<u8> all(px, px + (size_t)w * h * 4);
+        std::vector<u8> level(all);
+        int lw = w, lh = h, levels = 1;
+        while (lw > 1 || lh > 1) {
+            const int nw = std::max(lw / 2, 1), nh = std::max(lh / 2, 1);
+            std::vector<u8> next((size_t)nw * nh * 4);
+            for (int y = 0; y < nh; ++y)
+                for (int x = 0; x < nw; ++x)
+                    for (int c = 0; c < 4; ++c) {
+                        const int x0 = std::min(x * 2, lw - 1), x1 = std::min(x * 2 + 1, lw - 1);
+                        const int y0 = std::min(y * 2, lh - 1), y1 = std::min(y * 2 + 1, lh - 1);
+                        const int s = level[((size_t)y0 * lw + x0) * 4 + c] + level[((size_t)y0 * lw + x1) * 4 + c]
+                                    + level[((size_t)y1 * lw + x0) * 4 + c] + level[((size_t)y1 * lw + x1) * 4 + c];
+                        next[((size_t)y * nw + x) * 4 + c] = (u8)((s + 2) / 4);
+                    }
+            all.insert(all.end(), next.begin(), next.end());
+            level.swap(next);
+            lw = nw; lh = nh; ++levels;
+        }
+        stbi_image_free(px);
+        m_tex = bgfx::createTexture2D((u16)w, (u16)h, true, 1, bgfx::TextureFormat::RGBA8,
+                                      BGFX_SAMPLER_U_CLAMP | BGFX_SAMPLER_V_CLAMP,
+                                      bgfx::copy(all.data(), (u32)all.size()));
+    } else {
+        WG_LOG_WARN("Textur der Figur fehlt: %s/models/%s_color.jpg", dir.c_str(), id.c_str());
+        const u32 grey = 0xFFB0B0B0u;
+        m_tex = bgfx::createTexture2D(1, 1, false, 1, bgfx::TextureFormat::RGBA8, 0, bgfx::copy(&grey, 4));
+    }
+    m_sampler = bgfx::createUniform("s_tex", bgfx::UniformType::Sampler);
+
+    // weicher Kreisschatten
+    MeshData md;
+    addDisc(md, glm::scale(glm::translate(glm::mat4(1.f), { 0, 0.015f, 0 }), { 0.3f, 1, 0.3f }),
+            { 0.08f, 0.10f, 0.12f }, 0.45f);
+    m_shadowVb = bgfx::createVertexBuffer(bgfx::copy(md.verts.data(), (u32)(md.verts.size() * sizeof(CharVertex))),
+                                          CharVertex::layout);
+    m_shadowIb = bgfx::createIndexBuffer(bgfx::copy(md.idx.data(), (u32)(md.idx.size() * sizeof(u16))));
+
+    for (auto& b : m_bones) b = glm::mat4(1.f);
+    WG_LOG_INFO("Figur geladen: %u Ecken, %u Dreiecke", vc, ic / 3);
+    return true;
+}
+
+void GnomeModel::update(f32 dt, f32 speed, f32 runSpeed, bool airborne) {
+    m_time += dt;
+    const f32 pace = std::clamp(speed / std::max(runSpeed, 0.1f), 0.f, 1.8f);
+    m_pace = approach(m_pace, pace, 8.f, dt);
+    m_walk = approach(m_walk, speed > 0.2f ? 1.f : 0.f, 7.f, dt);
+    m_air  = approach(m_air, airborne ? 1.f : 0.f, airborne ? 10.f : 14.f, dt);
+
+    // Schrittzyklus: längere Schritte beim Rennen
+    const f32 stride = 1.25f + 0.35f * m_pace;                 // m je Doppelschritt
+    m_phase = std::fmod(m_phase + dt * 2.f * kPi * std::max(speed, 0.f) / stride, 2.f * kPi);
+
+    const f32 t = m_time, w = m_walk * (1.f - m_air), id = (1.f - m_walk) * (1.f - m_air), a = m_air;
+    const f32 s = std::sin(m_phase), c = std::cos(m_phase);
+    const f32 amp = 0.45f + 0.30f * std::min(m_pace, 1.6f);   // Beinausschlag (rad)
+
+    // ── Beine ────────────────────────────────────────────────
+    // vorwärts schwingen = Drehung um -x; Knie beugt = Drehung um +x
+    const f32 thighL = w * amp * s + a * 0.55f;
+    const f32 thighR = -w * amp * s + a * 0.10f;
+    const f32 kneeL  = w * (0.12f + amp * 1.25f * std::max(0.f, c))  + a * 1.05f;
+    const f32 kneeR  = w * (0.12f + amp * 1.25f * std::max(0.f, -c)) + a * 0.55f;
+
+    // ── Ruhe: jede Figur auf ihre Art, nie ganz steif ─────────
+    const IdleStyle& is = m_idle;
+    const f32 breathe = std::sin(t * is.breatheFreq);
+    const f32 shift   = std::sin(t * is.shiftFreq * 2.f * kPi * 0.5f);          // Gewicht links/rechts
+    const f32 bounce  = is.bounceFreq > 0.f ? 0.5f + 0.5f * std::sin(t * is.bounceFreq * 2.f * kPi * 0.5f) : 0.f;
+    // Knie: Standbein gestreckt, das andere locker; dazu leichtes Federn
+    const f32 idleKneeL = id * (0.06f + 0.10f * std::max(0.f, -shift) + is.bounceAmp * bounce);
+    const f32 idleKneeR = id * (0.06f + 0.10f * std::max(0.f,  shift) + is.bounceAmp * bounce);
+
+    // ── Arme: gegengleich zu den Beinen, näher am Körper ─────
+    const f32 armSwing = w * amp * 0.85f;
+    const f32 armIdle = id * is.armAmp * std::sin(t * is.swayFreq * 0.9f + 1.3f);
+    const f32 uaL = -armSwing * s + armIdle + id * 0.03f * breathe - a * 0.5f;
+    const f32 uaR =  armSwing * s - armIdle * 0.8f + id * 0.03f * breathe - a * 0.5f;
+    const f32 adduct = 0.22f * (1.f - a) - a * 0.35f + id * 0.03f * breathe;     // beim Atmen heben sich die Arme minimal
+    const f32 elbow = 0.25f + w * (0.25f + 0.25f * std::min(m_pace, 1.f)) + a * 0.5f + id * 0.06f * (0.5f + 0.5f * std::sin(t * 0.8f));
+
+    // ── Körper ───────────────────────────────────────────────
+    const f32 bob   = w * 0.028f * (std::abs(c) - 0.5f) * (0.7f + 0.5f * std::min(m_pace, 1.4f))
+                    + id * (0.004f * breathe - 0.012f * is.bounceAmp * 10.f * bounce * 0.1f - 0.006f) - a * 0.02f;
+    const f32 lean  = w * (0.06f + 0.09f * std::min(m_pace, 1.6f)) + a * 0.12f;
+    const f32 twist = w * 0.14f * amp * s + id * 0.05f * std::sin(t * is.swayFreq * 0.6f);
+    const f32 sway  = id * (is.swayAmp * std::sin(t * is.swayFreq) + is.swayAmp * 0.8f * shift) + w * 0.035f * s;
+    const f32 shiftX = id * is.shiftAmp * shift;                                   // Hüfte wandert zum Standbein
+    const f32 lookY = id * is.lookAmp * (std::sin(t * is.lookFreq) * 0.8f + 0.35f * std::sin(t * is.lookFreq * 2.7f + 1.f));
+    const f32 lookX = id * 0.05f * std::sin(t * 0.53f) - w * lean * 0.6f - a * 0.1f;
+    const f32 tilt  = id * is.tiltAmp * std::sin(t * is.lookFreq * 1.7f + 0.6f);
+
+    using glm::mat4;
+    const glm::vec3* pv = m_pivot;
+    const mat4 pelvis = glm::translate(mat4(1.f), { shiftX, bob, 0.f })
+                      * about(pv[Pelvis], ry(twist) * rz(sway));
+    const mat4 spine  = pelvis * about(pv[Spine], rx(lean + id * is.breatheAmp * breathe) * ry(-twist * 1.6f) * rz(-sway * 1.5f));
+    const mat4 head   = spine * about(pv[Head], ry(lookY) * rx(lookX) * rz(tilt - sway * 0.5f));
+    const mat4 tL = pelvis * about(pv[ThighL], rz(-sway) * rx(-thighL - idleKneeL * 0.5f));
+    const mat4 tR = pelvis * about(pv[ThighR], rz(-sway) * rx(-thighR - idleKneeR * 0.5f));
+    const mat4 uL = spine * about(pv[UpperArmL], rx(uaL) * rz(-adduct));
+    const mat4 uR = spine * about(pv[UpperArmR], rx(uaR) * rz(adduct));
+
+    m_bones[Pelvis]    = pelvis;
+    m_bones[Spine]     = spine;
+    m_bones[Head]      = head;
+    m_bones[ThighL]    = tL;
+    m_bones[ShinL]     = tL * about(pv[ShinL], rx(kneeL + idleKneeL));
+    m_bones[ThighR]    = tR;
+    m_bones[ShinR]     = tR * about(pv[ShinR], rx(kneeR + idleKneeR));
+    m_bones[UpperArmL] = uL;
+    m_bones[ForeArmL]  = uL * about(pv[ForeArmL], rx(-elbow));
+    m_bones[UpperArmR] = uR;
+    m_bones[ForeArmR]  = uR * about(pv[ForeArmR], rx(-elbow));
+}
+
+void GnomeModel::draw(bgfx::ViewId view, bgfx::ProgramHandle skinProgram, bgfx::ProgramHandle shadowProgram,
+                      const glm::mat4& world, f32 groundY) {
+    if (!valid()) return;
+    // Schatten liegt auf dem Boden; je höher die Figur, desto kleiner
+    if (bgfx::isValid(shadowProgram)) {
+        const f32 hgt = std::max(world[3][1] - groundY, 0.f);
+        const f32 shrink = 1.f - std::min(hgt / 3.f, 1.f) * 0.55f;
+        const glm::mat4 sh = glm::scale(glm::translate(glm::mat4(1.f), { world[3][0], groundY, world[3][2] }),
+                                        { shrink, 1.f, shrink });
+        bgfx::setTransform(&sh[0][0]);
+        bgfx::setVertexBuffer(0, m_shadowVb);
+        bgfx::setIndexBuffer(m_shadowIb);
+        bgfx::setState(BGFX_STATE_WRITE_RGB | BGFX_STATE_DEPTH_TEST_LESS | BGFX_STATE_BLEND_ALPHA);
+        bgfx::submit(view, shadowProgram);
+    }
+    if (!bgfx::isValid(skinProgram)) return;
+    const glm::mat4 base = world * glm::scale(glm::mat4(1.f), glm::vec3(height));
+    glm::mat4 mtx[BoneCount];
+    for (int i = 0; i < BoneCount; ++i) mtx[i] = base * m_bones[i];
+    bgfx::setTransform(&mtx[0][0][0], BoneCount);
+    bgfx::setVertexBuffer(0, m_vb);
+    bgfx::setIndexBuffer(m_ib);
+    bgfx::setTexture(0, m_sampler, m_tex);
+    bgfx::setState(BGFX_STATE_WRITE_RGB | BGFX_STATE_WRITE_A | BGFX_STATE_WRITE_Z
+                   | BGFX_STATE_DEPTH_TEST_LESS | BGFX_STATE_MSAA);
+    bgfx::submit(view, skinProgram);
+}
+
+} // namespace wg

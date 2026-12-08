@@ -56,6 +56,8 @@ public:
     void mousePosPixels(f32& x, f32& y) const;
     [[nodiscard]] bool leftClicked() const { return m_clicked; }
     [[nodiscard]] bool doubleClicked() const { return m_doubleClick; }
+    // Maustaste in diesem Frame gedrückt (SDL_BUTTON_LEFT … SDL_BUTTON_X2 = Daumentasten)
+    [[nodiscard]] bool mouseButtonPressed(int button) const { return (m_pressedButtons >> button) & 1u; }
     // Eingetippte Zeichen in diesem Frame (unabhängig von der Tastaturbelegung)
     [[nodiscard]] bool typed(char c) const { return m_text.find(c) != std::string::npos; }
     void requestClose() { m_shouldClose = true; }
@@ -79,6 +81,7 @@ private:
     std::string m_text;
     bool m_doubleClick = false;
     bool m_clicked = false;
+    u32  m_pressedButtons = 0;
 };
 
 } // namespace wg
