@@ -52,7 +52,9 @@ jobs:
   # ─────────────────────────────────────────────
   build-macos:
     name: macOS (Metal)
-    runs-on: macos-latest
+    # Intel-Runner: Apple-Silicon-Runner haben oft lange Warteschlangen.
+    # Gebaut wird trotzdem Universal (arm64 + x86_64), siehe CMakePresets.json
+    runs-on: macos-15-intel
     steps:
       - uses: actions/checkout@v4
 
