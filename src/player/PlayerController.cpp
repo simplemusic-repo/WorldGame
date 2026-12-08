@@ -74,7 +74,7 @@ void PlayerController::update(Window& win, f32 dt, WorldData& world, const World
     m_camYaw = wrapAngle(m_camYaw);
 
     // ── Springen + Boden ──────────────────────────────────────
-    if (m_grounded && win.keyPressed(SDL_SCANCODE_SPACE)) { m_vy = 5.5f; m_grounded = false; }
+    if (m_grounded && win.keyPressed(SDL_SCANCODE_SPACE)) { m_vy = 8.0f; m_grounded = false; }   // ~1,8 m hoch
     m_vy -= 18.f * dt;
     m_pos.y += m_vy * dt;
     const f32 g = groundY(world, origin, m_pos, ground);
