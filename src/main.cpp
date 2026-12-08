@@ -5,6 +5,7 @@
 #include "renderer/Shaders.h"
 #include "renderer/Frustum.h"
 #include "core/GraphicsSettings.h"
+#include "vegetation/Trees.h"
 #include <memory>
 #include <cstring>
 #include "renderer/Texture.h"
@@ -178,6 +179,7 @@ int main(int /*argc*/, char** /*argv*/) {
     wg::UiRenderer  ui;
     wg::WorldMap    worldMap;     // Minikarte + Weltkarte (M)
     wg::RockField   rocks;        // Steine und Felsbrocken
+    wg::TreeField   trees;        // Bäume, Sträucher, Tafelberge
     wg::Clouds      clouds;       // zarte Wolken
     wg::GrassVertex::initLayout();
     wg::WaterVertex::initLayout();
@@ -187,6 +189,9 @@ int main(int /*argc*/, char** /*argv*/) {
     bgfx::ProgramHandle grassProgram = wg::createGrassProgram();
     bgfx::ProgramHandle waterProgram = wg::createWaterProgram();
     bgfx::ProgramHandle rockProgram  = wg::createRockProgram();
+    bgfx::ProgramHandle treeProgram  = wg::createTreeProgram();
+    bgfx::ProgramHandle shadowTreeProgram = wg::createShadowTreeProgram();
+    auto u_treeLod   = bgfx::createUniform("u_treeLod",   bgfx::UniformType::Vec4);
     bgfx::ProgramHandle cloudProgram = wg::createCloudProgram();
     auto u_time      = bgfx::createUniform("u_time",      bgfx::UniformType::Vec4);
     auto u_grassFade = bgfx::createUniform("u_grassFade", bgfx::UniformType::Vec4);
@@ -200,6 +205,7 @@ int main(int /*argc*/, char** /*argv*/) {
     wg::PlayerController player;
     player.ground = &detail;
     player.rocks  = &rocks;
+    player.trees  = &trees;
     bool flying = false;          // F: freier Flug zum Erkunden
     bool showStats = false;       // F3: bgfx-Statistik
     bool playerPlaced = false;
@@ -243,7 +249,7 @@ int main(int /*argc*/, char** /*argv*/) {
     // Schattenkarte (Tiefe mit Hardware-Vergleich)
     // Größe nach den Grafikeinstellungen; „Aus“ = winzige Karte, Durchgang entfällt
     u16 kShadowSize = 2048;
-    constexpr f32 kShadowHalf = 40.f;   // Schatten im Umkreis von ~40 m um die Figur
+    f32 kShadowHalf = 40.f;   // Schatten im Umkreis um die Figur (je nach Einstellung 40–70 m)
     bgfx::TextureHandle shadowTex = BGFX_INVALID_HANDLE;
     bgfx::FrameBufferHandle shadowFb = BGFX_INVALID_HANDLE;
     bool shadowsOk = false;
@@ -288,6 +294,22 @@ int main(int /*argc*/, char** /*argv*/) {
     auto s_foamTex = bgfx::createUniform("s_foamTex", bgfx::UniformType::Sampler);
     bgfx::TextureHandle foamTex = wg::loadTextureMipmapped(assets + "/textures/foam.png");
     wg::setStageTexture(11, s_foamTex, foamTex);
+    // Rinde (Fotos des Nutzers, weich und verwaschen aufbereitet): grau, moosig, braun
+    auto s_barkGrey  = bgfx::createUniform("s_barkGrey",  bgfx::UniformType::Sampler);
+    auto s_barkMoss  = bgfx::createUniform("s_barkMoss",  bgfx::UniformType::Sampler);
+    auto s_barkBrown = bgfx::createUniform("s_barkBrown", bgfx::UniformType::Sampler);
+    bgfx::TextureHandle barkGreyTex  = wg::loadTextureMipmapped(assets + "/textures/bark_grey.jpg");
+    bgfx::TextureHandle barkMossTex  = wg::loadTextureMipmapped(assets + "/textures/bark_moss.jpg");
+    bgfx::TextureHandle barkBrownTex = wg::loadTextureMipmapped(assets + "/textures/bark_brown.jpg");
+    wg::setStageTexture(12, s_barkGrey, barkGreyTex);
+    wg::setStageTexture(13, s_barkMoss, barkMossTex);
+    wg::setStageTexture(14, s_barkBrown, barkBrownTex);
+    auto s_barkLight = bgfx::createUniform("s_barkLight", bgfx::UniformType::Sampler);
+    bgfx::TextureHandle barkLightTex = wg::loadTextureMipmapped(assets + "/textures/bark_light.jpg");
+    wg::setStageTexture(15, s_barkLight, barkLightTex);
+    auto s_forestTex = bgfx::createUniform("s_forestTex", bgfx::UniformType::Sampler);
+    bgfx::TextureHandle forestTex = wg::loadTextureMipmapped(assets + "/textures/forest_floor.jpg");
+    wg::setForestFloorTexture(s_forestTex, forestTex);
     auto s_waterTex = bgfx::createUniform("s_waterTex", bgfx::UniformType::Sampler);
     bgfx::TextureHandle waterTex = wg::loadTextureMipmapped(assets + "/textures/water.jpg");
     wg::setWaterTexture(s_waterTex, waterTex);
@@ -310,6 +332,7 @@ int main(int /*argc*/, char** /*argv*/) {
         detail.release();
         grass.release();
         rocks.release();
+        trees.release();
         worldMap.resetMinimap();
         detail.update({ 0.f, 0.f, 0.f }, world, origin);   // feinen Boden gleich bauen
         player.place({ 0.f, standY(0.f, 0.f), 0.f }, player.heading());
@@ -501,6 +524,7 @@ int main(int /*argc*/, char** /*argv*/) {
             detail.update(player.position(), world, origin);
             grass.update(player.position(), world, origin);
             rocks.update(player.position(), world, origin);
+            trees.update(player.position(), world, origin);
             if (control) player.update(window, dt, world, origin);
             const f32 moving = control ? player.speed() : 0.f;
             gnome.update(dt, moving, player.airborne());
@@ -601,6 +625,7 @@ int main(int /*argc*/, char** /*argv*/) {
             const glm::vec3 L = dayNight.lightDir;
             const glm::vec3 upv = std::abs(L.y) > 0.99f ? glm::vec3(0, 0, 1) : glm::vec3(0, 1, 0);
             // Mitte auf das Texelraster einrasten → Schatten flimmern nicht beim Laufen
+            kShadowHalf = gfx.shadows >= 4 ? 70.f : gfx.shadows == 3 ? 55.f : 40.f;
             const f32 texel = 2.f * kShadowHalf / kShadowSize;
             glm::mat4 lv = glm::lookAt(pp - L * 200.f, pp, upv);
             glm::vec4 c = lv * glm::vec4(pp, 1.f);
@@ -617,7 +642,9 @@ int main(int /*argc*/, char** /*argv*/) {
             const glm::mat4 shadowMtx = crop * lp * lv;
             bgfx::setUniform(u_shadowMtx, &shadowMtx[0][0]);
             const float spar[4] = { shadowAmount, 1.f / kShadowSize, pp.x, pp.z };
-            const float srng[4] = { kShadowHalf * 0.7f, kShadowHalf * 0.95f, 0.f, 0.f };
+            // Schattenqualität: Niedrig = einfach, Mittel/Hoch = gut, Sehr hoch = sehr gut; Reichweite wächst mit
+            const float srng[4] = { kShadowHalf * 0.7f, kShadowHalf * 0.95f,
+                                    gfx.shadows <= 1 ? 0.f : gfx.shadows >= 4 ? 2.f : 1.f, 0.f };
             bgfx::setUniform(u_shadowParams, spar);
             bgfx::setUniform(u_shadowRange, srng);
             if (shadowsOk) {
@@ -634,6 +661,11 @@ int main(int /*argc*/, char** /*argv*/) {
                     bgfx::setUniform(u_rockFade, rf);
                     if (hero.valid()) hero.drawDepth(VIEW_SHADOW, shadowSkinProgram, player.worldMatrix());
                     rocks.draw(VIEW_SHADOW, shadowRockProgram, false);
+                    {
+                        const float tl[4] = { 0.f, wg::TreeField::nearEnd(), 1200.f, 0.f };
+                        bgfx::setUniform(u_treeLod, tl);
+                        if (bgfx::isValid(shadowTreeProgram)) trees.drawShadow(VIEW_SHADOW, shadowTreeProgram, pp, kShadowHalf * 1.4f);
+                    }
                     wg::enableShadowBinding(true);
                 }
             }
@@ -682,6 +714,15 @@ int main(int /*argc*/, char** /*argv*/) {
                 bgfx::setUniform(u_rockFade, rf);
                 if (bgfx::isValid(grassProgram)) grass.draw(VIEW_NEAR, grassProgram);
                 if (bgfx::isValid(rockProgram))  rocks.draw(VIEW_NEAR, rockProgram);
+                if (bgfx::isValid(treeProgram)) {   // Bäume: nah fein, fern schlicht (gegenläufig überblendet)
+                    const f32 farEnd = wg::TreeField::kFarRadius * wg::TreeField::kFarChunk - 40.f;
+                    const float tn[4] = { 0.f, wg::TreeField::nearEnd(), farEnd, 0.f };
+                    bgfx::setUniform(u_treeLod, tn);
+                    trees.draw(VIEW_NEAR, treeProgram, false);
+                    const float tf[4] = { 1.f, wg::TreeField::nearEnd(), farEnd, 0.f };
+                    bgfx::setUniform(u_treeLod, tf);
+                    trees.draw(VIEW_NEAR, treeProgram, true);
+                }
                 if (hero.valid())
                     hero.draw(VIEW_NEAR, skinProgram, charProgram, player.worldMatrix(), player.floorY());
                 else if (bgfx::isValid(charProgram))
@@ -784,9 +825,10 @@ int main(int /*argc*/, char** /*argv*/) {
     menu.shutdown();
     ui.shutdown();
     if (bgfx::isValid(grassProgram)) bgfx::destroy(grassProgram);
-    for (auto p : { waterProgram, rockProgram, cloudProgram })
+    trees.release();
+    for (auto p : { waterProgram, rockProgram, cloudProgram, treeProgram, shadowTreeProgram })
         if (bgfx::isValid(p)) bgfx::destroy(p);
-    for (auto u : { u_time, u_grassFade, u_player, u_rockFade, u_cloud })
+    for (auto u : { u_time, u_grassFade, u_player, u_rockFade, u_cloud, u_treeLod })
         bgfx::destroy(u);
     if (bgfx::isValid(terrainProgram)) bgfx::destroy(terrainProgram);
     if (bgfx::isValid(charProgram))    bgfx::destroy(charProgram);
@@ -797,9 +839,9 @@ int main(int /*argc*/, char** /*argv*/) {
     for (auto u : { u_skyZenith, u_sunDir, u_moonDir, u_skyParams, u_shadowMtx, u_shadowParams, u_shadowRange, s_shadowMap })
         bgfx::destroy(u);
     bgfx::destroy(skyVb);
-    for (auto u : { s_rockTex, s_mountainTex, s_grassTex, s_waterTex, u_skyPole, s_moonTex, s_starTex, u_geo, s_depthTex, s_macroTex, s_screeTex, s_slabTex, s_gravelTex, s_foamTex }) bgfx::destroy(u);
+    for (auto u : { s_rockTex, s_mountainTex, s_grassTex, s_waterTex, u_skyPole, s_moonTex, s_starTex, u_geo, s_depthTex, s_macroTex, s_screeTex, s_slabTex, s_gravelTex, s_foamTex, s_barkGrey, s_barkMoss, s_barkBrown, s_barkLight }) bgfx::destroy(u);
     if (bgfx::isValid(depthTex)) bgfx::destroy(depthTex);
-    for (auto t : { rockTex, mountainTex, grassTex, waterTex, moonTex, starTex, macroTex, screeTex, slabTex, gravelTex, foamTex }) if (bgfx::isValid(t)) bgfx::destroy(t);
+    for (auto t : { rockTex, mountainTex, grassTex, waterTex, moonTex, starTex, macroTex, screeTex, slabTex, gravelTex, foamTex, barkGreyTex, barkMossTex, barkBrownTex, barkLightTex }) if (bgfx::isValid(t)) bgfx::destroy(t);
     if (bgfx::isValid(shadowFb)) bgfx::destroy(shadowFb);   // zerstört auch die Schattentextur
     renderer.shutdown();
     window.shutdown();

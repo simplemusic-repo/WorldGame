@@ -24,6 +24,7 @@ class Window;
 class DetailPatch;
 class Camera;
 class RockField;
+class TreeField;
 class WorldData;
 
 class PlayerController {
@@ -48,7 +49,8 @@ public:
     [[nodiscard]] bool swimming() const { return m_swimming; }
 
     const DetailPatch* ground = nullptr;   // feiner Boden (falls vorhanden)
-    const RockField*   rocks  = nullptr;   // Steine: fest, man kann draufspringen
+    const RockField*   rocks  = nullptr;
+    const TreeField*   trees  = nullptr;   // Stämme und Tafelberge sind fest   // Steine: fest, man kann draufspringen
 
     f32 runSpeed    = 6.0f;    // m/s (normales Laufen)
     f32 walkSpeed   = 2.2f;    // m/s (Gehen, mit „/“ umschalten)

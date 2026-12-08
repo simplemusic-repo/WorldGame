@@ -25,6 +25,9 @@ void setMacroTexture(bgfx::UniformHandle sampler, bgfx::TextureHandle tex);
 // Geröll-Textur (Stufe 8), wird mit bindShadowMap() gebunden
 void setScreeTexture(bgfx::UniformHandle sampler, bgfx::TextureHandle tex);
 // weitere Textur auf einer festen Stufe (Berge: 9 = Felsplatten, 10 = Kies), mit bindShadowMap() gebunden
+// Waldboden (Nadelstreu) auf Stufe 12 – nur für das feine Bodennetz (dort keine Rinde)
+void setForestFloorTexture(bgfx::UniformHandle sampler, bgfx::TextureHandle tex);
+void bindForestFloor();
 void setStageTexture(uint8_t stage, bgfx::UniformHandle sampler, bgfx::TextureHandle tex);
 void setWaterTexture(bgfx::UniformHandle sampler, bgfx::TextureHandle tex);
 void bindWaterTexture();
@@ -44,6 +47,8 @@ bgfx::ProgramHandle createSkinProgram();
 bgfx::ProgramHandle createTextProgram();
 bgfx::ProgramHandle createSkyProgram();         // Himmel, Sonne, Mond, Sterne
 bgfx::ProgramHandle createShadowSkinProgram();  // Schattenkarte: Figur
+bgfx::ProgramHandle createTreeProgram();        // Bäume, Sträucher, Tafelberge
+bgfx::ProgramHandle createShadowTreeProgram();  // Schattenkarte: Bäume
 bgfx::ProgramHandle createShadowRockProgram();  // Schattenkarte: Steine    // Schrift (Abstandsfeld)    // Figur mit Skelett und Textur
 
 } // namespace wg

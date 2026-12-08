@@ -84,6 +84,12 @@ bool WorldData::load(const std::string& path) {
                 if (ZSTD_isError(vr) || vr != m_veg.size()) { m_veg.clear(); continue; }
                 m_info.vegW = w; m_info.vegH = hh;
             }
+            if (std::memcmp(ent, "TREE", 4) == 0 && (u64)off + size <= m_file.size()) {   // echte Wälder
+                m_trees.resize((size_t)w * hh);
+                size_t tr = ZSTD_decompress(m_trees.data(), m_trees.size(), h + off, size);
+                if (ZSTD_isError(tr) || tr != m_trees.size()) { m_trees.clear(); continue; }
+                m_treesW = w; m_treesH = hh;
+            }
             if (std::memcmp(ent, "DPTH", 4) == 0 && (u64)off + size <= m_file.size()) {   // Meerestiefe
                 m_depth.resize((size_t)w * hh);
                 size_t dr = ZSTD_decompress(m_depth.data(), m_depth.size(), h + off, size);
@@ -94,6 +100,7 @@ bool WorldData::load(const std::string& path) {
     }
     WG_LOG_INFO("Vegetation: %s", m_veg.empty() ? "nicht vorhanden (Klima-Farben)" : "vorhanden");
     WG_LOG_INFO("Meerestiefe: %s", m_depth.empty() ? "nicht vorhanden" : "vorhanden");
+    WG_LOG_INFO("Wälder: %s", m_trees.empty() ? "nicht vorhanden (nach Vegetation)" : "vorhanden");
 
     m_codeToMeters.clear();
     for (const auto& s : kSegments)
@@ -240,6 +247,30 @@ Vegetation WorldData::vegetationCell(i64 row, i64 col) const {
     row = std::clamp<i64>(row, 0, H - 1);
     col = ((col % W) + W) % W;
     return (Vegetation)m_veg[(size_t)row * W + (size_t)col];
+}
+
+bool WorldData::treeCover(f64 lat, f64 lon, f32& cover, f32& needle) const {
+    if (m_trees.empty()) return false;
+    // weich (bilinear) zwischen den Zellmitten
+    const f64 deg = 180.0 / m_treesH;
+    const f64 fr = (90.0 - lat) / deg - 0.5, fc = (lon + 180.0) / deg - 0.5;
+    const i64 r0 = (i64)std::floor(fr), c0 = (i64)std::floor(fc);
+    const f32 v = (f32)(fr - r0), u = (f32)(fc - c0);
+    f32 cv = 0.f, nd = 0.f, wsum = 0.f;
+    for (int dr = 0; dr <= 1; ++dr)
+        for (int dc = 0; dc <= 1; ++dc) {
+            const i64 r = std::clamp<i64>(r0 + dr, 0, (i64)m_treesH - 1);
+            i64 c = (c0 + dc) % (i64)m_treesW; if (c < 0) c += m_treesW;
+            const u8 b = m_trees[(size_t)r * m_treesW + (size_t)c];
+            const f32 wgt = (dr ? v : 1.f - v) * (dc ? u : 1.f - u);
+            const f32 cc = (f32)(b >> 4) / 15.f;
+            cv += cc * wgt;
+            nd += (f32)(b & 15) / 15.f * cc * wgt;   // nach Bedeckung gewichtet
+            wsum += cc * wgt;
+        }
+    cover = cv;
+    needle = wsum > 1e-4f ? nd / wsum : 0.f;
+    return true;
 }
 
 f32 WorldData::oceanDepth(i64 row, i64 col) const {

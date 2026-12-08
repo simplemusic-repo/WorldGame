@@ -3,6 +3,7 @@
 #include <chrono>
 #include <future>
 #include "world/WorldData.h"
+#include "vegetation/Trees.h"
 
 #include <algorithm>
 #include <cmath>
@@ -250,6 +251,11 @@ DetailPatch::Built DetailPatch::compute(glm::vec2 c, WorldData& world, const Wor
             v.x = x; v.y = h[k]; v.z = z;
             v.heightM = hm;
             v.latDeg  = (f32)lat;
+            {   // Waldboden: wo nah Bäume dicht stehen (gleiche Rechnung wie die Bäume)
+                f32 nd = 0.f;
+                v.forest = forestFloorAt(world, lat, lon, x, z, &nd) * fadeWeight(x, z);
+                v.needle = nd;
+            }
             // Farbe wie das grobe Gelände, mit leichten natürlichen Farbtupfern
             // zum Rand hin genau wie das grobe Gelände (keine sichtbare Kante)
             const glm::vec3 base = terrainColorAt(world, lat, lon);
@@ -402,6 +408,7 @@ void DetailPatch::draw(bgfx::ViewId view, bgfx::ProgramHandle program) const {
     bgfx::setState(BGFX_STATE_WRITE_RGB | BGFX_STATE_WRITE_A | BGFX_STATE_WRITE_Z
                    | BGFX_STATE_DEPTH_TEST_LESS | BGFX_STATE_MSAA);
     bindShadowMap();
+    bindForestFloor();
     bgfx::submit(view, program);
 }
 

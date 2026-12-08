@@ -53,7 +53,7 @@ vec3 wg_wash(vec3 c, float amount)
 SAMPLER2DSHADOW(s_shadowMap, 4);
 uniform mat4 u_shadowMtx;
 uniform vec4 u_shadowParams;   // x = Stärke 0..1, y = Texelgröße, zw = Mitte (x,z) des Schattenbereichs
-uniform vec4 u_shadowRange;    // x = Radius, ab dem ausgeblendet wird, y = Radius ganz aus
+uniform vec4 u_shadowRange;    // x = Radius, ab dem ausgeblendet wird, y = Radius ganz aus, z = Filter (0 einfach, 1 gut, 2 sehr gut)
 
 float wg_shadow(vec3 wp)
 {
@@ -63,12 +63,28 @@ float wg_shadow(vec3 wp)
     if (c.x <= 0.0 || c.x >= 1.0 || c.y <= 0.0 || c.y >= 1.0 || c.z >= 1.0) return 1.0;
     float t = u_shadowParams.y;
     float z = c.z - 0.0015;
-    // weiche Kante: 3×3 Proben (jede mit Hardware-Vergleich + Filter)
     float s = 0.0;
-    for (int y = -1; y <= 1; y++)
-        for (int x = -1; x <= 1; x++)
-            s += shadow2D(s_shadowMap, vec3(c.xy + vec2(float(x), float(y)) * t * 1.5, z));
-    s /= 9.0;
+    if (u_shadowRange.z < 0.5)        // einfach: eine Probe (Hardware filtert die Kante)
+        s = shadow2D(s_shadowMap, vec3(c.xy, z));
+    else if (u_shadowRange.z < 1.5)   // gut: 3×3 Proben
+    {
+        for (int y = -1; y <= 1; y++)
+            for (int x = -1; x <= 1; x++)
+                s += shadow2D(s_shadowMap, vec3(c.xy + vec2(float(x), float(y)) * t * 1.5, z));
+        s /= 9.0;
+    }
+    else                              // sehr gut: 16 gedrehte Proben, sehr weiche Kanten
+    {
+        float a0 = fract(sin(dot(wp.xz, vec2(12.9898, 78.233))) * 43758.5453) * 6.2831;
+        for (int i = 0; i < 16; i++)
+        {
+            float fi = float(i);
+            float r  = sqrt((fi + 0.5) / 16.0) * 2.6;
+            float a  = a0 + fi * 2.39996;
+            s += shadow2D(s_shadowMap, vec3(c.xy + vec2(cos(a), sin(a)) * r * t, z));
+        }
+        s /= 16.0;
+    }
     float d    = length(wp.xz - u_shadowParams.zw);
     float fade = 1.0 - smoothstep(u_shadowRange.x, u_shadowRange.y, d);
     return mix(1.0, s, u_shadowParams.x * fade);

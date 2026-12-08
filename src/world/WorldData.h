@@ -60,6 +60,9 @@ public:
     // Meerestiefe an einer Zelle (m, 0 = kein Meer / keine Daten)
     [[nodiscard]] f32 oceanDepth(i64 row, i64 col) const;
     [[nodiscard]] bool hasOceanDepth() const { return !m_depth.empty(); }
+    // echte Wälder (falls in der Welt-Datei): Bedeckung 0…1 und Anteil Nadelbäume 0…1
+    bool treeCover(f64 lat, f64 lon, f32& cover, f32& needle) const;
+    [[nodiscard]] bool hasTrees() const { return !m_trees.empty(); }
     // Rohdaten der Meerestiefe (für eine Textur im Wasser-Shader)
     [[nodiscard]] const std::vector<u8>& oceanDepthRaw() const { return m_depth; }
     [[nodiscard]] u32 oceanDepthW() const { return m_depthW; }
@@ -109,6 +112,8 @@ private:
     std::vector<u8>  m_veg;
     std::vector<u8>  m_depth;   // Meerestiefe (Wurzel-Code)
     u32 m_depthW = 0, m_depthH = 0;
+    std::vector<u8>  m_trees;   // echte Wälder (Bedeckung, Nadelanteil)
+    u32 m_treesW = 0, m_treesH = 0;
     std::vector<i16> m_codeToMeters;
     ChunkPtr         m_oceanChunk;
 

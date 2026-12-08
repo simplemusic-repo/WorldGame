@@ -4,6 +4,7 @@
 #include "world/WorldData.h"
 #include "terrain/DetailPatch.h"
 #include "vegetation/Rocks.h"
+#include "vegetation/Trees.h"
 #include <cstdlib>
 #include <cstring>
 
@@ -105,6 +106,10 @@ void PlayerController::update(Window& win, f32 dt, WorldData& world, const World
             else if (!blocked(slideZ)) m_pos = slideZ;
             else { m_pos.x = before.x; m_pos.z = before.z; }
         }
+    }
+    if (trees) {   // nicht durch Stämme und Felswände laufen: sanft daran entlang schieben
+        glm::vec2 push;
+        for (int k = 0; k < 2 && trees->blocked(m_pos.x, m_pos.z, 0.22f, &push); ++k) { m_pos.x += push.x; m_pos.z += push.y; }
     }
     const glm::vec3 vel = (m_pos - before) / std::max(dt, 1e-4f);
     m_speed     = glm::length(glm::vec2(vel.x, vel.z));

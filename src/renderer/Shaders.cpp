@@ -27,6 +27,9 @@
 #include "fs_sky.sc.bin.h"
 #include "fs_shadow_rock.sc.bin.h"
 #include "fs_shadow_skin.sc.bin.h"
+#include "vs_tree.sc.bin.h"
+#include "fs_tree.sc.bin.h"
+#include "fs_shadow_tree.sc.bin.h"
 
 #if WG_MACOS
     #define WG_SHADER(name) name##_mtl
@@ -82,6 +85,12 @@ void setStageTexture(uint8_t stage, bgfx::UniformHandle sampler, bgfx::TextureHa
         g_stageInit = true;
     }
     if (stage < 16) { g_stageSampler[stage] = sampler; g_stageTex[stage] = tex; }
+}
+bgfx::UniformHandle g_forestSampler = BGFX_INVALID_HANDLE;
+bgfx::TextureHandle g_forestTex = BGFX_INVALID_HANDLE;
+void setForestFloorTexture(bgfx::UniformHandle sampler, bgfx::TextureHandle tex) { g_forestSampler = sampler; g_forestTex = tex; }
+void bindForestFloor() {
+    if (bgfx::isValid(g_forestSampler) && bgfx::isValid(g_forestTex)) bgfx::setTexture(12, g_forestSampler, g_forestTex);
 }
 void bindShadowMap() {
     bindWaterTexture();
@@ -178,6 +187,17 @@ bgfx::ProgramHandle createSkyProgram() {
 bgfx::ProgramHandle createShadowSkinProgram() {
     bgfx::ShaderHandle vs = make(WG_SHADER(vs_skin), sizeof(WG_SHADER(vs_skin)), "vs_skin");
     bgfx::ShaderHandle fs = make(WG_SHADER(fs_shadow_skin), sizeof(WG_SHADER(fs_shadow_skin)), "fs_shadow_skin");
+    return bgfx::createProgram(vs, fs, true);
+}
+
+bgfx::ProgramHandle createTreeProgram() {
+    bgfx::ShaderHandle vs = make(WG_SHADER(vs_tree), sizeof(WG_SHADER(vs_tree)), "vs_tree");
+    bgfx::ShaderHandle fs = make(WG_SHADER(fs_tree), sizeof(WG_SHADER(fs_tree)), "fs_tree");
+    return bgfx::createProgram(vs, fs, true);
+}
+bgfx::ProgramHandle createShadowTreeProgram() {
+    bgfx::ShaderHandle vs = make(WG_SHADER(vs_tree), sizeof(WG_SHADER(vs_tree)), "vs_tree");
+    bgfx::ShaderHandle fs = make(WG_SHADER(fs_shadow_tree), sizeof(WG_SHADER(fs_shadow_tree)), "fs_shadow_tree");
     return bgfx::createProgram(vs, fs, true);
 }
 

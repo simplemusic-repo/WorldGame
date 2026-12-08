@@ -1,0 +1,71 @@
+#pragma once
+#include "core/Types.h"
+#include "terrain/TerrainTile.h"
+#include "vegetation/Rocks.h"   // RockVertex (gleiches Ecken-Format)
+
+#include <bgfx/bgfx.h>
+#include <glm/glm.hpp>
+#include <unordered_map>
+#include <vector>
+
+// ─────────────────────────────────────────────────────────────
+//  Trees.h  –  Bäume und Sträucher im BotW-Stil
+//
+//  Laubbäume (dick/dünn, Birken), Nadelbäume (einfache gestufte
+//  Kegel), Schirmbäume in der Savanne und bunte Sträucher. Kronen aus
+//  weichen „Wattebäuschen“, im Wind wiegend. Welche Art wo wächst,
+//  hängt von Vegetation, Breitengrad und Höhe ab; Wälder, Haine und
+//  einzelne Bäume entstehen aus großflächigem Rauschen.
+//
+//  Zwei Stufen: nah (fein, ±240 m) und fern (schlicht, bis ~1,2 km).
+//  Lage und Form ergeben sich nur aus dem Ort (0 Byte Speicher).
+// ─────────────────────────────────────────────────────────────
+
+namespace wg {
+
+class WorldData;
+
+// Waldboden an einem Ort (0 … 1), passend zu den Bäumen; needle = Nadelanteil
+f32 forestFloorAt(const WorldData& world, f64 lat, f64 lon, f32 x, f32 z, f32* needle = nullptr);
+
+class TreeField {
+public:
+    static constexpr f32 kNearChunk = 48.f;   // m
+    static constexpr i32 kNearRadius = 5;     // ±240 m
+    static constexpr f32 kFarChunk = 192.f;
+    static constexpr i32 kFarRadius = 6;      // ±1,2 km
+    static constexpr i32 kLeafRing = 2;       // bis ±120 m: Kronen aus einzelnen Blättern
+    static constexpr f32 nearEnd() { return kNearRadius * kNearChunk - 20.f; }
+
+    ~TreeField();
+    void release();
+    void update(const glm::vec3& focus, WorldData& world, const WorldOrigin& origin);
+    // far = ferne Stufe; shadow = Schattenkarte (nur nah, ohne Bildausschnitt-Test)
+    void draw(bgfx::ViewId view, bgfx::ProgramHandle program, bool far, bool cull = true) const;
+
+    // Schattenkarte: nur Stücke im Umkreis um die Figur
+    void drawShadow(bgfx::ViewId view, bgfx::ProgramHandle program, const glm::vec3& center, f32 radius) const;
+    // Stämme sind fest: versperrt ein Stamm den Weg? (pad = Körperbreite)
+    [[nodiscard]] bool blocked(f32 x, f32 z, f32 pad, glm::vec2* push = nullptr) const;
+
+    f32 density = 1.f;   // Grafikeinstellung (0 … 1)
+
+private:
+    struct Trunk { f32 x, z, r; };
+    struct Chunk {
+        bgfx::VertexBufferHandle vb = BGFX_INVALID_HANDLE;
+        bgfx::IndexBufferHandle  ib = BGFX_INVALID_HANDLE;
+        glm::vec3 mn{ 0.f }, mx{ 0.f };
+        std::vector<Trunk> trunks;
+        bool leafy = false;
+    };
+    static i64 key(i32 cx, i32 cz) { return ((i64)cx << 32) ^ (u32)cz; }
+    Chunk build(i32 cx, i32 cz, bool far, bool leafy, WorldData& world, const WorldOrigin& origin) const;
+    void destroy(Chunk& c);
+    void updateLevel(std::unordered_map<i64, Chunk>& map, f32 chunk, i32 radius, bool far,
+                     const glm::vec3& focus, WorldData& world, const WorldOrigin& origin, f64 budget);
+
+    std::unordered_map<i64, Chunk> m_near, m_far;
+};
+
+} // namespace wg

@@ -41,4 +41,4 @@ jobs:
             out/world_1min.bin out/world_2min.bin \
             out/preview_world.png out/preview_europe.png out/sizes.txt \
             --title "World Data (Fantasy-Erde)" \
-            --notes "$(printf 'Erzeugt vom World Baker.\n\n```\n%s\n```\n\nQuellen: NOAA ETOPO 2022, Beck et al. 2023 Köppen-Geiger, Natural Earth.' "$(cat out/sizes.txt)")"
+            --notes "$(printf 'Erzeugt vom World Baker.\n\n```\n%s\n```\n\nQuellen: NOAA ETOPO 2022, Beck et al. 2023 Köppen-Geiger, Natural Earth, EarthEnv Consensus Land Cover (Tuanmu & Jetz 2014, CC BY-NC 4.0).' "$(cat out/sizes.txt)")"

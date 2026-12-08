@@ -25,6 +25,8 @@ struct TerrainVertex {
     u32 abgr;          // Klimafarbe (RGB) + Wasser (A = 255)
     f32 heightM;       // echte Höhe in Metern (für Schnee/Fels im Shader)
     f32 latDeg;        // Breitengrad (für Schneegrenze)
+    f32 forest = 0.f;  // Waldboden (0 … 1): wenig Gras, Laub/Nadeln
+    f32 needle = 0.f;  // Anteil Nadelwald (Nadelstreu statt Laub)
 
     static bgfx::VertexLayout layout;
     static void initLayout();

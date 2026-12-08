@@ -1,0 +1,51 @@
+$input a_position, a_normal, a_color0, a_texcoord1
+$output v_normal, v_color0, v_info, v_worldPos, v_flow
+
+// ─────────────────────────────────────────────────────────────
+//  Bäume, Sträucher, Tafelberge
+//  a_texcoord1 = Fußpunkt des Baums; Alpha: untere 4 Bit = Teil,
+//  obere 4 Bit = wie stark dieser Punkt im Wind wiegt.
+//  Nah/Fern-Stufe blenden gegenläufig über (gestreut im Fragment-Shader).
+// ─────────────────────────────────────────────────────────────
+
+#include <bgfx_shader.sh>
+
+uniform vec4 u_time;
+uniform vec4 u_player;
+uniform vec4 u_treeLod;     // x = 0 nah / 1 fern, y = Ende der Nah-Stufe (m), z = Ende der Fern-Stufe (m)
+
+void main()
+{
+    vec3  base = a_texcoord1;
+    float a8   = floor(a_color0.a * 255.0 + 0.5);
+    float part = mod(a8, 16.0);
+    float sway = floor(a8 / 16.0) / 15.0;
+
+    float d    = length(base.xz - u_player.xz);
+    float nearVis = 1.0 - smoothstep(u_treeLod.y - 24.0, u_treeLod.y, d);
+    float vis  = u_treeLod.x < 0.5 ? nearVis : (1.0 - nearVis) * (1.0 - smoothstep(u_treeLod.z - 200.0, u_treeLod.z, d));
+
+    // Wind: Kronen wiegen sanft, Böen wandern über das Land
+    float t    = u_time.x;
+    float ph   = dot(base.xz, vec2(0.071, 0.053));
+    float gust = 0.5 + 0.5 * sin(t * 0.37 + base.x * 0.011 + base.z * 0.007);
+    float hgt  = max(a_position.y - base.y, 0.0);
+    vec2  wind = vec2(sin(t * 1.1 + ph), cos(t * 0.83 + ph * 1.3) * 0.6) * (0.10 + 0.22 * gust)
+               + vec2(sin(t * 3.1 + ph * 3.0 + a_position.y), 0.0) * 0.04;
+    vec3  wp   = a_position;
+    wp.xz += wind * sway * min(hgt / 8.0, 1.6);
+    // einzelne Blätter flattern, jedes in seinem eigenen Takt
+    if (part > 4.5)
+    {
+        float lp = dot(floor(a_position * 2.0), vec3(1.7, 3.1, 2.3));
+        float fl = sin(t * (5.0 + fract(lp * 0.37) * 4.0) + lp) * (0.3 + 0.7 * gust);
+        wp += (a_normal * 0.05 + vec3(0.03, 0.04, 0.03)) * fl;
+    }
+
+    v_worldPos = wp;
+    v_normal   = a_normal;
+    v_color0   = a_color0;
+    v_info     = vec2(hgt, part);
+    v_flow     = vec2(vis, sway);
+    gl_Position = vis > 0.001 ? mul(u_viewProj, vec4(wp, 1.0)) : vec4(0.0, 0.0, -10.0, 1.0);
+}

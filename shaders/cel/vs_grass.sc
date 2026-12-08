@@ -38,7 +38,7 @@ void main()
     float t     = u_time.x;
     float gust  = sin(t * 0.55 + base.x * 0.045 + base.z * 0.035) * 0.5 + 0.5;
     float phase = t * 1.9 + base.x * 0.31 + base.z * 0.23 + seed * 6.2831;
-    vec2  wind  = vec2(sin(phase), cos(phase * 0.83) * 0.4) * (0.04 + 0.16 * gust);
+    vec2  wind  = vec2(sin(phase), cos(phase * 0.83) * 0.4) * (0.03 + 0.12 * gust);   // etwas ruhiger
 
     // Ausweichen: Halme in der Nähe der Figur werden weggedrückt und geneigt
     vec2  away  = base.xz - u_player.xz;

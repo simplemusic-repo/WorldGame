@@ -1,4 +1,4 @@
-$input v_normal, v_color0, v_info, v_worldPos
+$input v_normal, v_color0, v_info, v_worldPos, v_flow
 
 // ─────────────────────────────────────────────────────────────
 //  Gelände-Fragment-Shader im BotW-Stil
@@ -23,6 +23,16 @@ uniform vec4 u_fogColor;    // rgb = Dunstfarbe (= Himmel am Horizont)
 uniform vec4 u_fogParams;   // x = Beginn (m), y = Ende (m), z = Stärke
 uniform vec4 u_holeRect;    // xmin, zmin, xmax, zmax: hier liegt das feine Bodennetz
 uniform vec4 u_quality;     // x = Bodendetails (0 niedrig … 2 hoch), y = Wasser
+SAMPLER2D(s_forestTex, 12);  // Waldboden (Nadelstreu)
+
+// Waldboden ohne sichtbare Wiederholung: zwei gedrehte Lagen, weich gemischt
+vec3 wg_forestTex(vec2 q)
+{
+    vec2 a = q * 0.42;
+    vec2 b = vec2(q.x * 0.81 - q.y * 0.59, q.x * 0.59 + q.y * 0.81) * 0.33 + vec2(0.37, 0.71);
+    float m = smoothstep(0.3, 0.7, wg_noise(q * 0.09 + vec2(4.0, 2.0)));
+    return mix(texture2D(s_forestTex, a).rgb, texture2D(s_forestTex, b).rgb, m);
+}
 
 float snowLine(float alat)
 {
@@ -87,6 +97,23 @@ void main()
         col = mix(col, tinted * (0.92 + 0.16 * big), 0.85 * midW);
         hb = dot(gt, vec3(0.299, 0.587, 0.114)) * 0.6;
     }
+    // Wüstensand: Rippeln wie vom Wind (dunklere, geschwungene Wellenlinien)
+    {
+        float sandW = smoothstep(0.10, 0.22, v_color0.r - v_color0.b) * smoothstep(0.55, 0.68, v_color0.r)
+                    * (1.0 - step(v_color0.r, v_color0.g));
+        if (sandW > 0.001)
+        {
+            vec2  wd  = vec2(0.93, 0.37);
+            float ph  = dot(q, wd) + wg_noise(q * 0.045) * 9.0 + wg_noise(q * 0.21 + vec2(4.0, 1.0)) * 1.4;
+            float fine = sin(ph / 0.9 * 6.2831);                          // Rippeln ~0,9 m
+            float wide = sin((ph + wg_noise(q * 0.012) * 30.0) / 7.0 * 6.2831);   // breitere Wellen ~7 m
+            float rip  = smoothstep(-0.2, 1.0, fine) * (1.0 - smoothstep(12.0, 45.0, dist))
+                       + 0.22 * smoothstep(-0.6, 1.0, wide) * (1.0 - smoothstep(80.0, 400.0, dist));
+            float patchR = smoothstep(0.25, 0.6, wg_noise(q * 0.006 + vec2(9.0, 2.0)));   // nicht überall gleich stark
+            col *= 1.0 - 0.12 * rip * sandW * (0.5 + 0.5 * patchR);
+            hb  += 0.05 * rip * sandW;
+        }
+    }
     // Wiesen: hier und da große kahle Stellen (Erde, Kies, Felsplatten) und
     // ganz leicht durchschimmerndes Gestein – weich ausgefranst
     {
@@ -106,6 +133,38 @@ void main()
             col = mix(col, bareC, edge * 0.92);
             col = mix(col, slb * 0.95, rp * 0.35);
             hb  = mix(hb, dot(bareC, vec3(0.333)) * 1.2, edge);
+        }
+    }
+
+    // Waldboden: unter den Bäumen kaum Gras – Nadelstreu (Nadelwald) bzw. Laub,
+    // gemischt mit grünen, moosigen Flecken; weich ausgefranst zum Waldrand
+    {
+        float forF = v_flow.x * midW;
+        if (forF > 0.005)
+        {
+            float nd   = v_flow.y;
+            vec3  ft   = tq > 0.5 ? wg_forestTex(q) : vec3(0.30, 0.23, 0.17);
+            vec3  favg = vec3(0.30, 0.23, 0.17);
+            // verwaschen und etwas heller (gemalt statt Foto)
+            ft = mix(ft, favg, 0.42) * 1.25;
+            vec3  needleC = ft * vec3(1.02, 1.0, 0.92);
+            vec3  leafC   = ft * vec3(1.18, 0.98, 0.72);          // Laub: wärmer
+            vec3  litter  = mix(leafC, needleC, nd);
+            // grüne Stellen: Moos und spärliches Gras
+            float moss = smoothstep(0.42, 0.72, wg_noise(q * 0.16 + vec2(2.0, 9.0)) + 0.25 * (wg_noise(q * 0.8) - 0.5));
+            vec3  greenC = v_color0.rgb * vec3(0.80, 0.95, 0.70) * (0.85 + 0.3 * small);
+            vec3  floorC = mix(litter, greenC, clamp(0.10 + moss * 0.50, 0.0, 1.0));
+            // dazwischen karge Stellen: Kies, Steine und Felsplatten
+            float stn = smoothstep(0.58, 0.78, wg_noise(q * 0.045 + vec2(-7.0, 3.0)) + 0.2 * (wg_noise(q * 0.4) - 0.5));
+            float grv = smoothstep(0.50, 0.70, wg_noise(q * 0.11 + vec2(12.0, -4.0))) * (1.0 - stn);
+            vec3  slbC = (tq > 0.5 ? wg_top2(q, 0.06, 0.0) : vec3(0.55, 0.53, 0.50)) * vec3(0.92, 0.95, 0.90);
+            vec3  grvC = (tq > 0.5 ? wg_top2(q, 0.14, 1.0) : vec3(0.50, 0.46, 0.40)) * mix(vec3(1.0), litter * 2.2, 0.3);
+            floorC = mix(floorC, grvC, grv * 0.55);
+            floorC = mix(floorC, slbC, stn * 0.85);
+            // ausgefranster Übergang
+            float edge = clamp(forF * 1.25 + (wg_noise(q * 0.07) - 0.5) * 0.5, 0.0, 1.0);
+            col = mix(col, floorC, edge * 0.92);
+            hb  = mix(hb, dot(ft, vec3(0.333)) * 1.1, edge);
         }
     }
 

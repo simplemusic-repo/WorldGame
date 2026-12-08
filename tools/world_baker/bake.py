@@ -39,6 +39,10 @@ Header (64 Byte):
 Erweiterungs-Tabelle (ältere Spielversionen ignorieren sie):
   u32 anzahl; je Eintrag 20 Byte: char[4] tag, u32 offset, u32 size, u32 w, u32 h
   "VEGE": natürliche Vegetation (zstd, w × h Bytes, 4 Bogenminuten, wie Klima ausgerichtet)
+  "TREE": echte Wälder heute (zstd, w × h Bytes, 2 Bogenminuten): obere 4 Bit = Baumbedeckung
+          0…15 (≈ 0…100 %), untere 4 Bit = Anteil Nadelbäume 0…15
+          Quelle: EarthEnv Global 1-km Consensus Land Cover (Tuanmu & Jetz 2014, CC BY-NC 4.0),
+          Klassen 1–4 (Nadelbäume, immergrüne / sommergrüne Laubbäume, Misch-/sonstige Bäume)
   "DPTH": Meerestiefe (zstd, w × h Bytes, 4 Bogenminuten): Tiefe = (code/255)² × 6000 m,
           0 = kein Meer. Flachwasser an Küsten ist dadurch fein abgestuft.
      0 Wasser  1 Eis  2 Tundra  3 Nadelwald  4 Mischwald  5 Laubwald
@@ -354,6 +358,41 @@ def fetch_pnv(data_dir):
         return None
 
 
+TREE_ARCMIN = 2
+TREE_URL = "https://data.earthenv.org/consensus_landcover/without_DISCover/Consensus_reduced_class_{}.tif"
+
+
+def fetch_trees(data_dir):
+    """Baumbedeckung (EarthEnv, 1 km) – None, wenn der Download scheitert."""
+    paths = []
+    try:
+        for c in (1, 2, 3, 4):
+            out = os.path.join(data_dir, f"trees_class_{c}.tif")
+            if not os.path.exists(out):
+                download(TREE_URL.format(c), out)
+            paths.append(out)
+        return paths
+    except Exception as e:
+        log(f"  Baumdaten nicht verfügbar ({e}) – Bäume nach Vegetation")
+        return None
+
+
+def build_trees(paths):
+    """Wälder: Bedeckung und Nadelbaum-Anteil je 2-Bogenminuten-Zelle (1 Byte)."""
+    deg = TREE_ARCMIN / 60.0
+    W, H = int(round(360 / deg)), int(round(180 / deg))
+    tr = from_origin(-180, 90, deg, deg)
+    cls = [warp_to(p, (H, W), tr, Resampling.average, np.float32) for p in paths]
+    needle, ebroad, dbroad, mixed = cls
+    total = np.clip(needle + ebroad + dbroad + mixed, 0, 100)
+    share = (needle + 0.5 * mixed) / np.maximum(total, 1e-3)
+    cover4 = np.clip(np.rint(total / 100.0 * 15), 0, 15).astype(np.uint8)
+    share4 = np.clip(np.rint(share * 15), 0, 15).astype(np.uint8)
+    code = (cover4 << 4) | np.where(cover4 > 0, share4, 0).astype(np.uint8)
+    log(f"Wälder {W}×{H} ({TREE_ARCMIN} Bogenminuten), bewaldet: {(cover4 >= 4).mean() * 100:.1f} %")
+    return code.astype(np.uint8)
+
+
 def fetch_natural_earth(data_dir):
     paths = {}
     for name in ["ne_10m_ocean", "ne_10m_lakes", "ne_10m_rivers_lake_centerlines",
@@ -617,7 +656,7 @@ def build_depth(bathy, arcmin):
     return code.astype(np.uint8)
 
 
-def write_world(path, elev, water, arcmin, climate, rivers_raw, workers, veg=None, depth=None):
+def write_world(path, elev, water, arcmin, climate, rivers_raw, workers, veg=None, depth=None, trees=None):
     deg = arcmin / 60.0
     H, W = elev.shape
     n = int(round(CHUNK_DEG / deg))
@@ -638,6 +677,7 @@ def write_world(path, elev, water, arcmin, climate, rivers_raw, workers, veg=Non
     riv_blob = cctx.compress(rivers_raw)
     veg_blob = cctx.compress(veg.tobytes()) if veg is not None else b""
     dep_blob = cctx.compress(depth.tobytes()) if depth is not None else b""
+    tree_blob = cctx.compress(trees.tobytes()) if trees is not None else b""
 
     hdr_size, idx_size = 64, cx * cy * 8
     pos = hdr_size + idx_size
@@ -652,6 +692,9 @@ def write_world(path, elev, water, arcmin, climate, rivers_raw, workers, veg=Non
     if depth is not None:
         dep_off = pos; pos += len(dep_blob)
         entries.append(struct.pack("<4sIIII", b"DPTH", dep_off, len(dep_blob), depth.shape[1], depth.shape[0]))
+    if trees is not None:
+        tree_off = pos; pos += len(tree_blob)
+        entries.append(struct.pack("<4sIIII", b"TREE", tree_off, len(tree_blob), trees.shape[1], trees.shape[0]))
     if entries:
         ext_off = pos
         ext = struct.pack("<I", len(entries)) + b"".join(entries)
@@ -673,6 +716,7 @@ def write_world(path, elev, water, arcmin, climate, rivers_raw, workers, veg=Non
         f.write(riv_blob)
         f.write(veg_blob)
         f.write(dep_blob)
+        f.write(tree_blob)
         f.write(ext)
         for r in rows:
             for b in r:
@@ -683,7 +727,7 @@ def write_world(path, elev, water, arcmin, climate, rivers_raw, workers, veg=Non
                  index=idx_size, chunks_ocean=sum(1 for r in rows for b in r if not b))
     log(f"  {stats['file']}: {stats['size'] / 1e6:.2f} MB  (Gelände {terrain / 1e6:.2f} MB, "
         f"Klima {len(clim_blob) / 1e3:.0f} KB, Flüsse {len(riv_blob) / 1e3:.0f} KB, "
-        f"Meerestiefe {len(dep_blob) / 1e6:.2f} MB)")
+        f"Meerestiefe {len(dep_blob) / 1e6:.2f} MB, Wälder {len(tree_blob) / 1e6:.2f} MB)")
     return stats, rows, codes, n
 
 
@@ -806,6 +850,8 @@ def main():
     rivers_raw, lines = build_rivers(ne["ne_10m_rivers_lake_centerlines"])
     veg = build_vegetation(pnv, ne, climate, ocean)
     depth = build_depth(_BATHY, args.arcmin) if _BATHY is not None else None
+    tree_paths = None if args.synthetic else fetch_trees(args.data)
+    trees = build_trees(tree_paths) if tree_paths else None
 
     results = []
     grids = [(args.arcmin, elev, water, ocean)]
@@ -813,7 +859,7 @@ def main():
     grids.append((args.arcmin * 2, e2, w2, o2))
     for am, e, w, o in grids:
         path = os.path.join(args.out, f"world_{am}min.bin")
-        stats, rows, codes, n = write_world(path, e, w, am, climate, rivers_raw, args.workers, veg, depth)
+        stats, rows, codes, n = write_world(path, e, w, am, climate, rivers_raw, args.workers, veg, depth, trees)
         verify(rows, codes, w, n)
         results.append(stats)
 
