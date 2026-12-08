@@ -13,8 +13,11 @@
 //
 //  Beide Bilder werden zur Laufzeit im Hintergrund aus den Weltdaten
 //  gemalt (Vegetation, Wasser, Schnee, Schattierung) → 0 Byte extra.
-//  Weltkarte: Mausrad = Zoom, Ziehen = Verschieben,
+//  Weltkarte als Kugel: herausgezoomt ein Globus, hineingezoomt eine
+//  Landkarte, die nie endet (endlos drehbar, auch über die Pole).
+//  Mausrad = weicher Zoom, Ziehen = Drehen,
 //  Doppelklick = dorthin reisen (vorübergehende Testfunktion).
+//  Beim Hineinzoomen wird der sichtbare Teil fein nachgemalt.
 // ─────────────────────────────────────────────────────────────
 
 namespace wg {
@@ -30,8 +33,11 @@ public:
     void shutdown();
 
     // jedes Frame: fertige Bilder hochladen, Minikarte bei Bedarf neu malen
-    void update(f64 playerLat, f64 playerLon);
+    void update(f64 playerLat, f64 playerLon, f32 dt);
     void resetMinimap() { m_miniValid = false; }
+
+    // Mausrad über der Minikarte zoomt sie (und verbraucht das Rad)
+    void handleMinimapInput(Window& win, u32 sw, u32 sh);
 
     // mapAngle: Blickrichtung der Figur, 0 = Norden, im Uhrzeigersinn (rad)
     void drawMinimap(UiRenderer& ui, u32 sw, u32 sh, f64 lat, f64 lon, f32 mapAngle);
@@ -47,11 +53,20 @@ public:
     [[nodiscard]] glm::dvec2 cursorLatLon() const { return m_cursor; }
 
 private:
-    struct Image { u32 w = 0, h = 0; std::vector<u32> px; f64 lat = 0, lon = 0; };
-    static Image paint(WorldData* world, f64 lat0, f64 lon0, f64 lat1, f64 lon1, u32 w, u32 h);
+    struct Image {
+        u32 w = 0, h = 0; std::vector<u32> px;
+        f64 lat = 0, lon = 0;                        // Mitte
+        f64 lat0 = 0, lon0 = 0, lat1 = 0, lon1 = 0;  // Ränder (oben links, unten rechts)
+    };
+    // fine = schön und detailliert (weiche Höhen, Grate, Küsten, Schnee); sonst schnell
+    static Image paint(WorldData* world, f64 lat0, f64 lon0, f64 lat1, f64 lon1, u32 w, u32 h, bool fine);
     void mapRect(u32 sw, u32 sh, f32& x, f32& y, f32& w, f32& h) const;
-    void screenToLatLon(u32 sw, u32 sh, f32 px, f32 py, f64& lat, f64& lon) const;
+    // Bildschirm ↔ Kugel (orthografisch); false = neben dem Globus / Rückseite
+    bool screenToLatLon(f32 px, f32 py, f64& lat, f64& lon) const;
+    bool latLonToScreen(f64 lat, f64 lon, f32& px, f32& py) const;
+    [[nodiscard]] f64 unitPx() const;   // Pixel pro Erdradius
     void clampView();
+    void requestDetail();
 
     WorldData* m_world = nullptr;
 
@@ -59,9 +74,29 @@ private:
     bgfx::TextureHandle m_worldTex = BGFX_INVALID_HANDLE, m_miniTex = BGFX_INVALID_HANDLE;
     bool m_miniValid = false, m_miniPending = false;
     f64  m_miniLat = 0, m_miniLon = 0;          // Mitte des aktuellen Minikarten-Bildes
+    f64  m_miniKm = 24.0;                       // angezeigter Ausschnitt (km)
+    f64  m_miniKmTarget = 24.0;                 // Ziel beim weichen Zoomen
+    f64  m_miniPaintKm = 0.0;                   // Ausschnitt des gemalten Bildes (km)
+    f64  m_miniPendingKm = 0.0;
+    void minimapRect(u32 sw, u32 sh, f32& x, f32& y, f32& size) const;
 
     bool m_open = false;
-    f64  m_zoom = 1.0, m_cLat = 0.0, m_cLon = 0.0;
+    f64  m_zoom = 1.0, m_zoomTarget = 1.0, m_cLat = 0.0, m_cLon = 0.0;
+    // Zoom um den Mauszeiger: dieser Punkt bleibt beim Zoomen unter dem Zeiger
+    bool m_anchor = false;
+    f32  m_anchorX = 0, m_anchorY = 0;
+    f64  m_anchorLat = 0, m_anchorLon = 0;
+    // aktuelles Kartenrechteck (für Umrechnungen)
+    f32  m_rx = 0, m_ry = 0, m_rw = 1, m_rh = 1;
+    // fein gemalter Ausschnitt (zwei Stufen: alt bleibt stehen, neu blendet ein)
+    std::future<Image> m_detailJob;
+    bgfx::TextureHandle m_detTex = BGFX_INVALID_HANDLE, m_detPrevTex = BGFX_INVALID_HANDLE;
+    Image m_det, m_detPrev;   // nur Ränder (px leer)
+    f32  m_detFade = 1.f;
+    f32  m_stableTime = 0.f;
+    f64  m_detZoom = 0.0;
+    bgfx::ProgramHandle m_mapProgram = BGFX_INVALID_HANDLE;
+    bgfx::UniformHandle u_map = BGFX_INVALID_HANDLE, u_detail = BGFX_INVALID_HANDLE, s_detail = BGFX_INVALID_HANDLE;
     bool m_dragging = false;
     f32  m_lastX = 0, m_lastY = 0;
     glm::dvec2 m_cursor{ 0.0 };

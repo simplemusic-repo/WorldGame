@@ -51,6 +51,7 @@ public:
     [[nodiscard]] void mouseRelMotion(i32& dx, i32& dy) const;
     // Mausrad-Bewegung in diesem Frame (positiv = vom Nutzer weg)
     [[nodiscard]] f32 mouseWheel() const { return m_wheel; }
+    void consumeWheel() { m_wheel = 0.f; }   // z. B. wenn die Minikarte das Rad benutzt hat
     // Mausposition in Pixeln; Klick / Doppelklick (links) in diesem Frame
     void mousePosPixels(f32& x, f32& y) const;
     [[nodiscard]] bool leftClicked() const { return m_clicked; }

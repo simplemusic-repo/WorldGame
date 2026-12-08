@@ -47,7 +47,8 @@ void main()
 
     if (water)
     {
-        col = vec3(0.16, 0.50, 0.78);
+        // Seegrund: heller Sand, wird von der Wasserfläche darüber eingefärbt
+        col = vec3(0.80, 0.74, 0.54);
     }
     else
     {

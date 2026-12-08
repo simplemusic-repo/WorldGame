@@ -34,7 +34,7 @@ struct GrassVertex {
 class GrassField {
 public:
     static constexpr f32 kChunk  = 12.f;   // m
-    static constexpr i32 kRadius = 3;      // Stücke in jede Richtung (±42 m)
+    static constexpr i32 kRadius = 6;      // Stücke in jede Richtung (±78 m)
 
     ~GrassField();
     void release();   // vor dem Abschalten der Grafik / beim Ortswechsel
@@ -44,15 +44,22 @@ public:
 
     [[nodiscard]] i32 chunkCount() const { return (i32)m_chunks.size(); }
     [[nodiscard]] u32 bladeCount() const { return m_blades; }
+    // Entfernung, ab der das Gras vollständig ausgeblendet ist (m)
+    static constexpr f32 fadeEnd() { return kRadius * kChunk - 6.f; }
 
 private:
     struct Chunk {
         bgfx::VertexBufferHandle vb = BGFX_INVALID_HANDLE;
         bgfx::IndexBufferHandle  ib = BGFX_INVALID_HANDLE;
         u32 blades = 0;
+        i32 lod = 0;      // 0 = volle Dichte (nah), 1 = halb, 2 = licht (fern)
     };
     static i64 key(i32 cx, i32 cz) { return ((i64)cx << 32) ^ (u32)cz; }
-    Chunk build(i32 cx, i32 cz, WorldData& world, const WorldOrigin& origin) const;
+    // Detailstufe je Ring: so gewählt, dass jede Stelle mindestens so viele
+    // Büschel enthält, wie der Shader dort stufenlos sichtbar lässt
+    static i32 lodFor(i32 ring) { return ring <= 2 ? 0 : (ring <= 4 ? 1 : 2); }
+    Chunk build(i32 cx, i32 cz, i32 lod, WorldData& world, const WorldOrigin& origin) const;
+    void destroy(Chunk& c);
 
     std::unordered_map<i64, Chunk> m_chunks;
     u32 m_blades = 0;

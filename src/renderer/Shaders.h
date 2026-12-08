@@ -12,5 +12,9 @@ bgfx::ProgramHandle createTerrainProgram();
 bgfx::ProgramHandle createCharacterProgram();
 bgfx::ProgramHandle createGrassProgram();
 bgfx::ProgramHandle createUiProgram();
+bgfx::ProgramHandle createWaterProgram();
+bgfx::ProgramHandle createRockProgram();    // Steine (vs_rock + fs_char)
+bgfx::ProgramHandle createCloudProgram();   // Wolkenschicht
+bgfx::ProgramHandle createMapProgram();     // Weltkarte als Kugel
 
 } // namespace wg

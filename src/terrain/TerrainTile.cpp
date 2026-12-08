@@ -7,6 +7,15 @@
 namespace wg {
 
 bgfx::VertexLayout TerrainVertex::layout;
+bgfx::VertexLayout WaterVertex::layout;
+
+void WaterVertex::initLayout() {
+    layout.begin()
+        .add(bgfx::Attrib::Position,  3, bgfx::AttribType::Float)
+        .add(bgfx::Attrib::TexCoord0, 2, bgfx::AttribType::Float)
+        .add(bgfx::Attrib::TexCoord2, 2, bgfx::AttribType::Float)
+        .end();
+}
 
 void TerrainVertex::initLayout() {
     layout.begin()
@@ -125,17 +134,67 @@ bgfx::IndexBufferHandle g_ibh = BGFX_INVALID_HANDLE;
 
 } // namespace
 
+void sampleGround(WorldData& world, i64 row, i64 col, f32& ground, f32& level, bool& water) {
+    f32 h;
+    world.sample(row, col, h, water);
+    level  = water ? h : kNoWater;
+    ground = water ? h - kWaterDepth : h;
+}
+
+glm::vec2 flowFromLevels(const f32 l[3][3]) {
+    f32 c = l[1][1];
+    if (c == kNoWater)                       // Ufer: höchstes Nachbarwasser
+        for (int i = 0; i < 3; ++i) for (int j = 0; j < 3; ++j) c = std::max(c, l[i][j]);
+    if (c == kNoWater) return { 0.f, 0.f };
+    glm::vec2 g(0.f);
+    for (int i = 0; i < 3; ++i)
+        for (int j = 0; j < 3; ++j) {
+            if ((i == 1 && j == 1) || l[i][j] == kNoWater) continue;
+            const glm::vec2 d((f32)(j - 1), (f32)(i - 1));      // x = Osten, y = Süden
+            g += (c - l[i][j]) * d / glm::dot(d, d);           // Gefälle zu diesem Nachbarn
+        }
+    const f32 m = glm::length(g);
+    if (m < 0.5f) return { 0.f, 0.f };       // ebener Spiegel: See oder Meer
+    const f32 speed = std::clamp(0.5f + m * 0.08f, 0.5f, 1.0f) * 1.6f;   // m/s
+    return g / m * speed;
+}
+
+glm::vec2 waterFlowAt(WorldData& world, f64 lat, f64 lon) {
+    const f64 deg = world.info().cellDeg;
+    const i64 r = (i64)std::floor((90.0 - lat) / deg), c = (i64)std::floor((lon + 180.0) / deg);
+    f32 l[3][3];
+    for (int i = 0; i < 3; ++i)
+        for (int j = 0; j < 3; ++j) {
+            f32 g; bool w;
+            sampleGround(world, r + i - 1, c + j - 1, g, l[i][j], w);
+        }
+    return flowFromLevels(l);
+}
+
+f32 waterLevelAt(WorldData& world, f64 lat, f64 lon) {
+    const f64 deg = world.info().cellDeg;
+    const i64 r = (i64)std::floor((90.0 - lat) / deg - 0.5), c = (i64)std::floor((lon + 180.0) / deg - 0.5);
+    f32 best = kNoWater;
+    for (i64 dr = -1; dr <= 2; ++dr)          // 4 × 4 Zellen ringsum: Ufer gehören dazu
+        for (i64 dc = -1; dc <= 2; ++dc) {
+            f32 g, l; bool w;
+            sampleGround(world, r + dr, c + dc, g, l, w);
+            if (w) best = std::max(best, l);
+        }
+    return best;
+}
+
 f32 terrainHeightAt(WorldData& world, f64 lat, f64 lon, bool* water) {
     const f64 deg = world.info().cellDeg;
     const f64 fr = (90.0 - lat) / deg - 0.5;     // Vertices liegen auf Zellmitten
     const f64 fc = (lon + 180.0) / deg - 0.5;
     const i64 r = (i64)std::floor(fr), c = (i64)std::floor(fc);
     const f32 v = (f32)(fr - r), u = (f32)(fc - c);   // v nach Süden, u nach Osten
-    f32 ha, hb, hc, hd; bool wa, wb, wc, wd;
-    world.sample(r,     c,     ha, wa);   // a ─ b
-    world.sample(r,     c + 1, hb, wb);   // │ ╱ │
-    world.sample(r + 1, c,     hc, wc);   // c ─ d
-    world.sample(r + 1, c + 1, hd, wd);
+    f32 ha, hb, hc, hd, la, lb, lc, ld; bool wa, wb, wc, wd;
+    sampleGround(world, r,     c,     ha, la, wa);   // a ─ b
+    sampleGround(world, r,     c + 1, hb, lb, wb);   // │ ╱ │
+    sampleGround(world, r + 1, c,     hc, lc, wc);   // c ─ d
+    sampleGround(world, r + 1, c + 1, hd, ld, wd);
     if (water) *water = (u + v <= 1.f) ? wa : wd;
     if (u + v <= 1.f) return ha + u * (hb - ha) + v * (hc - ha);
     return hd + (1.f - u) * (hc - hd) + (1.f - v) * (hb - hd);
@@ -143,6 +202,7 @@ f32 terrainHeightAt(WorldData& world, f64 lat, f64 lon, bool* water) {
 
 TerrainTile::~TerrainTile() {
     if (bgfx::isValid(m_vbh)) bgfx::destroy(m_vbh);
+    if (bgfx::isValid(m_waterVbh)) bgfx::destroy(m_waterVbh);
 }
 
 void TerrainTile::build(WorldData& world, const WorldOrigin& o) {
@@ -151,14 +211,17 @@ void TerrainTile::build(WorldData& world, const WorldOrigin& o) {
     const i64 col0 = (i64)m_key.tx * N;
 
     // Höhen + Wasser mit 1 Zelle Rand (für Normalen)
-    std::vector<f32> h((size_t)G * G);
+    std::vector<f32> h((size_t)G * G), lvl((size_t)G * G);
     std::vector<u8>  wat((size_t)G * G);
+    bool anyWater = false;
     for (i32 i = 0; i < G; ++i)
         for (i32 j = 0; j < G; ++j) {
-            f32 hm; bool wt;
-            world.sample(row0 + i - 1, col0 + j - 1, hm, wt);
-            h[(size_t)i * G + j]   = hm;
+            f32 g, l; bool wt;
+            sampleGround(world, row0 + i - 1, col0 + j - 1, g, l, wt);
+            h[(size_t)i * G + j]   = g;
+            lvl[(size_t)i * G + j] = l;
             wat[(size_t)i * G + j] = wt;
+            anyWater |= wt;
         }
 
     const f32 s   = o.heightScale;
@@ -174,12 +237,9 @@ void TerrainTile::build(WorldData& world, const WorldOrigin& o) {
             const bool water = wat[g] != 0;
             const f32 hm = h[g];
 
-            glm::vec3 n(0.f, 1.f, 0.f);
-            if (!water) {
-                const f32 dhdx = (h[g + 1] - h[g - 1]) * s / dxm;
-                const f32 dhdz = (h[g + G] - h[g - G]) * s / dzm;   // +z = Süden
-                n = glm::normalize(glm::vec3(-dhdx, 1.f, -dhdz));
-            }
+            const f32 dhdx = (h[g + 1] - h[g - 1]) * s / dxm;
+            const f32 dhdz = (h[g + G] - h[g - G]) * s / dzm;   // +z = Süden
+            const glm::vec3 n = glm::normalize(glm::vec3(-dhdx, 1.f, -dhdz));
 
             const glm::vec3 p = o.toLocal(lat, lon, hm);
             TerrainVertex& v = m_verts[(size_t)i * V + j];
@@ -190,6 +250,32 @@ void TerrainTile::build(WorldData& world, const WorldOrigin& o) {
             v.latDeg  = (f32)lat;
         }
     }
+
+    // Wasserfläche: Wasserspiegel der Zelle bzw. des Nachbarwassers am Ufer
+    if (anyWater) {
+        m_waterVerts.resize((size_t)V * V);
+        for (i32 i = 0; i < V; ++i)
+            for (i32 j = 0; j < V; ++j) {
+                const size_t g = (size_t)(i + 1) * G + (j + 1);
+                f32 level = lvl[g];
+                if (level == kNoWater)
+                    for (i32 di = -1; di <= 1; ++di)
+                        for (i32 dj = -1; dj <= 1; ++dj)
+                            level = std::max(level, lvl[(size_t)(i + 1 + di) * G + (j + 1 + dj)]);
+                const TerrainVertex& tv = m_verts[(size_t)i * V + j];
+                WaterVertex& w = m_waterVerts[(size_t)i * V + j];
+                w.x = tv.x; w.z = tv.z; w.pad = 0.f;
+                {
+                    f32 l3[3][3];
+                    for (i32 di = 0; di < 3; ++di)
+                        for (i32 dj = 0; dj < 3; ++dj) l3[di][dj] = lvl[(size_t)(i + di) * G + (j + dj)];
+                    const glm::vec2 f = flowFromLevels(l3);
+                    w.fx = f.x; w.fz = f.y;
+                }
+                if (level == kNoWater) { w.y = tv.y - 3.f * s; w.depth = 0.f; }   // unter dem Land verstecken
+                else { w.y = level * s; w.depth = std::max(level - h[g], 0.f); }
+            }
+    }
     m_built = true;
 }
 
@@ -198,6 +284,13 @@ void TerrainTile::upload() {
     m_vbh = bgfx::createVertexBuffer(
         bgfx::copy(m_verts.data(), (u32)(m_verts.size() * sizeof(TerrainVertex))),
         TerrainVertex::layout);
+    if (!m_waterVerts.empty()) {
+        m_waterVbh = bgfx::createVertexBuffer(
+            bgfx::copy(m_waterVerts.data(), (u32)(m_waterVerts.size() * sizeof(WaterVertex))),
+            WaterVertex::layout);
+        m_waterVerts.clear();
+        m_waterVerts.shrink_to_fit();
+    }
     m_verts.clear();
     m_verts.shrink_to_fit();
 }

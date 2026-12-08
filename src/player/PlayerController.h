@@ -13,7 +13,8 @@
 //  Leertaste      springen
 //  linke Maus     Kamera um die Figur drehen
 //  rechte Maus    Kamera drehen und Figur mitlenken
-//  Mausrad        heran-/wegzoomen
+//  beide Maustasten  vorwärts laufen
+//  Mausrad        heran-/wegzoomen (weich)
 // ─────────────────────────────────────────────────────────────
 
 namespace wg {
@@ -25,7 +26,11 @@ class WorldData;
 
 class PlayerController {
 public:
-    void place(const glm::vec3& pos, f32 heading) { m_pos = pos; m_heading = heading; m_camYaw = heading; }
+    // Figur exakt hinstellen (stehend, ohne Fallen)
+    void place(const glm::vec3& pos, f32 heading) {
+        m_pos = pos; m_heading = heading; m_camYaw = heading;
+        m_vy = 0.f; m_grounded = true; m_groundY = pos.y;
+    }
 
     void update(Window& win, f32 dt, WorldData& world, const WorldOrigin& origin);
     void applyCamera(Camera& cam, WorldData& world, const WorldOrigin& origin) const;
@@ -56,6 +61,7 @@ private:
     f32 m_camYaw   = 0.f;    // gleiche Konvention wie m_heading
     f32 m_camPitch = 0.35f;  // > 0 = Kamera schaut von oben
     f32 m_camDist  = 7.0f;
+    f32 m_camDistTarget = 7.0f;
 };
 
 } // namespace wg

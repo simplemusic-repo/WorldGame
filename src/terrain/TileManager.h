@@ -40,6 +40,9 @@ public:
     void drawAll(bgfx::ProgramHandle program, bgfx::ViewId view);
     // nur Kacheln direkt um die Kamera (für die Nahbereichs-Ansicht)
     void drawNear(bgfx::ProgramHandle program, bgfx::ViewId view, f64 camLat, f64 camLon);
+    // Wasserflächen (nach dem Gelände, durchsichtig)
+    void drawWaterAll(bgfx::ProgramHandle program, bgfx::ViewId view);
+    void drawWaterNear(bgfx::ProgramHandle program, bgfx::ViewId view, f64 camLat, f64 camLon);
 
     [[nodiscard]] i32 tilesReady()   const;
     [[nodiscard]] i32 tilesLoading() const;

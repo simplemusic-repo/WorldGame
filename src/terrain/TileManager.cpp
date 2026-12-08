@@ -145,6 +145,38 @@ void TileManager::drawNear(bgfx::ProgramHandle program, bgfx::ViewId view, f64 c
         }
 }
 
+namespace {
+constexpr u64 kWaterState = BGFX_STATE_WRITE_RGB | BGFX_STATE_WRITE_A | BGFX_STATE_DEPTH_TEST_LESS
+                          | BGFX_STATE_BLEND_ALPHA | BGFX_STATE_MSAA;
+}
+
+void TileManager::drawWaterAll(bgfx::ProgramHandle program, bgfx::ViewId view) {
+    const bgfx::IndexBufferHandle ibh = TerrainTile::sharedIndexBuffer();
+    for (auto& [key, tile] : m_tiles) {
+        if (!tile->uploaded() || !bgfx::isValid(tile->waterVbh())) continue;
+        bgfx::setVertexBuffer(0, tile->waterVbh());
+        bgfx::setIndexBuffer(ibh);
+        bgfx::setState(kWaterState);
+        bgfx::submit(view, program);
+    }
+}
+
+void TileManager::drawWaterNear(bgfx::ProgramHandle program, bgfx::ViewId view, f64 camLat, f64 camLon) {
+    const f64 tileDeg = TerrainTile::kCells * m_world->info().cellDeg;
+    const i32 cy = (i32)std::floor((90.0 - camLat) / tileDeg);
+    const i32 cx = (i32)std::floor((camLon + 180.0) / tileDeg);
+    const bgfx::IndexBufferHandle ibh = TerrainTile::sharedIndexBuffer();
+    for (i32 dy = -1; dy <= 1; ++dy)
+        for (i32 dx = -1; dx <= 1; ++dx) {
+            auto it = m_tiles.find(TileKey{ cy + dy, cx + dx });
+            if (it == m_tiles.end() || !it->second->uploaded() || !bgfx::isValid(it->second->waterVbh())) continue;
+            bgfx::setVertexBuffer(0, it->second->waterVbh());
+            bgfx::setIndexBuffer(ibh);
+            bgfx::setState(kWaterState);
+            bgfx::submit(view, program);
+        }
+}
+
 i32 TileManager::tilesReady() const {
     i32 n = 0;
     for (auto& [k, t] : m_tiles) n += t->uploaded() ? 1 : 0;

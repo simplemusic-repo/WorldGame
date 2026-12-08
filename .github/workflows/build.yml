@@ -98,14 +98,21 @@ jobs:
           cmake --build --preset macos-release --parallel
           ccache -s
 
+      # App signieren (ad hoc) und mit ditto packen – so bleiben Rechte und
+      # Signatur erhalten und die App startet per Doppelklick
+      - name: App verpacken
+        run: |
+          APP=$(find build/macos -maxdepth 3 -name "WorldGame.app" -type d | head -1)
+          echo "App: $APP"
+          codesign --force --deep --sign - "$APP"
+          mkdir -p dist
+          ditto -c -k --sequesterRsrc --keepParent "$APP" dist/WorldGame-macOS.zip
+
       - name: Upload artifact
         uses: actions/upload-artifact@v4
         with:
           name: WorldGame-macOS
-          path: |
-            build/macos/bin/WorldGame
-            build/macos/bin/shaders
-            build/macos/bin/assets
+          path: dist/WorldGame-macOS.zip
           retention-days: 30
 
   # ─────────────────────────────────────────────

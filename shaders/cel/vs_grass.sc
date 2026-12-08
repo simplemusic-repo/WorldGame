@@ -6,15 +6,17 @@ $output v_normal, v_color0, v_info, v_worldPos
 //  a_position  = Fußpunkt des Halms (gleich für alle seine Punkte)
 //  a_normal    = Versatz dieses Punkts vom Fußpunkt (m)
 //  a_texcoord0 = x: 0 Fuß … 1 Spitze, y: Zufallswert je Halm
-//  Wind biegt die Spitze stärker als den Fuß; Böen wandern über die Wiese.
-//  In der Ferne werden die Halme eingezogen (kein hartes Aufploppen).
+//  - Wind: Spitze biegt stärker als der Fuß, Böen wandern über die Wiese
+//  - Halme weichen der Spielfigur aus (wie in Zelda)
+//  - in der Ferne werden die Halme eingezogen (kein hartes Aufploppen)
 // ─────────────────────────────────────────────────────────────
 
 #include <bgfx_shader.sh>
 
 uniform vec4 u_time;        // x = Sekunden
 uniform vec4 u_camPos;
-uniform vec4 u_grassFade;   // x = Beginn, y = Ende des Einziehens (m)
+uniform vec4 u_grassFade;   // y = Entfernung, ab der kein Gras mehr steht (m)
+uniform vec4 u_player;      // xyz = Position der Figur, w = Ausweich-Radius (m)
 
 void main()
 {
@@ -22,16 +24,33 @@ void main()
     float tip  = a_texcoord0.x;
     float seed = a_texcoord0.y;
 
-    float d      = length(base.xz - u_camPos.xz);
-    float shrink = 1.0 - smoothstep(u_grassFade.x, u_grassFade.y, d);
+    // Dichte fällt mit der Entfernung stufenlos ab (passend zu den Detailstufen
+    // in Grass.cpp: 100 % bis 14 m, 50 % bei 24 m, 28 % bei 48 m, 0 % am Ende).
+    // Büschel mit höherem Ausdünnwert (seed) schrumpfen zuerst – sanft, nie plötzlich.
+    float d    = length(base.xz - u_player.xz);
+    float dens = d < 14.0 ? 1.0
+               : d < 24.0 ? mix(1.0, 0.5,  (d - 14.0) / 10.0)
+               : d < 48.0 ? mix(0.5, 0.28, (d - 24.0) / 24.0)
+               :            mix(0.28, 0.0, clamp((d - 48.0) / (u_grassFade.y - 48.0), 0.0, 1.0));
+    float shrink = 1.0 - smoothstep(dens - 0.08, dens, seed);
 
+    // Wind
     float t     = u_time.x;
     float gust  = sin(t * 0.55 + base.x * 0.045 + base.z * 0.035) * 0.5 + 0.5;
     float phase = t * 1.9 + base.x * 0.31 + base.z * 0.23 + seed * 6.2831;
-    vec2  wind  = vec2(sin(phase), cos(phase * 0.83) * 0.4) * (0.05 + 0.20 * gust);
+    vec2  wind  = vec2(sin(phase), cos(phase * 0.83) * 0.4) * (0.04 + 0.16 * gust);
 
-    vec3 wp = base + a_normal * shrink;
-    wp.xz  += wind * tip * tip * shrink;
+    // Ausweichen: Halme in der Nähe der Figur werden weggedrückt und geneigt
+    vec2  away  = base.xz - u_player.xz;
+    float pd    = length(away);
+    float push  = (1.0 - smoothstep(u_player.w * 0.25, u_player.w, pd))
+                * (1.0 - smoothstep(0.6, 1.4, abs(base.y - u_player.y)));
+    vec2  pdir  = pd > 0.001 ? away / pd : vec2(1.0, 0.0);
+
+    vec3 off = a_normal * shrink;
+    off.y   *= 1.0 - push * 0.55 * tip;
+    vec3 wp  = base + off;
+    wp.xz   += (wind * (1.0 - push) + pdir * push * 0.55) * tip * tip * shrink;
 
     v_worldPos  = wp;
     v_normal    = vec3(0.0, 1.0, 0.0);

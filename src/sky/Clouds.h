@@ -1,0 +1,41 @@
+#pragma once
+#include "core/Types.h"
+
+#include <bgfx/bgfx.h>
+#include <glm/glm.hpp>
+
+// ─────────────────────────────────────────────────────────────
+//  Clouds.h  –  zarte Wolkenschicht hoch über der Landschaft
+//
+//  Ein flaches Gitter wird mit der Kamera mitgeführt; das Wolkenmuster
+//  selbst entsteht im Shader (fs_cloud.sc) aus der Weltposition und
+//  zieht langsam mit dem Wind. Die Höhe der Schicht folgt dem Gelände
+//  nur ganz gemächlich (nie ein Sprung).
+// ─────────────────────────────────────────────────────────────
+
+namespace wg {
+
+class Clouds {
+public:
+    static constexpr f32 kRadius = 220000.f;   // m, Ausdehnung der Schicht
+
+    ~Clouds();
+    void init();
+    void release();
+
+    // groundY: Bodenhöhe unter der Kamera (lokale Einheiten); jump = sofort setzen
+    void update(f32 dt, const glm::vec3& camPos, f32 groundY, bool jump = false);
+    void draw(bgfx::ViewId view, bgfx::ProgramHandle program, bgfx::UniformHandle u_cloud,
+              const glm::vec3& camPos) const;
+
+    f32 coverage = 0.55f;   // 0 = klar … 1 = stark bewölkt
+
+private:
+    bgfx::VertexBufferHandle m_vb = BGFX_INVALID_HANDLE;
+    bgfx::IndexBufferHandle  m_ib = BGFX_INVALID_HANDLE;
+    glm::vec2 m_wind{ 0.f };      // aufsummierter Windversatz (m)
+    f32  m_height = 4200.f;       // Höhe der Schicht (lokale Einheiten)
+    bool m_heightSet = false;
+};
+
+} // namespace wg

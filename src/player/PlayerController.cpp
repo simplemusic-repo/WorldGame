@@ -40,12 +40,14 @@ void PlayerController::update(Window& win, f32 dt, WorldData& world, const World
     }
     if (rmb) m_heading = m_camYaw;   // Figur schaut dahin, wohin die Kamera schaut
 
-    // Zoom (WoW: Mausrad)
+    // Zoom (WoW: Mausrad) – weich zum Ziel gleiten statt springen
     if (win.mouseWheel() != 0.f)
-        m_camDist = std::clamp(m_camDist * std::pow(0.85f, win.mouseWheel()), 1.2f, maxCamDist);
+        m_camDistTarget = std::clamp(m_camDistTarget * std::pow(0.85f, win.mouseWheel()), 1.2f, maxCamDist);
+    m_camDist += (m_camDistTarget - m_camDist) * (1.f - std::exp(-dt * 9.f));
 
     // ── Tastatur ──────────────────────────────────────────────
-    const bool w = win.keyDown(SDL_SCANCODE_W) || win.keyDown(SDL_SCANCODE_UP);
+    // beide Maustasten zusammen: vorwärts laufen (wie in WoW)
+    const bool w = win.keyDown(SDL_SCANCODE_W) || win.keyDown(SDL_SCANCODE_UP) || (lmb && rmb);
     const bool s = win.keyDown(SDL_SCANCODE_S) || win.keyDown(SDL_SCANCODE_DOWN);
     const bool a = win.keyDown(SDL_SCANCODE_A) || win.keyDown(SDL_SCANCODE_LEFT);
     const bool d = win.keyDown(SDL_SCANCODE_D) || win.keyDown(SDL_SCANCODE_RIGHT);
@@ -79,8 +81,13 @@ void PlayerController::update(Window& win, f32 dt, WorldData& world, const World
     if (m_grounded && win.keyPressed(SDL_SCANCODE_SPACE)) { m_vy = 8.0f; m_grounded = false; }   // ~1,8 m hoch
     m_vy -= 18.f * dt;
     m_pos.y += m_vy * dt;
-    const f32 g = groundY(world, origin, m_pos, ground);
+    f32 g = groundY(world, origin, m_pos, ground);
     m_groundY = g;
+    // Im Wasser: Figur treibt mit dem Kopf über Wasser (vorerst statt Schwimmanimation)
+    if (ground) {
+        const f32 w = ground->waterY(m_pos.x, m_pos.z, world, origin);
+        if (w != kNoWater && w - 0.55f > g) { g = w - 0.55f; m_groundY = w; }
+    }
     if (m_pos.y <= g) { m_pos.y = g; m_vy = 0.f; m_grounded = true; }
     else if (m_grounded && m_pos.y - g < 0.4f) { m_pos.y = g; m_vy = 0.f; }  // bergab am Boden bleiben
     else m_grounded = false;

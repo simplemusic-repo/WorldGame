@@ -13,6 +13,12 @@
 #include "fs_grass.sc.bin.h"
 #include "vs_ui.sc.bin.h"
 #include "fs_ui.sc.bin.h"
+#include "vs_water.sc.bin.h"
+#include "fs_water.sc.bin.h"
+#include "vs_rock.sc.bin.h"
+#include "vs_cloud.sc.bin.h"
+#include "fs_cloud.sc.bin.h"
+#include "fs_map.sc.bin.h"
 
 #if WG_MACOS
     #define WG_SHADER(name) name##_mtl
@@ -54,6 +60,30 @@ bgfx::ProgramHandle createGrassProgram() {
 bgfx::ProgramHandle createUiProgram() {
     bgfx::ShaderHandle vs = make(WG_SHADER(vs_ui), sizeof(WG_SHADER(vs_ui)), "vs_ui");
     bgfx::ShaderHandle fs = make(WG_SHADER(fs_ui), sizeof(WG_SHADER(fs_ui)), "fs_ui");
+    return bgfx::createProgram(vs, fs, true);
+}
+
+bgfx::ProgramHandle createWaterProgram() {
+    bgfx::ShaderHandle vs = make(WG_SHADER(vs_water), sizeof(WG_SHADER(vs_water)), "vs_water");
+    bgfx::ShaderHandle fs = make(WG_SHADER(fs_water), sizeof(WG_SHADER(fs_water)), "fs_water");
+    return bgfx::createProgram(vs, fs, true);
+}
+
+bgfx::ProgramHandle createRockProgram() {
+    bgfx::ShaderHandle vs = make(WG_SHADER(vs_rock), sizeof(WG_SHADER(vs_rock)), "vs_rock");
+    bgfx::ShaderHandle fs = make(WG_SHADER(fs_char), sizeof(WG_SHADER(fs_char)), "fs_char");
+    return bgfx::createProgram(vs, fs, true);
+}
+
+bgfx::ProgramHandle createCloudProgram() {
+    bgfx::ShaderHandle vs = make(WG_SHADER(vs_cloud), sizeof(WG_SHADER(vs_cloud)), "vs_cloud");
+    bgfx::ShaderHandle fs = make(WG_SHADER(fs_cloud), sizeof(WG_SHADER(fs_cloud)), "fs_cloud");
+    return bgfx::createProgram(vs, fs, true);
+}
+
+bgfx::ProgramHandle createMapProgram() {
+    bgfx::ShaderHandle vs = make(WG_SHADER(vs_ui), sizeof(WG_SHADER(vs_ui)), "vs_ui");
+    bgfx::ShaderHandle fs = make(WG_SHADER(fs_map), sizeof(WG_SHADER(fs_map)), "fs_map");
     return bgfx::createProgram(vs, fs, true);
 }
 

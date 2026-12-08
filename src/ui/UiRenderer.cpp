@@ -88,6 +88,31 @@ void UiRenderer::rect(f32 x, f32 y, f32 w, f32 h, const glm::vec4& color,
     bgfx::submit(m_view, m_program);
 }
 
+void UiRenderer::rectCustom(f32 x, f32 y, f32 w, f32 h, const glm::vec4& color, glm::vec2 uv0, glm::vec2 uv1,
+                            bgfx::ProgramHandle program, bgfx::TextureHandle tex0,
+                            bgfx::UniformHandle sampler1, bgfx::TextureHandle tex1) {
+    if (!bgfx::isValid(program)) return;
+    if (bgfx::getAvailTransientVertexBuffer(4, uiLayout()) < 4) return;
+    bgfx::TransientVertexBuffer tvb;
+    bgfx::TransientIndexBuffer  tib;
+    bgfx::allocTransientVertexBuffer(&tvb, 4, uiLayout());
+    bgfx::allocTransientIndexBuffer(&tib, 6);
+    auto* v = (UiVertex*)tvb.data;
+    const u32 c = pack(color);
+    v[0] = { x,     y,     0, c, uv0.x, uv0.y };
+    v[1] = { x + w, y,     0, c, uv1.x, uv0.y };
+    v[2] = { x,     y + h, 0, c, uv0.x, uv1.y };
+    v[3] = { x + w, y + h, 0, c, uv1.x, uv1.y };
+    auto* i = (u16*)tib.data;
+    i[0] = 0; i[1] = 1; i[2] = 2; i[3] = 2; i[4] = 1; i[5] = 3;
+    bgfx::setVertexBuffer(0, &tvb);
+    bgfx::setIndexBuffer(&tib);
+    bgfx::setTexture(0, m_sampler, bgfx::isValid(tex0) ? tex0 : m_white);
+    if (bgfx::isValid(sampler1)) bgfx::setTexture(1, sampler1, bgfx::isValid(tex1) ? tex1 : m_white);
+    bgfx::setState(kState);
+    bgfx::submit(m_view, program);
+}
+
 void UiRenderer::triangle(glm::vec2 a, glm::vec2 b, glm::vec2 c, const glm::vec4& color) {
     if (bgfx::getAvailTransientVertexBuffer(3, uiLayout()) < 3) return;
     bgfx::TransientVertexBuffer tvb;

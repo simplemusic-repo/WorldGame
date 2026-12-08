@@ -1,9 +1,11 @@
 $input v_normal, v_color0, v_info, v_worldPos
 
-// Gras-Fragment-Shader: dunkler Fuß, helle sonnige Spitze (BotW-Look)
+// Gras-Fragment-Shader (BotW-Look): satter Fuß, hell gelbgrüne Spitzen,
+// die im Gegenlicht leuchten
 
 #include <bgfx_shader.sh>
 
+uniform vec4 u_lightDir;
 uniform vec4 u_lightColor;  // rgb = Sonne, a = Umgebungslicht
 uniform vec4 u_camPos;
 uniform vec4 u_fogColor;
@@ -15,14 +17,21 @@ void main()
     float seed = v_info.y;
     vec3  col  = v_color0.rgb;
 
-    // Fuß im Schatten der Nachbarhalme, Spitze im Licht – leicht gelblich
-    col *= mix(0.62, 1.10, tip);
-    col  = mix(col, col * vec3(1.10, 1.08, 0.80), tip * tip * 0.6);
+    // Fuß im Schatten der Nachbarhalme, Spitze hell und leicht gelblich
+    col *= mix(0.58, 1.12, tip);
+    col  = mix(col, vec3(0.86, 0.93, 0.56), tip * tip * 0.45);
     col *= 0.94 + seed * 0.12;
 
-    vec3 lit = col * (u_lightColor.rgb * 0.92 + vec3_splat(u_lightColor.a) * 0.25);
+    vec3 lit = col * (u_lightColor.rgb * 0.95 + vec3_splat(u_lightColor.a) * 0.22);
+
+    // Gegenlicht: Spitzen leuchten, wenn man Richtung Sonne schaut
+    vec3  V    = normalize(u_camPos.xyz - v_worldPos);
+    vec3  L    = normalize(-u_lightDir.xyz);
+    float back = pow(max(dot(-V, L), 0.0), 3.0) * tip;
+    lit += back * vec3(0.30, 0.32, 0.12);
+
     float lum = dot(lit, vec3(0.299, 0.587, 0.114));
-    lit = mix(vec3_splat(lum), lit, 1.22);
+    lit = mix(vec3_splat(lum), lit, 1.15);
 
     float dist = length(v_worldPos - u_camPos.xyz);
     float fog  = smoothstep(u_fogParams.x, u_fogParams.y, dist) * u_fogParams.z;

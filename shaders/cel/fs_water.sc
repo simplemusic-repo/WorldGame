@@ -1,0 +1,132 @@
+$input v_info, v_worldPos, v_flow
+
+// ─────────────────────────────────────────────────────────────
+//  Wasser im BotW-Stil
+//  - Farbe nach Tiefe: klares Türkis im Flachen, tiefes Blau draußen
+//  - Wellen aus drei Rauschschichten, die sich unterschiedlich schnell
+//    in schiefen Richtungen bewegen → keine erkennbare Wiederholung
+//  - Sonnenglitzern in harten Stufen, helle Lichtstreifen im Flachen,
+//    Himmelsspiegelung am flachen Blickwinkel, Schaum am Ufer
+//  - Flüsse strömen sichtbar talwärts Richtung Meer (zwei versetzte
+//    Phasen werden überblendet → endloses Fließen ohne Sprung)
+// ─────────────────────────────────────────────────────────────
+
+#include <bgfx_shader.sh>
+
+uniform vec4 u_lightDir;
+uniform vec4 u_lightColor;
+uniform vec4 u_camPos;
+uniform vec4 u_fogColor;
+uniform vec4 u_fogParams;
+uniform vec4 u_holeRect;
+uniform vec4 u_time;
+
+float hash12(vec2 p)
+{
+    vec3 p3 = fract(vec3(p.xyx) * 0.1031);
+    p3 += dot(p3, p3.yzx + 33.33);
+    return fract((p3.x + p3.y) * p3.z);
+}
+
+float vnoise(vec2 p)
+{
+    vec2 i = floor(p);
+    vec2 f = fract(p);
+    vec2 u = f * f * (3.0 - 2.0 * f);
+    float a = hash12(i);
+    float b = hash12(i + vec2(1.0, 0.0));
+    float c = hash12(i + vec2(0.0, 1.0));
+    float d = hash12(i + vec2(1.0, 1.0));
+    return mix(mix(a, b, u.x), mix(c, d, u.x), u.y);
+}
+
+// Wellenhöhe (willkürliche Einheit) an Stelle p zur Zeit t
+float waves(vec2 p, float t)
+{
+    float h = vnoise(p * 0.045 + vec2( 0.031,  0.017) * t) * 1.00;
+    h      += vnoise(p * 0.110 + vec2(-0.047,  0.029) * t) * 0.50;
+    h      += vnoise(p * 0.310 + vec2( 0.023, -0.061) * t) * 0.22;
+    return h;
+}
+
+void main()
+{
+    if (v_worldPos.x > u_holeRect.x && v_worldPos.x < u_holeRect.z &&
+        v_worldPos.z > u_holeRect.y && v_worldPos.z < u_holeRect.w)
+        discard;
+
+    float t     = u_time.x;
+    float depth = max(v_info.x, 0.0);
+    // Wiederholung nach 8 km – praktisch unsichtbar, hält die Zahlen genau
+    vec2  p     = mod(v_worldPos.xz, 8192.0);
+
+    // Wellennormale aus Differenzen
+    // Strömung: Muster wird mit dem Wasser mitgetragen. Zwei Phasen,
+    // jeweils halb versetzt, werden weich überblendet → kein Rücksprung.
+    vec2  flow = v_flow;
+    float fsp  = length(flow);
+    float ph0  = fract(t * 0.2);
+    float ph1  = fract(t * 0.2 + 0.5);
+    float wb   = abs(2.0 * ph0 - 1.0);           // Gewicht Phase 1
+    vec2  o0   = -flow * ph0 * 5.0;
+    vec2  o1   = -flow * ph1 * 5.0 + vec2(37.0, 11.0);
+    float tw   = t * (1.0 - smoothstep(0.0, 0.6, fsp) * 0.7);   // Fluss: eigene Drift kleiner
+
+    float e  = 0.6;
+    float h0 = mix(waves(p + o0, tw),                 waves(p + o1, tw),                 wb);
+    float hx = mix(waves(p + o0 + vec2(e, 0.0), tw),  waves(p + o1 + vec2(e, 0.0), tw),  wb);
+    float hz = mix(waves(p + o0 + vec2(0.0, e), tw),  waves(p + o1 + vec2(0.0, e), tw),  wb);
+    vec3  n  = normalize(vec3((h0 - hx) * 0.9, 1.0, (h0 - hz) * 0.9));
+
+    vec3  V  = normalize(u_camPos.xyz - v_worldPos);
+    vec3  L  = normalize(-u_lightDir.xyz);
+
+    // Farbe nach Tiefe
+    vec3 shallow = vec3(0.45, 0.88, 0.86);
+    vec3 mid     = vec3(0.14, 0.62, 0.78);
+    vec3 deep    = vec3(0.05, 0.30, 0.58);
+    float d1 = smoothstep(0.0, 2.5, depth);
+    float d2 = smoothstep(2.5, 9.0, depth);
+    vec3 col = mix(mix(shallow, mid, d1), deep, d2);
+
+    // helle Lichtstreifen im Flachwasser (wie Sonnenkringel am Grund)
+    float band0 = vnoise((p + o0) * 0.18 + vec2(0.07, -0.05) * tw) + vnoise((p + o0) * 0.41 - vec2(0.03, 0.09) * tw) * 0.6;
+    float band1 = vnoise((p + o1) * 0.18 + vec2(0.07, -0.05) * tw) + vnoise((p + o1) * 0.41 - vec2(0.03, 0.09) * tw) * 0.6;
+    float band  = mix(band0, band1, wb);
+    col += smoothstep(0.98, 1.08, band) * (1.0 - d1 * 0.7) * 0.28;
+
+    // Fluss: helle Schlieren in Fließrichtung, mit dem Wasser treibend
+    if (fsp > 0.01)
+    {
+        vec2  dir  = flow / fsp;
+        vec2  q0   = vec2(dot(p + o0, dir) * 0.06, dot(p + o0, vec2(-dir.y, dir.x)) * 0.5);
+        vec2  q1   = vec2(dot(p + o1, dir) * 0.06, dot(p + o1, vec2(-dir.y, dir.x)) * 0.5);
+        float st   = mix(vnoise(q0), vnoise(q1), wb);
+        col += smoothstep(0.72, 0.9, st) * smoothstep(0.0, 0.5, fsp) * 0.16;
+    }
+
+    // Himmel spiegelt sich bei flachem Blick
+    float fres = pow(1.0 - max(dot(n, V), 0.0), 4.0);
+    col = mix(col, u_fogColor.rgb * 1.05, fres * 0.55);
+
+    // Sonnenglitzern in harten Stufen (Comic-Look)
+    vec3  R    = reflect(-L, n);
+    float spec = pow(max(dot(R, V), 0.0), 90.0);
+    col += step(0.35, spec) * 0.55 * u_lightColor.rgb + spec * 0.25;
+
+    // Schaum am Ufer, leicht unruhig
+    float wob  = vnoise(p * 0.5 + vec2(0.0, t * 0.15)) * 0.25;
+    float foam = 1.0 - smoothstep(0.08 + wob * 0.4, 0.35 + wob, depth);
+    col = mix(col, vec3(0.97, 0.99, 1.0), foam * 0.85);
+
+    // Durchsichtig im Flachen, deckend in der Tiefe
+    float alpha = mix(0.50, 0.95, smoothstep(0.0, 6.0, depth));
+    alpha = max(alpha, foam * 0.9);
+    alpha = mix(alpha, 1.0, fres * 0.5);
+
+    float dist = length(v_worldPos - u_camPos.xyz);
+    float fog  = smoothstep(u_fogParams.x, u_fogParams.y, dist) * u_fogParams.z;
+    col = mix(col, u_fogColor.rgb, fog);
+
+    gl_FragColor = vec4(clamp(col, 0.0, 1.0), alpha);
+}

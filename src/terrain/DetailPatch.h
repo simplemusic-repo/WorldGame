@@ -21,6 +21,11 @@ namespace wg {
 
 class WorldData;
 
+// Gradientenrauschen (ca. -0.7 … 0.7), deterministisch
+f32 gradientNoise(f64 x, f64 y);
+// Weich interpolierte Bodenhöhe in Metern (Catmull-Rom, unter Wasser abgesenkt)
+f32 smoothHeightAt(WorldData& world, f64 lat, f64 lon);
+
 // Natürliche Unebenheit in Metern (0 … ~9), nur von der Position abhängig
 f32 groundDetail(f64 x, f64 z);
 // Bodenhöhe (Welt-y) mit glattem Untergrund + Unebenheiten; weight 0 = grobes Gelände
@@ -42,6 +47,7 @@ public:
     // Baut das Netz neu, wenn sich die Figur weit genug bewegt hat
     void update(const glm::vec3& focus, WorldData& world, const WorldOrigin& origin);
     void draw(bgfx::ViewId view, bgfx::ProgramHandle program) const;
+    void drawWater(bgfx::ViewId view, bgfx::ProgramHandle program) const;
 
     [[nodiscard]] bool valid() const { return bgfx::isValid(m_vbh); }
     // Bereich (xmin, zmin, xmax, zmax), in dem das grobe Gelände ausgespart wird
@@ -49,6 +55,8 @@ public:
 
     // Bodenhöhe inkl. Unebenheiten (Welt-y); außerhalb des Netzes: grobes Gelände
     [[nodiscard]] f32 groundY(f32 x, f32 z, WorldData& world, const WorldOrigin& origin) const;
+    // Wasserspiegel (Welt-y) in der Nähe, kNoWater wenn keins
+    [[nodiscard]] f32 waterY(f32 x, f32 z, WorldData& world, const WorldOrigin& origin) const;
 
 private:
     [[nodiscard]] f32 fadeWeight(f32 x, f32 z) const;
@@ -56,6 +64,7 @@ private:
     glm::vec2 m_center{ 1e30f };
     bgfx::VertexBufferHandle m_vbh = BGFX_INVALID_HANDLE;
     bgfx::IndexBufferHandle  m_ibh = BGFX_INVALID_HANDLE;
+    bgfx::VertexBufferHandle m_waterVbh = BGFX_INVALID_HANDLE;
 };
 
 } // namespace wg

@@ -11,12 +11,15 @@
 #include "ui/UiRenderer.h"
 #include "ui/WorldMap.h"
 #include "vegetation/Grass.h"
+#include "vegetation/Rocks.h"
+#include "sky/Clouds.h"
 #include "world/WorldData.h"
 #include "world/WorldDownloader.h"
 
 #include <bgfx/bgfx.h>
 #include <curl/curl.h>
 #include <glm/glm.hpp>
+#include <glm/gtc/matrix_inverse.hpp>
 
 #include <algorithm>
 #include <cstdlib>
@@ -52,8 +55,13 @@ static std::string cacheDir() {
 static std::vector<std::string> worldCandidates() {
     std::vector<std::string> c;
     if (char* base = SDL_GetBasePath()) {          // Ordner des Spiels (zuerst!)
-        c.push_back((fs::path(base) / kWorldFile).string());
+        fs::path dir(base);
         SDL_free(base);
+        // macOS-App: SDL liefert …/WorldGame.app/Contents/Resources/ –
+        // die Welt liegt im Ordner NEBEN der App (nie in der App selbst)
+        for (fs::path p = dir; !p.empty() && p != p.parent_path(); p = p.parent_path())
+            if (p.extension() == ".app") { dir = p.parent_path(); break; }
+        c.push_back((dir / kWorldFile).string());
     }
     c.push_back((fs::path(cacheDir()) / kWorldFile).string());   // Ausweichort
     return c;
@@ -122,11 +130,22 @@ int main(int /*argc*/, char** /*argv*/) {
     wg::GrassField  grass;        // wogendes Gras um die Figur
     wg::UiRenderer  ui;
     wg::WorldMap    worldMap;     // Minikarte + Weltkarte (M)
+    wg::RockField   rocks;        // Steine und Felsbrocken
+    wg::Clouds      clouds;       // zarte Wolken
     wg::GrassVertex::initLayout();
+    wg::WaterVertex::initLayout();
+    wg::RockVertex::initLayout();
     ui.init();
+    clouds.init();
     bgfx::ProgramHandle grassProgram = wg::createGrassProgram();
+    bgfx::ProgramHandle waterProgram = wg::createWaterProgram();
+    bgfx::ProgramHandle rockProgram  = wg::createRockProgram();
+    bgfx::ProgramHandle cloudProgram = wg::createCloudProgram();
     auto u_time      = bgfx::createUniform("u_time",      bgfx::UniformType::Vec4);
     auto u_grassFade = bgfx::createUniform("u_grassFade", bgfx::UniformType::Vec4);
+    auto u_player    = bgfx::createUniform("u_player",    bgfx::UniformType::Vec4);
+    auto u_rockFade  = bgfx::createUniform("u_rockFade",  bgfx::UniformType::Vec4);
+    auto u_cloud     = bgfx::createUniform("u_cloud",     bgfx::UniformType::Vec4);
     f32 timeSec = 0.f;
     wg::TileManagerConfig tileCfg;
     tileCfg.radius = 5;
@@ -148,7 +167,16 @@ int main(int /*argc*/, char** /*argv*/) {
     const u32 skyRgba = 0x9DD3F5ff;   // heller BotW-Himmel
     const float sky[4] = { 0x9D / 255.f, 0xD3 / 255.f, 0xF5 / 255.f, 1.f };
 
-    // Ortswechsel (Weltkarte, Doppelklick): neuer Ursprung, alles neu aufbauen
+    // Standhöhe an einer Stelle: exakt der feine Boden, im Wasser schwimmend
+    auto standY = [&](f32 x, f32 z) {
+        f32 g = detail.groundY(x, z, world, origin);
+        const f32 w = detail.waterY(x, z, world, origin);
+        if (w != wg::kNoWater && w - 0.55f > g) g = w - 0.55f;
+        return g;
+    };
+
+    // Ortswechsel (Weltkarte, Doppelklick): neuer Ursprung, alles neu aufbauen.
+    // Die Figur steht danach sofort exakt auf dem Boden (kein Fallen).
     auto travelTo = [&](f64 lat, f64 lon) {
         WG_LOG_INFO("Reise nach %.4f N, %.4f E", lat, lon);
         origin.set(lat, lon);
@@ -156,9 +184,12 @@ int main(int /*argc*/, char** /*argv*/) {
         tiles.init(tileCfg, &world, origin);
         detail.release();
         grass.release();
+        rocks.release();
         worldMap.resetMinimap();
-        const f32 g = wg::terrainHeightAt(world, lat, lon) * origin.heightScale;
-        player.place({ 0.f, g + 0.5f, 0.f }, player.heading());
+        detail.update({ 0.f, 0.f, 0.f }, world, origin);   // feinen Boden gleich bauen
+        player.place({ 0.f, standY(0.f, 0.f), 0.f }, player.heading());
+        player.applyCamera(camera, world, origin);
+        clouds.update(0.f, camera.position(), player.position().y, true);
         flying = false;
     };
 
@@ -189,8 +220,10 @@ int main(int /*argc*/, char** /*argv*/) {
             }
         }
         if (worldReady && !playerPlaced) {
-            const f32 g = wg::terrainHeightAt(world, kStartLat, kStartLon) * origin.heightScale;
-            player.place({ 0.f, g, 0.f }, 0.f);   // Blick nach Süden (+z) zu den Alpen
+            detail.update({ 0.f, 0.f, 0.f }, world, origin);
+            player.place({ 0.f, standY(0.f, 0.f), 0.f }, 0.f);   // Blick nach Süden (+z) zu den Alpen
+            player.applyCamera(camera, world, origin);
+            clouds.update(0.f, camera.position(), player.position().y, true);
             playerPlaced = true;
         }
 
@@ -208,11 +241,13 @@ int main(int /*argc*/, char** /*argv*/) {
             robeIdx = male ? kRobeCount - 1 : 0;
             gnome.equip(wg::gnome::robe(robes[robeIdx].main, robes[robeIdx].trim));
         }
+        bool mapTraveled = false;
         if (worldMap.isOpen()) {
             f64 tLat, tLon;
             if (worldMap.handleInput(window, sw, sh, tLat, tLon)) {
                 travelTo(tLat, tLon);
                 worldMap.setOpen(false, 0, 0);
+                mapTraveled = true;
             }
         }
         if (!worldMap.isOpen() && window.keyPressed(SDL_SCANCODE_F) && worldReady) {
@@ -237,10 +272,48 @@ int main(int /*argc*/, char** /*argv*/) {
             gnome.equip(wg::gnome::robe(robes[robeIdx].main, robes[robeIdx].trim));
         }
 
+        // Doppelklick in die Welt: dorthin springen (vorläufige Testfunktion)
+        if (worldReady && !flying && !mapTraveled && !worldMap.isOpen() && window.doubleClicked()) {
+            f32 mx, my;
+            window.mousePosPixels(mx, my);
+            camera.nearPlane = 0.1f; camera.farPlane = 4000.f;
+            const glm::mat4 inv = glm::inverse(camera.projectionMatrix() * camera.viewMatrix());
+            const f32 nx = mx / (f32)sw * 2.f - 1.f, ny = 1.f - my / (f32)sh * 2.f;
+            const f32 zn = camera.homogeneousDepth ? -1.f : 0.f;
+            glm::vec4 a = inv * glm::vec4(nx, ny, zn, 1.f), b = inv * glm::vec4(nx, ny, 1.f, 1.f);
+            const glm::vec3 ro = glm::vec3(a) / a.w, rd = glm::normalize(glm::vec3(b) / b.w - ro);
+            // Strahl abtasten, Treffer per Halbierung verfeinern
+            f32 t0 = 0.f, t = 0.f;
+            bool hit = false;
+            for (f32 step = 1.f; t < 3000.f; t += step, step = std::min(step * 1.04f, 25.f)) {
+                const glm::vec3 p = ro + rd * t;
+                if (p.y <= standY(p.x, p.z)) { hit = true; break; }
+                t0 = t;
+            }
+            if (hit) {
+                for (int i = 0; i < 20; ++i) {
+                    const f32 tm = 0.5f * (t0 + t);
+                    const glm::vec3 p = ro + rd * tm;
+                    if (p.y <= standY(p.x, p.z)) t = tm; else t0 = tm;
+                }
+                const glm::vec3 p = ro + rd * t;
+                if (glm::length(glm::vec2(p.x, p.z)) < 3000.f && std::abs(p.x - player.position().x) < 350.f
+                    && std::abs(p.z - player.position().z) < 350.f) {
+                    player.place({ p.x, standY(p.x, p.z), p.z }, player.heading());
+                } else {
+                    f64 la, lo;
+                    origin.toLatLon(p, la, lo);
+                    travelTo(la, lo);
+                }
+            }
+        }
+
         double camLat = 0, camLon = 0;
         if (worldReady && !flying) {
+            if (!worldMap.isOpen()) worldMap.handleMinimapInput(window, sw, sh);
             detail.update(player.position(), world, origin);
             grass.update(player.position(), world, origin);
+            rocks.update(player.position(), world, origin);
             if (!worldMap.isOpen()) player.update(window, dt, world, origin);
             gnome.update(dt, player.speed(), player.airborne());
             player.applyCamera(camera, world, origin);
@@ -266,10 +339,13 @@ int main(int /*argc*/, char** /*argv*/) {
         f32 groundM = 0.f;
         if (worldReady) {
             groundM = wg::terrainHeightAt(world, camLat, camLon);
-            const f32 minY = std::max(groundM, 0.f) * origin.heightScale + (flying ? 40.f : 0.2f);
-            if (camera.position().y < minY) camera.positionRef().y = minY;
+            if (flying) {   // beim Laufen hält die Verfolgerkamera selbst Abstand zum Boden
+                const f32 minY = std::max(groundM, 0.f) * origin.heightScale + 40.f;
+                if (camera.position().y < minY) camera.positionRef().y = minY;
+            }
             tiles.update(camLat, camLon);
             tiles.uploadPending();
+            clouds.update(dt, camera.position(), groundM * origin.heightScale);
         }
 
         // ── Zeichnen ─────────────────────────────────────────
@@ -304,29 +380,41 @@ int main(int /*argc*/, char** /*argv*/) {
             bgfx::setUniform(u_fogColor, sky);
             bgfx::setUniform(u_fogParams, fogP);
             bgfx::setUniform(u_holeRect, noHole);
+            const float tm[4] = { timeSec, 0, 0, 0 };
+            bgfx::setUniform(u_time, tm);
+            // Ferne: Landschaft, Wasser, darüber die Wolken
             tiles.drawAll(terrainProgram, VIEW_FAR);
+            if (bgfx::isValid(waterProgram)) tiles.drawWaterAll(waterProgram, VIEW_FAR);
+            clouds.draw(VIEW_FAR, cloudProgram, u_cloud, camera.position());
+
+            // Nähe: grobe Kacheln (mit Loch für den feinen Boden)
             if (!flying && detail.valid()) {
                 const glm::vec4 hr = detail.holeRect();
                 bgfx::setUniform(u_holeRect, &hr[0]);
             }
             tiles.drawNear(terrainProgram, VIEW_NEAR, camLat, camLon);
+            if (bgfx::isValid(waterProgram)) tiles.drawWaterNear(waterProgram, VIEW_NEAR, camLat, camLon);
             if (!flying) {
                 bgfx::setUniform(u_holeRect, noHole);
                 detail.draw(VIEW_NEAR, terrainProgram);
-                const float tm[4] = { timeSec, 0, 0, 0 };
-                const float gf[4] = { (wg::GrassField::kRadius - 0.6f) * wg::GrassField::kChunk,
-                                      (wg::GrassField::kRadius + 0.2f) * wg::GrassField::kChunk, 0, 0 };
-                bgfx::setUniform(u_time, tm);
+                const glm::vec3 pp = player.position();
+                const float up[4] = { pp.x, pp.y, pp.z, 0.9f };
+                const float gf[4] = { 0.f, wg::GrassField::fadeEnd(), 0, 0 };
+                const float rf[4] = { wg::RockField::fadeStart(), wg::RockField::fadeEnd(), 0, 0 };
+                bgfx::setUniform(u_player, up);
                 bgfx::setUniform(u_grassFade, gf);
+                bgfx::setUniform(u_rockFade, rf);
                 if (bgfx::isValid(grassProgram)) grass.draw(VIEW_NEAR, grassProgram);
+                if (bgfx::isValid(rockProgram))  rocks.draw(VIEW_NEAR, rockProgram);
                 if (bgfx::isValid(charProgram))
                     gnome.draw(VIEW_NEAR, charProgram, player.worldMatrix(), player.floorY());
+                if (bgfx::isValid(waterProgram)) detail.drawWater(VIEW_NEAR, waterProgram);   // durchsichtig: zuletzt
             }
         }
 
         // ── Oberfläche: Minikarte / Weltkarte ───────────────
         if (worldReady) {
-            worldMap.update(pLat, pLon);
+            worldMap.update(pLat, pLon, dt);
             const f32 hd = player.heading();
             const f32 mapAngle = std::atan2(std::sin(hd), -std::cos(hd));   // 0 = Norden, im Uhrzeigersinn
             ui.begin(2, sw, sh);
@@ -356,12 +444,12 @@ int main(int /*argc*/, char** /*argv*/) {
                 renderer.backendName(), fpsSmooth, camLat, camLon, robes[robeIdx].name,
                 tiles.tilesReady(), tiles.tilesLoading());
             if (worldMap.isOpen())
-                bgfx::dbgTextPrintf(1, 2, 0x0e, "WELTKARTE%s | Mausrad: Zoom | Ziehen: verschieben | Doppelklick: dorthin reisen | M/ESC: schliessen | Zeiger: %.3f N  %.3f E",
+                bgfx::dbgTextPrintf(1, 2, 0x0e, "WELTKARTE%s | Mausrad: Zoom | Ziehen: drehen | Doppelklick: dorthin reisen | M/ESC: schliessen | Zeiger: %.3f N  %.3f E",
                     worldMap.worldReady() ? "" : " (wird erstellt ...)", worldMap.cursorLatLon().x, worldMap.cursorLatLon().y);
             else if (flying)
                 bgfx::dbgTextPrintf(1, 2, 0x07, "FLUG: WASD | Q/E runter/hoch | Shift schnell | Maus halten: umsehen | F landen | ESC Ende");
             else
-                bgfx::dbgTextPrintf(1, 2, 0x07, "W/S laufen | Shift rennen | A/D drehen | Q/E seitwaerts | Leertaste springen | Maus L: Kamera, R: lenken | Rad: Zoom | M Karte | T Robe | * Gnom/Gnomin | F Flug | ESC");
+                bgfx::dbgTextPrintf(1, 2, 0x07, "W/S laufen | Shift rennen | A/D drehen | Q/E seitwaerts | Leertaste springen | Maus L: Kamera, R: lenken, beide: laufen | Rad: Zoom | Doppelklick: hinspringen | M Karte | T Robe | * Gnom/Gnomin | F Flug | ESC");
             break;
         }
 
@@ -372,12 +460,16 @@ int main(int /*argc*/, char** /*argv*/) {
     tiles.shutdown();
     detail.release();
     grass.release();
+    rocks.release();
+    clouds.release();
     gnome.release();
     worldMap.shutdown();
     ui.shutdown();
     if (bgfx::isValid(grassProgram)) bgfx::destroy(grassProgram);
-    bgfx::destroy(u_time);
-    bgfx::destroy(u_grassFade);
+    for (auto p : { waterProgram, rockProgram, cloudProgram })
+        if (bgfx::isValid(p)) bgfx::destroy(p);
+    for (auto u : { u_time, u_grassFade, u_player, u_rockFade, u_cloud })
+        bgfx::destroy(u);
     if (bgfx::isValid(terrainProgram)) bgfx::destroy(terrainProgram);
     if (bgfx::isValid(charProgram))    bgfx::destroy(charProgram);
     for (auto u : { u_lightDir, u_lightColor, u_camPos, u_fogColor, u_fogParams, u_holeRect })

@@ -170,14 +170,14 @@ if(WG_COMPILE_SHADERS)
     include(${bgfx_cmake_SOURCE_DIR}/cmake/bgfxToolUtils.cmake)
     set(WG_SHADER_OUT ${CMAKE_BINARY_DIR}/shaders_gen)
     bgfx_compile_shaders(TYPE VERTEX
-        SHADERS ${WG_SHADER_SRC}/vs_terrain.sc ${WG_SHADER_SRC}/vs_char.sc ${WG_SHADER_SRC}/vs_grass.sc ${WG_SHADER_SRC}/vs_ui.sc
+        SHADERS ${WG_SHADER_SRC}/vs_terrain.sc ${WG_SHADER_SRC}/vs_char.sc ${WG_SHADER_SRC}/vs_grass.sc ${WG_SHADER_SRC}/vs_ui.sc ${WG_SHADER_SRC}/vs_water.sc ${WG_SHADER_SRC}/vs_rock.sc ${WG_SHADER_SRC}/vs_cloud.sc
         VARYING_DEF ${WG_SHADER_SRC}/varying.def.sc
         OUTPUT_DIR ${WG_SHADER_OUT}
         PROFILES ${WG_SHADER_PROFILE}
         OUT_FILES_VAR WG_VS_FILES
         AS_HEADERS)
     bgfx_compile_shaders(TYPE FRAGMENT
-        SHADERS ${WG_SHADER_SRC}/fs_terrain.sc ${WG_SHADER_SRC}/fs_char.sc ${WG_SHADER_SRC}/fs_grass.sc ${WG_SHADER_SRC}/fs_ui.sc
+        SHADERS ${WG_SHADER_SRC}/fs_terrain.sc ${WG_SHADER_SRC}/fs_char.sc ${WG_SHADER_SRC}/fs_grass.sc ${WG_SHADER_SRC}/fs_ui.sc ${WG_SHADER_SRC}/fs_water.sc ${WG_SHADER_SRC}/fs_cloud.sc ${WG_SHADER_SRC}/fs_map.sc
         VARYING_DEF ${WG_SHADER_SRC}/varying.def.sc
         OUTPUT_DIR ${WG_SHADER_OUT}
         PROFILES ${WG_SHADER_PROFILE}
@@ -202,6 +202,21 @@ file(GLOB_RECURSE WG_SOURCES
 )
 
 add_executable(WorldGame ${WG_SOURCES} ${WG_VS_FILES} ${WG_FS_FILES})
+
+# macOS: richtige App (WorldGame.app) – startet per Doppelklick ohne Terminal
+if(APPLE)
+    set_target_properties(WorldGame PROPERTIES
+        MACOSX_BUNDLE TRUE
+        MACOSX_BUNDLE_INFO_PLIST ${CMAKE_SOURCE_DIR}/cmake/Info.plist.in
+        MACOSX_BUNDLE_BUNDLE_NAME "WorldGame"
+        MACOSX_BUNDLE_GUI_IDENTIFIER "com.simplemusic.worldgame"
+        MACOSX_BUNDLE_BUNDLE_VERSION "0.1"
+        MACOSX_BUNDLE_SHORT_VERSION_STRING "0.1")
+endif()
+# Windows: Fensteranwendung ohne Konsolenfenster
+if(WIN32)
+    set_target_properties(WorldGame PROPERTIES WIN32_EXECUTABLE TRUE)
+endif()
 
 # bgfx/bx/bimg Include-Pfade kommen automatisch über die Targets
 target_include_directories(WorldGame PRIVATE src ${WG_SHADER_INCLUDE})
@@ -251,12 +266,19 @@ endif()
 # ─────────────────────────────────────────────
 #  Copy shaders/assets to build dir
 # ─────────────────────────────────────────────
-add_custom_command(TARGET WorldGame POST_BUILD
-    COMMAND ${CMAKE_COMMAND} -E copy_directory
-        ${CMAKE_SOURCE_DIR}/shaders
-        $<TARGET_FILE_DIR:WorldGame>/shaders
-    COMMAND ${CMAKE_COMMAND} -E copy_directory
-        ${CMAKE_SOURCE_DIR}/assets
-        $<TARGET_FILE_DIR:WorldGame>/assets
-    COMMENT "Copying shaders and assets..."
-)
+if(APPLE)
+    # Shader sind eingebaut; Assets kommen in WorldGame.app/Contents/Resources
+    add_custom_command(TARGET WorldGame POST_BUILD
+        COMMAND ${CMAKE_COMMAND} -E copy_directory
+            ${CMAKE_SOURCE_DIR}/assets
+            $<TARGET_FILE_DIR:WorldGame>/../Resources/assets
+        COMMENT "Copying assets into the app bundle..."
+    )
+else()
+    add_custom_command(TARGET WorldGame POST_BUILD
+        COMMAND ${CMAKE_COMMAND} -E copy_directory
+            ${CMAKE_SOURCE_DIR}/assets
+            $<TARGET_FILE_DIR:WorldGame>/assets
+        COMMENT "Copying assets..."
+    )
+endif()

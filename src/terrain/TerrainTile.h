@@ -30,6 +30,21 @@ struct TerrainVertex {
     static void initLayout();
 };
 
+// Wasseroberfläche: Position + Wassertiefe an dieser Stelle (für die Farbe)
+struct WaterVertex {
+    f32 x, y, z;
+    f32 depth, pad;
+    f32 fx, fz;          // Fließrichtung × Tempo (m/s), 0 bei Seen und Meer
+
+    static bgfx::VertexLayout layout;
+    static void initLayout();
+};
+
+// Wasserzellen bekommen einen Grund unter dem Wasserspiegel → das Ufer
+// entsteht dort, wo das Gelände die Wasserfläche schneidet (weich, unregelmäßig)
+constexpr f32 kWaterDepth = 8.f;   // m
+constexpr f32 kNoWater    = -1e9f;
+
 struct TileKey {
     i32 ty = 0, tx = 0;   // Kachelzeile (ab Nordpol), Kachelspalte (ab -180°), ungewickelt
     bool operator==(const TileKey& o) const { return ty == o.ty && tx == o.tx; }
@@ -62,9 +77,22 @@ struct WorldOrigin {
     }
 };
 
+// Boden einer Zelle: Höhe des Grundes (unter Wasser abgesenkt) und Wasserspiegel
+void sampleGround(WorldData& world, i64 row, i64 col, f32& ground, f32& level, bool& water);
+
 // Bodenhöhe (Meter) exakt so, wie das Gelände-Mesh sie zeichnet
 // (gleiche Dreiecksaufteilung), damit die Figur nicht schwebt/einsinkt.
+// Unter Wasser: Höhe des Grundes.
 f32 terrainHeightAt(WorldData& world, f64 lat, f64 lon, bool* water = nullptr);
+
+// Wasserspiegel (Meter) in der Nähe dieses Punkts, kNoWater wenn kein Wasser
+// Strömung eines Flusses an dieser Stelle: talwärts entlang des Wasserspiegels
+// (also immer Richtung Meer), x = Osten, y = Süden; (0,0) bei Seen und Meer
+glm::vec2 waterFlowAt(WorldData& world, f64 lat, f64 lon);
+// Strömung aus 3 × 3 Wasserspiegeln (Mitte = [1][1], kNoWater = Land)
+glm::vec2 flowFromLevels(const f32 l[3][3]);
+
+f32 waterLevelAt(WorldData& world, f64 lat, f64 lon);
 
 // Vegetation am Ort (nächster Rasterpunkt; ohne Vegetationsdaten aus dem Klima abgeleitet)
 enum class Vegetation : u8;
@@ -89,6 +117,7 @@ public:
     [[nodiscard]] bool uploaded() const { return bgfx::isValid(m_vbh); }
     [[nodiscard]] TileKey key()   const { return m_key; }
     [[nodiscard]] bgfx::VertexBufferHandle vbh() const { return m_vbh; }
+    [[nodiscard]] bgfx::VertexBufferHandle waterVbh() const { return m_waterVbh; }
 
     static bgfx::IndexBufferHandle sharedIndexBuffer();
     static void destroyShared();
@@ -96,8 +125,10 @@ public:
 private:
     TileKey m_key;
     std::vector<TerrainVertex> m_verts;
+    std::vector<WaterVertex>   m_waterVerts;
     bool m_built = false;
     bgfx::VertexBufferHandle m_vbh = BGFX_INVALID_HANDLE;
+    bgfx::VertexBufferHandle m_waterVbh = BGFX_INVALID_HANDLE;
 };
 
 } // namespace wg
