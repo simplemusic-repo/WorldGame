@@ -136,6 +136,16 @@ def main(src, outdir, mid="gnome"):
         ty = np.clip((hy0 - y) / (hy0 - hy1), 0, 1)
         dHand = np.sqrt((x - hdx) ** 2 + (y - (hy0 + (hy1 - hy0) * ty)) ** 2)
         body = (y < shy - 0.03) & (y > hdy - 0.10) & (x < ax - 0.03) & (nx > 0.1) & (dHand > 0.065)
+        # Abstand zur Arm-Achse quer zum Arm (zum Körper/nach unten hin): was
+        # deutlich unter bzw. innen neben dem Arm liegt, ist Jacke/Weste → Körper
+        def perp(ax0, ay0, ax1, ay1):
+            dx, dy = ax1 - ax0, ay1 - ay0
+            L = max(np.hypot(dx, dy), 1e-6); dx, dy = dx / L, dy / L
+            return (x - ax0) * (-dy) * -1 + (y - ay0) * dx * -1   # + = zur Körperseite/unten
+        sU = perp(shx, shy, ex, ey)
+        sF = perp(ex, ey, hdx, hdy)
+        sPerp = np.where(y > ey, sU, sF)
+        body |= (y < shy + 0.01) & (sPerp > 0.052) & (dHand > 0.05)
         # tiefer innen (unterhalb des Ellbogens): Rock, Taschen, Rollen gehören zum Körper
         body |= (y < ey - 0.04) & (y > hdy - 0.10) & (x < ax - 0.05) & (dHand > 0.05)
         for k in (BONES.index(ua), BONES.index(fa)):
