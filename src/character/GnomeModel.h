@@ -75,6 +75,7 @@ private:
     f32 m_walk = 0.f;       // 0 = steht … 1 = läuft
     f32 m_pace = 0.f;       // Tempo relativ zum Laufen (0 … ~1,6)
     f32 m_air = 0.f;        // 0 = am Boden … 1 = in der Luft
+    f32 m_jumpT = 0.f;      // Zeit seit dem Absprung (Sprung-Animation)
     // inverse Kinematik (Modelleinheiten, weich nachgeführt)
     f32 m_ikPelvis = 0.f, m_ikRaiseL = 0.f, m_ikRaiseR = 0.f;
     glm::vec3 m_groundNormal{ 0.f, 1.f, 0.f };

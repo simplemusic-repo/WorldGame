@@ -139,13 +139,14 @@ bool GnomeModel::load(const std::string& dir, const std::string& id) {
 namespace {
 // Gemessene Laufkurven (tools/anims/extract_gait.py, Quaternius CC0):
 // gleichmäßig verteilte Stützpunkte, periodisch und weich (Catmull-Rom)
-f32 gaitTable(const float (&k)[gait::kN], f32 p) {
+template <int N>
+f32 gaitTable(const float (&k)[N], f32 p) {
     p -= std::floor(p);
-    const f32 x = p * gait::kN;
-    const int i1 = (int)x % gait::kN;
+    const f32 x = p * N;
+    const int i1 = (int)x % N;
     const f32 t = x - std::floor(x);
-    const f32 v0 = k[(i1 + gait::kN - 1) % gait::kN], v1 = k[i1];
-    const f32 v2 = k[(i1 + 1) % gait::kN], v3 = k[(i1 + 2) % gait::kN];
+    const f32 v0 = k[(i1 + N - 1) % N], v1 = k[i1];
+    const f32 v2 = k[(i1 + 1) % N], v3 = k[(i1 + 2) % N];
     const f32 t2 = t * t, t3 = t2 * t;
     return 0.5f * ((2.f * v1) + (-v0 + v2) * t + (2.f * v0 - 5.f * v1 + 4.f * v2 - v3) * t2
                    + (-v0 + 3.f * v1 - 3.f * v2 + v3) * t3);
@@ -164,6 +165,7 @@ void GnomeModel::update(f32 dt, f32 fwdSpeed, f32 sideSpeed, f32 runSpeed, bool 
     m_pace = approach(m_pace, pace, 8.f, dt);
     m_walk = approach(m_walk, speed > 0.2f ? 1.f : 0.f, 7.f, dt);
     m_air  = approach(m_air, airborne ? 1.f : 0.f, airborne ? 10.f : 14.f, dt);
+    m_jumpT = airborne ? m_jumpT + dt : 0.f;   // Sprung-Animation läuft ab dem Absprung
     // seitwärts? (weich umblenden); Richtung merken, solange man sich bewegt
     const f32 sideShare = speed > 0.2f ? std::abs(sideSpeed) / speed : 0.f;
     m_side = approach(m_side, smoothstepf(0.55f, 0.92f, sideShare), 8.f, dt);
@@ -207,9 +209,13 @@ void GnomeModel::update(f32 dt, f32 fwdSpeed, f32 sideSpeed, f32 runSpeed, bool 
         abdL *= sw; abdR *= sw;
         kneeL += sw * 0.12f; kneeR += sw * 0.12f;                           // leicht in den Knien
     }
-    // Sprung: Knie anziehen
-    thighL += a * 0.75f; thighR += a * 0.25f;
-    kneeL  += a * 1.25f; kneeR  += a * 0.70f;
+    // Sprung: Pose aus der Sprung-Animation (Quaternius jump_loop), langsam schwebend
+    const f32 jp = m_jumpT / gait::kJumpDuration;
+    auto jr = [&](const float (&k)[gait::kJumpN]) { return gaitTable(k, jp) * (kPi / 180.f); };
+    thighL += a * jr(gait::kJump_hipL);  thighR += a * jr(gait::kJump_hipR);
+    kneeL  += a * jr(gait::kJump_kneeL); kneeR  += a * jr(gait::kJump_kneeR);
+    abdL   += a * 0.7f * jr(gait::kJump_abdL);
+    abdR   -= a * 0.7f * jr(gait::kJump_abdR);
 
     // ── Ruhe: jede Figur auf ihre Art, nie ganz steif ─────────
     const IdleStyle& is = m_idle;
@@ -247,14 +253,20 @@ void GnomeModel::update(f32 dt, f32 fwdSpeed, f32 sideSpeed, f32 runSpeed, bool 
     const f32 swingL = fw * gaitRad(kWalk_arm, kJog_arm, p, run);
     const f32 swingR = fw * gaitRad(kWalk_arm, kJog_arm, pR, run);
     // Sprung: Arme kraftvoll nach oben (vorne-oben und seitlich hoch)
-    const f32 uaL = swingL + armIdle + id * 0.03f * breathe - a * 1.35f - sw * 0.1f;
-    const f32 uaR = swingR - armIdle * 0.8f + id * 0.03f * breathe - a * 1.35f - sw * 0.1f;
-    const f32 adduct = 0.22f * (1.f - a) - a * 0.55f + id * 0.03f * breathe - sw * 0.12f;
-    const f32 elbowBase = 0.25f + fw * (0.15f + 0.95f * run) + a * 0.35f + sw * 0.35f
+    // Sprung: Arme seitlich ausgebreitet wie in der Animation (Winkel gegen
+    // die Ruhehaltung des Modells gerechnet)
+    const f32 restArm = std::atan2(std::abs(m_pivot[ForeArmL].x - m_pivot[UpperArmL].x),
+                                   std::max(m_pivot[UpperArmL].y - m_pivot[ForeArmL].y, 1e-3f));
+    const f32 uaL = swingL + armIdle + id * 0.03f * breathe + a * jr(gait::kJump_armL) - sw * 0.1f;
+    const f32 uaR = swingR - armIdle * 0.8f + id * 0.03f * breathe + a * jr(gait::kJump_armR) - sw * 0.1f;
+    const f32 adductG = 0.22f + id * 0.03f * breathe - sw * 0.12f;
+    const f32 adductL = adductG * (1.f - a) + a * (restArm - jr(gait::kJump_armAbdL));
+    const f32 adductR = adductG * (1.f - a) + a * (restArm - jr(gait::kJump_armAbdR));
+    const f32 elbowBase = 0.25f + fw * (0.15f + 0.95f * run) + sw * 0.35f
                         + id * 0.06f * (0.5f + 0.5f * std::sin(t * 0.8f));
     // Unterarm: Beugung pendelt wie in der Animation
-    const f32 elbowL = elbowBase + fw * gaitRad(kWalk_elb, kJog_elb, p, run);
-    const f32 elbowR = elbowBase + fw * gaitRad(kWalk_elb, kJog_elb, pR, run);
+    const f32 elbowL = elbowBase * (1.f - a) + a * jr(gait::kJump_elbL) + fw * gaitRad(kWalk_elb, kJog_elb, p, run);
+    const f32 elbowR = elbowBase * (1.f - a) + a * jr(gait::kJump_elbR) + fw * gaitRad(kWalk_elb, kJog_elb, pR, run);
 
     // ── Körper ───────────────────────────────────────────────
     // Gehen: am höchsten über dem Standbein (2× pro Zyklus), Rennen: tief in der Standphase, hoch in der Flugphase
@@ -265,7 +277,7 @@ void GnomeModel::update(f32 dt, f32 fwdSpeed, f32 sideSpeed, f32 runSpeed, bool 
     const f32 bobSide = 0.015f * -std::cos(2.f * kPi * p * 2.f);
     const f32 bob   = fw * bobGait + sw * bobSide - fw * 0.01f * run
                     + id * (0.004f * breathe - 0.012f * is.bounceAmp * bounce - 0.006f) - a * 0.02f;
-    const f32 lean  = fw * (0.05f + 0.13f * run + 0.10f * std::max(0.f, m_pace - 1.f) + gaitRad(kWalk_lean, kJog_lean, p, run)) * (1.f - 2.f * m_backward) + a * 0.18f;
+    const f32 lean  = fw * (0.05f + 0.13f * run + 0.10f * std::max(0.f, m_pace - 1.f) + gaitRad(kWalk_lean, kJog_lean, p, run)) * (1.f - 2.f * m_backward) + a * jr(gait::kJump_lean);
     const f32 twist = fw * gaitRad(kWalk_twist, kJog_twist, p, run) + id * 0.05f * std::sin(t * is.swayFreq * 0.6f);
     // Hüfte senkt sich zur Schwungbeinseite, Oberkörper pendelt zum Standbein
     const f32 sway  = id * (is.swayAmp * std::sin(t * is.swayFreq) + is.swayAmp * 0.8f * shift)
@@ -285,10 +297,36 @@ void GnomeModel::update(f32 dt, f32 fwdSpeed, f32 sideSpeed, f32 runSpeed, bool 
     const mat4 spine  = pelvis * about(pv[Spine], rx(lean + id * is.breatheAmp * breathe) * ry(-twist * 1.6f) * rz(-sway * 1.5f));
     const mat4 head   = spine * about(pv[Head], ry(lookY - twist * 0.3f) * rx(lookX) * rz(tilt - sway * 0.5f));
     // vorwärts schwingen = Drehung um -x; abspreizen = Drehung um z; Knie beugt = +x
-    const mat4 tL = pelvis * about(pv[ThighL], rz(-sway + abdL) * rx(-thighL));
-    const mat4 tR = pelvis * about(pv[ThighR], rz(-sway + abdR) * rx(-thighR));
-    const mat4 uL = spine * about(pv[UpperArmL], rx(uaL) * rz(-adduct));
-    const mat4 uR = spine * about(pv[UpperArmR], rx(uaR) * rz(adduct));
+    // ── Im Stehen: Füße fest am Boden ────────────────────────
+    // Becken und Oberkörper dürfen sich wiegen; die Beine werden per
+    // Zweigelenk-IK so gestellt, dass die Füße an ihrem Platz bleiben.
+    f32 abdTL = -sway + abdL, abdTR = -sway + abdR;
+    const f32 lockW = id;   // nur im Stehen (in der Luft ist id = 0)
+    if (lockW > 0.001f) {
+        const f32 l1 = pv[ThighL].y - pv[ShinL].y, l2 = pv[ShinL].y - 0.02f;
+        const glm::mat4 inv = glm::inverse(pelvis);
+        auto lock = [&](Bone thighB, f32 raise, f32& abdT, f32& thigh, f32& knee) {
+            const glm::vec3 hip = pv[thighB];
+            // Fuß bleibt unter der Hüfte in Ruhehaltung (Knie minimal gebeugt), IK hebt ihn
+            const glm::vec3 foot(hip.x, hip.y - (l1 + l2) * 0.985f + raise, hip.z);
+            const glm::vec3 d = glm::vec3(inv * glm::vec4(foot, 1.f)) - hip;
+            const f32 L = std::clamp(glm::length(d), 0.35f * (l1 + l2), l1 + l2 - 0.002f);
+            const glm::vec3 e = glm::normalize(d);
+            const f32 kneeA  = kPi - std::acos(std::clamp((l1 * l1 + l2 * l2 - L * L) / (2.f * l1 * l2), -1.f, 1.f));
+            const f32 thighA = std::acos(std::clamp((l1 * l1 + L * L - l2 * l2) / (2.f * l1 * L), -1.f, 1.f));
+            const f32 tLock = std::asin(std::clamp(e.z, -1.f, 1.f)) + thighA;
+            const f32 aLock = std::atan2(e.x, -e.y);
+            abdT  = abdT  + (aLock - abdT) * lockW;
+            thigh = thigh + (tLock - thigh) * lockW;
+            knee  = knee  + (kneeA - knee) * lockW;
+        };
+        lock(ThighL, m_ikRaiseL, abdTL, thighL, kneeL);
+        lock(ThighR, m_ikRaiseR, abdTR, thighR, kneeR);
+    }
+    const mat4 tL = pelvis * about(pv[ThighL], rz(abdTL) * rx(-thighL));
+    const mat4 tR = pelvis * about(pv[ThighR], rz(abdTR) * rx(-thighR));
+    const mat4 uL = spine * about(pv[UpperArmL], rx(uaL) * rz(-adductL));
+    const mat4 uR = spine * about(pv[UpperArmR], rx(uaR) * rz(adductR));
 
     m_bones[Pelvis]    = pelvis;
     m_bones[Spine]     = spine;

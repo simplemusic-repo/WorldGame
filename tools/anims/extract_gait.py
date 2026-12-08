@@ -18,7 +18,7 @@ Alles für das linke Bein / den linken Arm; rechts = halber Zyklus versetzt
 (links und rechts werden dafür gemittelt → sauber symmetrisch).
 Phase 0 = Fersenaufsatz links (wie im Spiel).
 
-Aufruf: extract_gait.py walk_loop.glb jog_loop.glb > src/character/GaitData.h
+Aufruf: extract_gait.py walk_loop.glb jog_loop.glb jump_loop.glb > src/character/GaitData.h
 """
 import json, struct, sys
 import numpy as np
@@ -177,6 +177,34 @@ def extract(path, hip_mean):
     return dur, {k: v[idx] for k, v in res.items()}
 
 
+def extract_jump(path, M=24):
+    """Sprung (Flugphase, Schleife): Pose je Seite, absolute Winkel in Grad."""
+    dur, world = clip_poses(path)
+    rest = world(0.0, bind=True)
+    up = np.array([0., 1., 0.]); fw = np.array([0., 0., 1.]); lt = np.array([1., 0., 0.])
+    keys = ['hipL', 'hipR', 'kneeL', 'kneeR', 'abdL', 'abdR', 'armL', 'armR', 'armAbdL', 'armAbdR',
+            'elbL', 'elbR', 'lean']
+    out = {k: np.zeros(M) for k in keys}
+    for i, t in enumerate(np.linspace(0, dur, M, endpoint=False)):
+        W = world(t)
+        Sb = W['spine_03'][0] @ rest['spine_03'][0].T
+        for s, S in (('L', 'l'), ('R', 'r')):
+            side = lt if s == 'L' else -lt
+            th = W['calf_' + S][1] - W['thigh_' + S][1]; th /= np.linalg.norm(th)
+            ca = W['foot_' + S][1] - W['calf_' + S][1]; ca /= np.linalg.norm(ca)
+            out['hip' + s][i] = angle_in(th, fw, up)
+            out['knee' + s][i] = np.degrees(np.arccos(np.clip(np.dot(th, ca), -1, 1)))
+            out['abd' + s][i] = np.degrees(np.arcsin(np.clip(np.dot(th, side), -1, 1)))
+            ua = W['lowerarm_' + S][1] - W['upperarm_' + S][1]; ua /= np.linalg.norm(ua)
+            fa = W['hand_' + S][1] - W['lowerarm_' + S][1]; fa /= np.linalg.norm(fa)
+            out['arm' + s][i] = -np.degrees(np.arcsin(np.clip(np.dot(ua, Sb @ fw), -1, 1)))
+            out['armAbd' + s][i] = angle_in(ua, Sb @ side, Sb @ up)
+            out['elb' + s][i] = np.degrees(np.arccos(np.clip(np.dot(ua, fa), -1, 1)))
+        sp = W['neck_01'][1] - W['spine_01'][1]; sp /= np.linalg.norm(sp)
+        out['lean'][i] = np.degrees(np.arctan2(np.dot(sp, fw), np.dot(sp, up)))
+    return dur, out
+
+
 def main():
     names = ['Walk', 'Jog']
     print('#pragma once')
@@ -194,6 +222,14 @@ def main():
             vals = ', '.join(fmt % v for v in r[key])
             print('constexpr float k%s_%s[kN] = { %s };' % (nm, key, vals))
             print('// %s %s: min %.2f max %.2f' % (nm, key, r[key].min(), r[key].max()), file=sys.stderr)
+    if len(sys.argv) > 3:
+        dur, r = extract_jump(sys.argv[3])
+        print('// Sprung (Flugphase, Schleife): Zyklus %.3f s, absolute Winkel je Seite' % dur)
+        print('constexpr int kJumpN = %d;' % len(r['hipL']))
+        print('constexpr float kJumpDuration = %.4ff;' % dur)
+        for key, v in r.items():
+            print('constexpr float kJump_%s[kJumpN] = { %s };' % (key, ', '.join('%.2ff' % x for x in v)))
+            print('// Jump %s: min %.1f max %.1f' % (key, v.min(), v.max()), file=sys.stderr)
     print('} // namespace wg::gait')
 
 
