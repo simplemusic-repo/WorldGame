@@ -51,6 +51,14 @@ public:
     [[nodiscard]] void mouseRelMotion(i32& dx, i32& dy) const;
     // Mausrad-Bewegung in diesem Frame (positiv = vom Nutzer weg)
     [[nodiscard]] f32 mouseWheel() const { return m_wheel; }
+    // Mausposition in Pixeln; Klick / Doppelklick (links) in diesem Frame
+    void mousePosPixels(f32& x, f32& y) const;
+    [[nodiscard]] bool leftClicked() const { return m_clicked; }
+    [[nodiscard]] bool doubleClicked() const { return m_doubleClick; }
+    // Eingetippte Zeichen in diesem Frame (unabhängig von der Tastaturbelegung)
+    [[nodiscard]] bool typed(char c) const { return m_text.find(c) != std::string::npos; }
+    void requestClose() { m_shouldClose = true; }
+
     // Taste wurde in diesem Frame neu gedrückt
     [[nodiscard]] bool keyPressed(SDL_Scancode key) const {
         for (auto k : m_pressed) if (k == key) return true;
@@ -67,6 +75,9 @@ private:
     mutable i32 m_mouseDy = 0;
     f32 m_wheel = 0.f;
     std::vector<SDL_Scancode> m_pressed;
+    std::string m_text;
+    bool m_doubleClick = false;
+    bool m_clicked = false;
 };
 
 } // namespace wg

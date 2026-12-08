@@ -32,7 +32,7 @@ public:
     [[nodiscard]] glm::vec3 forward()          const;
 
     f32 moveSpeed  = 600.0f;      // Meter pro Sekunde
-    f32 mouseSens  = 0.15f;       // Grad pro Pixel
+    f32 mouseSens  = 0.12f;       // Grad pro Pixel (20 % sanfter)
     f32 nearPlane  = 30.0f;
     f32 farPlane   = 600000.0f;   // 600 km Sichtweite
     bool homogeneousDepth = true; // aus bgfx::getCaps(): GL -1..1, Metal/DX/Vulkan 0..1

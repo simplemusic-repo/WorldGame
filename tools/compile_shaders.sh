@@ -27,11 +27,11 @@ compile() {   # name typ profil plattform ordner endung
     echo "  $dir/$name.sc.bin.h"
 }
 
-for s in vs_terrain vs_char; do
+for s in vs_terrain vs_char vs_grass vs_ui; do
     compile $s vertex metal osx metal mtl
     compile $s vertex spirv linux spirv spv
 done
-for s in fs_terrain fs_char; do
+for s in fs_terrain fs_char fs_grass fs_ui; do
     compile $s fragment metal osx metal mtl
     compile $s fragment spirv linux spirv spv
 done

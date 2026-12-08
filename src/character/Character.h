@@ -77,13 +77,15 @@ using Meshes = std::array<MeshData, (size_t)Bone::Count>;
 
 // reine Geometrie (GnomeParts.cpp) – ohne Grafikkarte nutzbar, z. B. für Vorschaubilder
 Meshes bodyMeshes();
-Meshes hairMeshes(const glm::vec3& color);
+Meshes hairMeshes(const glm::vec3& color);       // Gnomin: Zöpfe
+Meshes maleHairMeshes(const glm::vec3& color);   // Gnom: Stachelhaar + Bart
 Meshes robeMeshes(const glm::vec3& main, const glm::vec3& trim);
 Meshes bootsMeshes(const glm::vec3& color);
 
 // fertige, austauschbare Items (lädt auf die GPU)
 Item body();                                            // Haut, Gesicht, Hände
 Item hair(const glm::vec3& color);
+Item maleHair(const glm::vec3& color);
 Item robe(const glm::vec3& main, const glm::vec3& trim);
 Item boots(const glm::vec3& color);
 } // namespace gnome

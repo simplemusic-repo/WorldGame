@@ -79,6 +79,21 @@ const glm::vec3 kVegColor[(int)Vegetation::Count] = {
     {120, 160,  80},   // lichter Wald
 };
 
+Vegetation vegetationAt(const WorldData& w, f64 lat, f64 lon) {
+    const WorldInfo& in = w.info();
+    if (w.hasVegetation()) {
+        const f64 vdeg = 180.0 / in.vegH;
+        return w.vegetationCell((i64)std::floor((90.0 - lat) / vdeg), (i64)std::floor((lon + 180.0) / vdeg));
+    }
+    static const Vegetation fromClimate[(int)Climate::Count] = {
+        Vegetation::Water, Vegetation::Ice, Vegetation::Tundra, Vegetation::Conifer,
+        Vegetation::Deciduous, Vegetation::Mediterranean, Vegetation::Grassland,
+        Vegetation::Desert, Vegetation::Savanna, Vegetation::TropicalRainforest };
+    const f64 cdeg = 180.0 / in.climateH;
+    const Climate c = w.climateCell((i64)std::floor((90.0 - lat) / cdeg), (i64)std::floor((lon + 180.0) / cdeg));
+    return (int)c < (int)Climate::Count ? fromClimate[(int)c] : Vegetation::Grassland;
+}
+
 glm::vec3 terrainColorAt(const WorldData& w, f64 lat, f64 lon) {
     if (!w.hasVegetation()) return climateColor(w, lat, lon);
     const WorldInfo& in = w.info();

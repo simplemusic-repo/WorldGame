@@ -42,7 +42,7 @@ void PlayerController::update(Window& win, f32 dt, WorldData& world, const World
 
     // Zoom (WoW: Mausrad)
     if (win.mouseWheel() != 0.f)
-        m_camDist = std::clamp(m_camDist * std::pow(0.85f, win.mouseWheel()), 1.2f, 35.f);
+        m_camDist = std::clamp(m_camDist * std::pow(0.85f, win.mouseWheel()), 1.2f, maxCamDist);
 
     // ── Tastatur ──────────────────────────────────────────────
     const bool w = win.keyDown(SDL_SCANCODE_W) || win.keyDown(SDL_SCANCODE_UP);
@@ -63,8 +63,10 @@ void PlayerController::update(Window& win, f32 dt, WorldData& world, const World
     glm::vec3 move = fwd * ((w ? 1.f : 0.f) - (s ? 0.6f : 0.f)) + left * strafe * 0.8f;
     const f32 len = glm::length(move);
     if (len > 1.f) move /= len;
-    m_pos += move * runSpeed * dt;
-    m_speed = glm::length(move) * runSpeed;
+    const bool sprint = win.keyDown(SDL_SCANCODE_LSHIFT) || win.keyDown(SDL_SCANCODE_RSHIFT);
+    const f32 speed = runSpeed * (sprint ? sprintScale : 1.f);
+    m_pos += move * speed * dt;
+    m_speed = glm::length(move) * speed;
 
     // Kamera folgt beim Laufen sanft hinter die Figur (wie in WoW)
     if (m_speed > 0.1f && !lmb && !rmb)

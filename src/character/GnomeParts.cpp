@@ -68,6 +68,31 @@ Meshes hairMeshes(const vec3& color) {
     return m;
 }
 
+// Männlicher Gnom: türkises Stachelhaar, buschige Brauen, Schnauzer und Bart
+Meshes maleHairMeshes(const vec3& color) {
+    Meshes m;
+    MeshData& h = M(m, Bone::Head);
+    addEllipsoid(h, T({ 0, 0.80f, -0.035f }) * S({ 0.224f, 0.175f, 0.2f }), color, 16, 24);   // Haarkappe
+    // Stacheln: nach oben-hinten, in der Mitte am höchsten (wie ein frecher Kamm)
+    const f32 sp[][4] = { { 0.00f, 0.10f, 0.14f, -0.35f }, { 0.00f, 0.00f, 0.17f, -0.55f },
+                          { 0.00f,-0.10f, 0.15f, -0.85f }, { 0.08f, 0.05f, 0.11f, -0.45f },
+                          {-0.08f, 0.05f, 0.11f, -0.45f }, { 0.10f,-0.06f, 0.10f, -0.75f },
+                          {-0.10f,-0.06f, 0.10f, -0.75f } };
+    for (const auto& s : sp)
+        addFrustum(h, T({ s[0], 0.88f, s[1] }) * Rx(s[3]) * glm::rotate(mat4(1.f), s[0] * 3.f, vec3(0, 0, 1)),
+                   0.06f, 0.004f, s[2], color, 10, false, false);
+    for (f32 sx : { 1.f, -1.f }) {
+        // buschige Augenbrauen
+        addEllipsoid(h, T({ sx * 0.08f, 0.825f, 0.168f }) * Rz(sx * -0.25f) * S({ 0.05f, 0.017f, 0.02f }), color, 6, 10);
+        // Schnauzer: zwei geschwungene Hälften unter der Nase
+        addEllipsoid(h, T({ sx * 0.062f, 0.684f, 0.196f }) * Rz(sx * 0.22f) * S({ 0.072f, 0.024f, 0.028f }), color, 8, 12);
+        addEllipsoid(h, T({ sx * 0.135f, 0.708f, 0.176f }) * Rz(sx * 1.05f) * S({ 0.036f, 0.018f, 0.02f }), color, 6, 10);   // gezwirbelte Enden
+    }
+    addEllipsoid(h, T({ 0, 0.60f, 0.125f }) * S({ 0.105f, 0.07f, 0.08f }), color, 12, 16);   // Bart
+    addEllipsoid(h, T({ 0, 0.555f, 0.15f }) * S({ 0.05f, 0.05f, 0.045f }), color, 8, 12);    // Bartspitze
+    return m;
+}
+
 Meshes robeMeshes(const vec3& main, const vec3& trim) {
     Meshes m;
     const vec3 belt{ 0.45f, 0.28f, 0.15f }, gold{ 0.98f, 0.80f, 0.32f };

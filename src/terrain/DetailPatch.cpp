@@ -90,6 +90,7 @@ void DetailPatch::release() {
     if (bgfx::isValid(m_ibh)) bgfx::destroy(m_ibh);
     m_vbh = BGFX_INVALID_HANDLE;
     m_ibh = BGFX_INVALID_HANDLE;
+    m_center = glm::vec2(1e30f);   // beim nächsten update() neu bauen
 }
 
 f32 DetailPatch::fadeWeight(f32 x, f32 z) const {

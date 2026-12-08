@@ -66,6 +66,10 @@ struct WorldOrigin {
 // (gleiche Dreiecksaufteilung), damit die Figur nicht schwebt/einsinkt.
 f32 terrainHeightAt(WorldData& world, f64 lat, f64 lon, bool* water = nullptr);
 
+// Vegetation am Ort (nächster Rasterpunkt; ohne Vegetationsdaten aus dem Klima abgeleitet)
+enum class Vegetation : u8;
+Vegetation vegetationAt(const WorldData& world, f64 lat, f64 lon);
+
 // Bodenfarbe (RGB 0..255) aus Vegetation/Klima, weich überblendet
 glm::vec3 terrainColorAt(const WorldData& world, f64 lat, f64 lon);
 

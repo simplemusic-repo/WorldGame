@@ -170,14 +170,14 @@ if(WG_COMPILE_SHADERS)
     include(${bgfx_cmake_SOURCE_DIR}/cmake/bgfxToolUtils.cmake)
     set(WG_SHADER_OUT ${CMAKE_BINARY_DIR}/shaders_gen)
     bgfx_compile_shaders(TYPE VERTEX
-        SHADERS ${WG_SHADER_SRC}/vs_terrain.sc ${WG_SHADER_SRC}/vs_char.sc
+        SHADERS ${WG_SHADER_SRC}/vs_terrain.sc ${WG_SHADER_SRC}/vs_char.sc ${WG_SHADER_SRC}/vs_grass.sc ${WG_SHADER_SRC}/vs_ui.sc
         VARYING_DEF ${WG_SHADER_SRC}/varying.def.sc
         OUTPUT_DIR ${WG_SHADER_OUT}
         PROFILES ${WG_SHADER_PROFILE}
         OUT_FILES_VAR WG_VS_FILES
         AS_HEADERS)
     bgfx_compile_shaders(TYPE FRAGMENT
-        SHADERS ${WG_SHADER_SRC}/fs_terrain.sc ${WG_SHADER_SRC}/fs_char.sc
+        SHADERS ${WG_SHADER_SRC}/fs_terrain.sc ${WG_SHADER_SRC}/fs_char.sc ${WG_SHADER_SRC}/fs_grass.sc ${WG_SHADER_SRC}/fs_ui.sc
         VARYING_DEF ${WG_SHADER_SRC}/varying.def.sc
         OUTPUT_DIR ${WG_SHADER_OUT}
         PROFILES ${WG_SHADER_PROFILE}

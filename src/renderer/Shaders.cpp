@@ -9,6 +9,10 @@
 #include "fs_terrain.sc.bin.h"
 #include "vs_char.sc.bin.h"
 #include "fs_char.sc.bin.h"
+#include "vs_grass.sc.bin.h"
+#include "fs_grass.sc.bin.h"
+#include "vs_ui.sc.bin.h"
+#include "fs_ui.sc.bin.h"
 
 #if WG_MACOS
     #define WG_SHADER(name) name##_mtl
@@ -38,6 +42,18 @@ bgfx::ProgramHandle createTerrainProgram() {
 bgfx::ProgramHandle createCharacterProgram() {
     bgfx::ShaderHandle vs = make(WG_SHADER(vs_char), sizeof(WG_SHADER(vs_char)), "vs_char");
     bgfx::ShaderHandle fs = make(WG_SHADER(fs_char), sizeof(WG_SHADER(fs_char)), "fs_char");
+    return bgfx::createProgram(vs, fs, true);
+}
+
+bgfx::ProgramHandle createGrassProgram() {
+    bgfx::ShaderHandle vs = make(WG_SHADER(vs_grass), sizeof(WG_SHADER(vs_grass)), "vs_grass");
+    bgfx::ShaderHandle fs = make(WG_SHADER(fs_grass), sizeof(WG_SHADER(fs_grass)), "fs_grass");
+    return bgfx::createProgram(vs, fs, true);
+}
+
+bgfx::ProgramHandle createUiProgram() {
+    bgfx::ShaderHandle vs = make(WG_SHADER(vs_ui), sizeof(WG_SHADER(vs_ui)), "vs_ui");
+    bgfx::ShaderHandle fs = make(WG_SHADER(fs_ui), sizeof(WG_SHADER(fs_ui)), "fs_ui");
     return bgfx::createProgram(vs, fs, true);
 }
 

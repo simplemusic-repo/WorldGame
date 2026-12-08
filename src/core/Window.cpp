@@ -29,6 +29,7 @@ bool Window::init(const WindowConfig& cfg) {
         return false;
     }
 
+    SDL_StartTextInput();   // für tastaturunabhängige Zeichen wie "*"
     WG_LOG_INFO("Fenster: %ux%u Pixel, %s", width(), height(),
                 cfg.mode == DisplayMode::Fullscreen ? "Vollbild" : "Fenster-Vollbild");
     return true;
@@ -49,6 +50,9 @@ bool Window::pollEvents() {
     m_mouseDy = 0;
     m_wheel   = 0.f;
     m_pressed.clear();
+    m_text.clear();
+    m_doubleClick = false;
+    m_clicked = false;
 
     SDL_Event e;
     while (SDL_PollEvent(&e)) {
@@ -71,9 +75,16 @@ bool Window::pollEvents() {
                 m_wheel += e.wheel.preciseY;
                 break;
             case SDL_KEYDOWN:
-                if (e.key.keysym.scancode == SDL_SCANCODE_ESCAPE)
-                    m_shouldClose = true;
                 if (!e.key.repeat) m_pressed.push_back(e.key.keysym.scancode);
+                break;
+            case SDL_TEXTINPUT:          // tastaturunabhängig, z. B. "*" auf deutscher Tastatur
+                m_text += e.text.text;
+                break;
+            case SDL_MOUSEBUTTONDOWN:
+                if (e.button.button == SDL_BUTTON_LEFT) {
+                    m_clicked = true;
+                    if (e.button.clicks >= 2) m_doubleClick = true;
+                }
                 break;
         }
     }
@@ -112,6 +123,15 @@ u32 Window::height() const {
     int w = 0, h = 0;
     SDL_GetWindowSizeInPixels(m_window, &w, &h);
     return (u32)h;
+}
+
+void Window::mousePosPixels(f32& x, f32& y) const {
+    int mx = 0, my = 0, pw = 0, ph = 0, ww = 0, wh = 0;
+    SDL_GetMouseState(&mx, &my);
+    SDL_GetWindowSizeInPixels(m_window, &pw, &ph);
+    SDL_GetWindowSize(m_window, &ww, &wh);
+    x = ww > 0 ? (f32)mx * (f32)pw / (f32)ww : (f32)mx;
+    y = wh > 0 ? (f32)my * (f32)ph / (f32)wh : (f32)my;
 }
 
 void Window::setDisplayMode(DisplayMode mode) {

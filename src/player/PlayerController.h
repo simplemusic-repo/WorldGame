@@ -33,13 +33,16 @@ public:
     [[nodiscard]] glm::mat4 worldMatrix() const;
     [[nodiscard]] glm::vec3 position() const { return m_pos; }
     [[nodiscard]] f32  speed()    const { return m_speed; }
+    [[nodiscard]] f32  heading()  const { return m_heading; }
     [[nodiscard]] bool airborne() const { return !m_grounded; }
 
     const DetailPatch* ground = nullptr;   // feiner Boden (falls vorhanden)
 
-    f32 runSpeed  = 6.0f;    // m/s
-    f32 turnRate  = 3.0f;    // rad/s
-    f32 mouseSens = 0.005f;  // rad pro Pixel
+    f32 runSpeed    = 6.0f;    // m/s (normales Laufen)
+    f32 sprintScale = 1.6f;    // Shift: Rennen
+    f32 turnRate    = 3.0f;    // rad/s
+    f32 mouseSens   = 0.004f;  // rad pro Pixel (20 % sanfter als zuvor)
+    f32 maxCamDist  = 17.5f;   // höchstens so weit herauszoomen
 
 private:
     glm::vec3 m_pos{ 0.f };

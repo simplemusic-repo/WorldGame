@@ -52,6 +52,7 @@ Item makeItem(const std::string& name, Slot slot, const gnome::Meshes& meshes) {
 namespace gnome {
 Item body()                                   { return makeItem("Gnom",    Slot::Body, bodyMeshes()); }
 Item hair(const vec3& c)                      { return makeItem("Zoepfe",  Slot::Hair, hairMeshes(c)); }
+Item maleHair(const vec3& c)                  { return makeItem("Bart",    Slot::Hair, maleHairMeshes(c)); }
 Item robe(const vec3& m, const vec3& t)       { return makeItem("Robe",    Slot::Robe, robeMeshes(m, t)); }
 Item boots(const vec3& c)                     { return makeItem("Stiefel", Slot::Feet, bootsMeshes(c)); }
 } // namespace gnome

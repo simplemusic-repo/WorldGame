@@ -8,6 +8,9 @@
 #include "player/PlayerController.h"
 #include "terrain/TileManager.h"
 #include "terrain/DetailPatch.h"
+#include "ui/UiRenderer.h"
+#include "ui/WorldMap.h"
+#include "vegetation/Grass.h"
 #include "world/WorldData.h"
 #include "world/WorldDownloader.h"
 
@@ -104,7 +107,10 @@ int main(int /*argc*/, char** /*argv*/) {
         { "Beere",     { 0.62f, 0.24f, 0.42f }, { 0.98f, 0.80f, 0.32f } },
         { "Moos",      { 0.36f, 0.52f, 0.26f }, { 0.94f, 0.86f, 0.62f } },
         { "Himmel",    { 0.36f, 0.56f, 0.86f }, { 1.00f, 1.00f, 1.00f } },
+        { "Tueftler",  { 0.52f, 0.34f, 0.20f }, { 0.95f, 0.82f, 0.55f } },
     };
+    constexpr int kRobeCount = (int)(sizeof(robes) / sizeof(robes[0]));
+    bool male = false;   // Taste *: Gnom ↔ Gnomin
     int robeIdx = 0;
     wg::Character gnome;
     gnome.equip(wg::gnome::body());
@@ -113,6 +119,18 @@ int main(int /*argc*/, char** /*argv*/) {
     gnome.equip(wg::gnome::boots({ 0.45f, 0.29f, 0.18f }));
 
     wg::DetailPatch detail;       // feiner Boden um die Figur
+    wg::GrassField  grass;        // wogendes Gras um die Figur
+    wg::UiRenderer  ui;
+    wg::WorldMap    worldMap;     // Minikarte + Weltkarte (M)
+    wg::GrassVertex::initLayout();
+    ui.init();
+    bgfx::ProgramHandle grassProgram = wg::createGrassProgram();
+    auto u_time      = bgfx::createUniform("u_time",      bgfx::UniformType::Vec4);
+    auto u_grassFade = bgfx::createUniform("u_grassFade", bgfx::UniformType::Vec4);
+    f32 timeSec = 0.f;
+    wg::TileManagerConfig tileCfg;
+    tileCfg.radius = 5;
+    tileCfg.workerCount = 2;
     wg::PlayerController player;
     player.ground = &detail;
     bool flying = false;          // F: freier Flug zum Erkunden
@@ -130,6 +148,20 @@ int main(int /*argc*/, char** /*argv*/) {
     const u32 skyRgba = 0x9DD3F5ff;   // heller BotW-Himmel
     const float sky[4] = { 0x9D / 255.f, 0xD3 / 255.f, 0xF5 / 255.f, 1.f };
 
+    // Ortswechsel (Weltkarte, Doppelklick): neuer Ursprung, alles neu aufbauen
+    auto travelTo = [&](f64 lat, f64 lon) {
+        WG_LOG_INFO("Reise nach %.4f N, %.4f E", lat, lon);
+        origin.set(lat, lon);
+        tiles.shutdown();
+        tiles.init(tileCfg, &world, origin);
+        detail.release();
+        grass.release();
+        worldMap.resetMinimap();
+        const f32 g = wg::terrainHeightAt(world, lat, lon) * origin.heightScale;
+        player.place({ 0.f, g + 0.5f, 0.f }, player.heading());
+        flying = false;
+    };
+
     u64 lastTime  = SDL_GetPerformanceCounter();
     const u64 freq = SDL_GetPerformanceFrequency();
     f32 fpsSmooth = 60.f;
@@ -139,14 +171,20 @@ int main(int /*argc*/, char** /*argv*/) {
         f32 dt = std::min((f32)(now - lastTime) / (f32)freq, 0.1f);
         lastTime = now;
         fpsSmooth = fpsSmooth * 0.95f + (dt > 0.f ? 1.f / dt : 60.f) * 0.05f;
+        timeSec += dt;
+        const u32 sw = renderer.width(), sh = renderer.height();
+
+        // ESC: offene Karte schließen, sonst Spiel beenden
+        if (window.keyPressed(SDL_SCANCODE_ESCAPE)) {
+            if (worldMap.isOpen()) worldMap.setOpen(false, 0, 0);
+            else window.requestClose();
+        }
 
         // ── Welt bereit? ─────────────────────────────────────
         if (!worldReady && downloader.state() == wg::WorldDownloader::State::Ready) {
             if (world.load(downloader.path())) {
-                wg::TileManagerConfig cfg;
-                cfg.radius = 5;
-                cfg.workerCount = 2;
-                tiles.init(cfg, &world, origin);
+                tiles.init(tileCfg, &world, origin);
+                worldMap.init(&world);
                 worldReady = true;
             }
         }
@@ -157,7 +195,27 @@ int main(int /*argc*/, char** /*argv*/) {
         }
 
         // ── Steuerung ────────────────────────────────────────
-        if (window.keyPressed(SDL_SCANCODE_F) && worldReady) {
+        double pLat = 0, pLon = 0;
+        origin.toLatLon(player.position(), pLat, pLon);
+        if (worldReady && window.keyPressed(SDL_SCANCODE_M)) {
+            worldMap.setOpen(!worldMap.isOpen(), pLat, pLon);
+            SDL_SetRelativeMouseMode(SDL_FALSE);
+        }
+        if (worldReady && window.typed('*')) {   // Gnom ↔ Gnomin
+            male = !male;
+            gnome.equip(male ? wg::gnome::maleHair({ 0.18f, 0.62f, 0.66f })
+                             : wg::gnome::hair({ 0.88f, 0.42f, 0.22f }));
+            robeIdx = male ? kRobeCount - 1 : 0;
+            gnome.equip(wg::gnome::robe(robes[robeIdx].main, robes[robeIdx].trim));
+        }
+        if (worldMap.isOpen()) {
+            f64 tLat, tLon;
+            if (worldMap.handleInput(window, sw, sh, tLat, tLon)) {
+                travelTo(tLat, tLon);
+                worldMap.setOpen(false, 0, 0);
+            }
+        }
+        if (!worldMap.isOpen() && window.keyPressed(SDL_SCANCODE_F) && worldReady) {
             flying = !flying;
             if (flying) {
                 camera.setPosition(player.position() + glm::vec3(0.f, 400.f, 0.f));
@@ -175,17 +233,18 @@ int main(int /*argc*/, char** /*argv*/) {
             bgfx::setDebug(BGFX_DEBUG_TEXT | (showStats ? BGFX_DEBUG_STATS : 0));
         }
         if (worldReady && window.keyPressed(SDL_SCANCODE_T)) {   // Kleidung tauschen
-            robeIdx = (robeIdx + 1) % (int)(sizeof(robes) / sizeof(robes[0]));
+            robeIdx = (robeIdx + 1) % kRobeCount;
             gnome.equip(wg::gnome::robe(robes[robeIdx].main, robes[robeIdx].trim));
         }
 
         double camLat = 0, camLon = 0;
         if (worldReady && !flying) {
             detail.update(player.position(), world, origin);
-            player.update(window, dt, world, origin);
+            grass.update(player.position(), world, origin);
+            if (!worldMap.isOpen()) player.update(window, dt, world, origin);
             gnome.update(dt, player.speed(), player.airborne());
             player.applyCamera(camera, world, origin);
-        } else {
+        } else if (!worldMap.isOpen()) {
             const bool fast = window.keyDown(SDL_SCANCODE_LSHIFT) || window.keyDown(SDL_SCANCODE_RSHIFT);
             camera.moveSpeed = fast ? 6000.f : 600.f;
             camera.processKeyboard(
@@ -254,9 +313,25 @@ int main(int /*argc*/, char** /*argv*/) {
             if (!flying) {
                 bgfx::setUniform(u_holeRect, noHole);
                 detail.draw(VIEW_NEAR, terrainProgram);
+                const float tm[4] = { timeSec, 0, 0, 0 };
+                const float gf[4] = { (wg::GrassField::kRadius - 0.6f) * wg::GrassField::kChunk,
+                                      (wg::GrassField::kRadius + 0.2f) * wg::GrassField::kChunk, 0, 0 };
+                bgfx::setUniform(u_time, tm);
+                bgfx::setUniform(u_grassFade, gf);
+                if (bgfx::isValid(grassProgram)) grass.draw(VIEW_NEAR, grassProgram);
                 if (bgfx::isValid(charProgram))
                     gnome.draw(VIEW_NEAR, charProgram, player.worldMatrix());
             }
+        }
+
+        // ── Oberfläche: Minikarte / Weltkarte ───────────────
+        if (worldReady) {
+            worldMap.update(pLat, pLon);
+            const f32 hd = player.heading();
+            const f32 mapAngle = std::atan2(std::sin(hd), -std::cos(hd));   // 0 = Norden, im Uhrzeigersinn
+            ui.begin(2, sw, sh);
+            if (worldMap.isOpen()) worldMap.drawMap(ui, sw, sh, pLat, pLon, mapAngle);
+            else                   worldMap.drawMinimap(ui, sw, sh, pLat, pLon, mapAngle);
         }
 
         // ── Info-Zeile ───────────────────────────────────────
@@ -280,10 +355,13 @@ int main(int /*argc*/, char** /*argv*/) {
             bgfx::dbgTextPrintf(1, 1, 0x0f, "%s | %.0f fps | %.3f N  %.3f E | Robe: %s | Kacheln %d (+%d)",
                 renderer.backendName(), fpsSmooth, camLat, camLon, robes[robeIdx].name,
                 tiles.tilesReady(), tiles.tilesLoading());
-            if (flying)
+            if (worldMap.isOpen())
+                bgfx::dbgTextPrintf(1, 2, 0x0e, "WELTKARTE%s | Mausrad: Zoom | Ziehen: verschieben | Doppelklick: dorthin reisen | M/ESC: schliessen | Zeiger: %.3f N  %.3f E",
+                    worldMap.worldReady() ? "" : " (wird erstellt ...)", worldMap.cursorLatLon().x, worldMap.cursorLatLon().y);
+            else if (flying)
                 bgfx::dbgTextPrintf(1, 2, 0x07, "FLUG: WASD | Q/E runter/hoch | Shift schnell | Maus halten: umsehen | F landen | ESC Ende");
             else
-                bgfx::dbgTextPrintf(1, 2, 0x07, "W/S laufen | A/D drehen | Q/E seitwaerts | Leertaste springen | Maus links: Kamera | Maus rechts: lenken | Rad: Zoom | T Robe | F Flug | ESC");
+                bgfx::dbgTextPrintf(1, 2, 0x07, "W/S laufen | Shift rennen | A/D drehen | Q/E seitwaerts | Leertaste springen | Maus L: Kamera, R: lenken | Rad: Zoom | M Karte | T Robe | * Gnom/Gnomin | F Flug | ESC");
             break;
         }
 
@@ -293,7 +371,13 @@ int main(int /*argc*/, char** /*argv*/) {
     // Reihenfolge wichtig: erst alle Grafikdaten freigeben, dann die Grafik abschalten
     tiles.shutdown();
     detail.release();
+    grass.release();
     gnome.release();
+    worldMap.shutdown();
+    ui.shutdown();
+    if (bgfx::isValid(grassProgram)) bgfx::destroy(grassProgram);
+    bgfx::destroy(u_time);
+    bgfx::destroy(u_grassFade);
     if (bgfx::isValid(terrainProgram)) bgfx::destroy(terrainProgram);
     if (bgfx::isValid(charProgram))    bgfx::destroy(charProgram);
     for (auto u : { u_lightDir, u_lightColor, u_camPos, u_fogColor, u_fogParams, u_holeRect })
