@@ -7,6 +7,7 @@
 #include "character/Character.h"
 #include "player/PlayerController.h"
 #include "terrain/TileManager.h"
+#include "terrain/DetailPatch.h"
 #include "world/WorldData.h"
 #include "world/WorldDownloader.h"
 
@@ -111,7 +112,9 @@ int main(int /*argc*/, char** /*argv*/) {
     gnome.equip(wg::gnome::robe(robes[0].main, robes[0].trim));
     gnome.equip(wg::gnome::boots({ 0.45f, 0.29f, 0.18f }));
 
+    wg::DetailPatch detail;       // feiner Boden um die Figur
     wg::PlayerController player;
+    player.ground = &detail;
     bool flying = false;          // F: freier Flug zum Erkunden
     bool playerPlaced = false;
 
@@ -120,6 +123,8 @@ int main(int /*argc*/, char** /*argv*/) {
     auto u_camPos     = bgfx::createUniform("u_camPos",     bgfx::UniformType::Vec4);
     auto u_fogColor   = bgfx::createUniform("u_fogColor",   bgfx::UniformType::Vec4);
     auto u_fogParams  = bgfx::createUniform("u_fogParams",  bgfx::UniformType::Vec4);
+    auto u_holeRect   = bgfx::createUniform("u_holeRect",   bgfx::UniformType::Vec4);
+    const float noHole[4] = { 1e30f, 1e30f, -1e30f, -1e30f };
 
     const u32 skyRgba = 0x9DD3F5ff;   // heller BotW-Himmel
     const float sky[4] = { 0x9D / 255.f, 0xD3 / 255.f, 0xF5 / 255.f, 1.f };
@@ -171,6 +176,7 @@ int main(int /*argc*/, char** /*argv*/) {
 
         double camLat = 0, camLon = 0;
         if (worldReady && !flying) {
+            detail.update(player.position(), world, origin);
             player.update(window, dt, world, origin);
             gnome.update(dt, player.speed(), player.airborne());
             player.applyCamera(camera, world, origin);
@@ -233,10 +239,19 @@ int main(int /*argc*/, char** /*argv*/) {
             bgfx::setUniform(u_camPos, cpos);
             bgfx::setUniform(u_fogColor, sky);
             bgfx::setUniform(u_fogParams, fogP);
+            bgfx::setUniform(u_holeRect, noHole);
             tiles.drawAll(terrainProgram, VIEW_FAR);
+            if (!flying && detail.valid()) {
+                const glm::vec4 hr = detail.holeRect();
+                bgfx::setUniform(u_holeRect, &hr[0]);
+            }
             tiles.drawNear(terrainProgram, VIEW_NEAR, camLat, camLon);
-            if (!flying && bgfx::isValid(charProgram))
-                gnome.draw(VIEW_NEAR, charProgram, player.worldMatrix());
+            if (!flying) {
+                bgfx::setUniform(u_holeRect, noHole);
+                detail.draw(VIEW_NEAR, terrainProgram);
+                if (bgfx::isValid(charProgram))
+                    gnome.draw(VIEW_NEAR, charProgram, player.worldMatrix());
+            }
         }
 
         // ── Info-Zeile ───────────────────────────────────────
@@ -273,7 +288,7 @@ int main(int /*argc*/, char** /*argv*/) {
     tiles.shutdown();
     if (bgfx::isValid(terrainProgram)) bgfx::destroy(terrainProgram);
     if (bgfx::isValid(charProgram))    bgfx::destroy(charProgram);
-    for (auto u : { u_lightDir, u_lightColor, u_camPos, u_fogColor, u_fogParams })
+    for (auto u : { u_lightDir, u_lightColor, u_camPos, u_fogColor, u_fogParams, u_holeRect })
         bgfx::destroy(u);
     renderer.shutdown();
     window.shutdown();

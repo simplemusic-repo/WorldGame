@@ -2,6 +2,7 @@
 #include "camera/Camera.h"
 #include "core/Window.h"
 #include "world/WorldData.h"
+#include "terrain/DetailPatch.h"
 
 #include <algorithm>
 #include <cmath>
@@ -18,7 +19,8 @@ f32 wrapAngle(f32 a) {
     return a;
 }
 
-f32 groundY(WorldData& world, const WorldOrigin& o, const glm::vec3& p) {
+f32 groundY(WorldData& world, const WorldOrigin& o, const glm::vec3& p, const DetailPatch* d) {
+    if (d) return d->groundY(p.x, p.z, world, o);
     f64 lat, lon;
     o.toLatLon(p, lat, lon);
     return terrainHeightAt(world, lat, lon) * o.heightScale;
@@ -73,7 +75,7 @@ void PlayerController::update(Window& win, f32 dt, WorldData& world, const World
     if (m_grounded && win.keyPressed(SDL_SCANCODE_SPACE)) { m_vy = 5.5f; m_grounded = false; }
     m_vy -= 18.f * dt;
     m_pos.y += m_vy * dt;
-    const f32 g = groundY(world, origin, m_pos);
+    const f32 g = groundY(world, origin, m_pos, ground);
     if (m_pos.y <= g) { m_pos.y = g; m_vy = 0.f; m_grounded = true; }
     else if (m_grounded && m_pos.y - g < 0.4f) { m_pos.y = g; m_vy = 0.f; }  // bergab am Boden bleiben
     else m_grounded = false;
@@ -85,7 +87,7 @@ void PlayerController::applyCamera(Camera& cam, WorldData& world, const WorldOri
                          -std::sin(m_camPitch),
                          std::cos(m_camYaw) * std::cos(m_camPitch));
     glm::vec3 eye = target - look * m_camDist;
-    eye.y = std::max(eye.y, groundY(world, origin, eye) + 0.3f);   // nicht in den Boden
+    eye.y = std::max(eye.y, groundY(world, origin, eye, ground) + 0.3f);   // nicht in den Boden
     cam.lookAt(eye, target);
 }
 

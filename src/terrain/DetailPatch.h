@@ -1,0 +1,59 @@
+#pragma once
+#include "TerrainTile.h"
+#include "core/Types.h"
+
+#include <bgfx/bgfx.h>
+#include <glm/glm.hpp>
+#include <vector>
+
+// ─────────────────────────────────────────────────────────────
+//  DetailPatch.h  –  feiner Boden rund um die Spielfigur
+//
+//  Die Weltdaten haben nur alle ~1,8 km einen Höhenwert. Nahe der
+//  Figur legt dieses Netz (5 m Maschen) kleine natürliche Wellen,
+//  Mulden und Buckel darüber. Das Muster hängt nur von der Position
+//  ab: derselbe Ort sieht immer gleich aus und kostet 0 Byte.
+//  Zum Rand hin blendet es exakt in das grobe Gelände über; das
+//  grobe Gelände wird darunter im Shader ausgespart (u_holeRect).
+// ─────────────────────────────────────────────────────────────
+
+namespace wg {
+
+class WorldData;
+
+// Natürliche Unebenheit in Metern (0 … ~9), nur von der Position abhängig
+f32 groundDetail(f64 x, f64 z);
+// Bodenhöhe (Welt-y) mit glattem Untergrund + Unebenheiten; weight 0 = grobes Gelände
+f32 detailedHeight(WorldData& world, const WorldOrigin& o, f32 x, f32 z, f32 weight, bool* water);
+// Bodenfarbe mit natürlichen Farbflecken (RGB 0..255)
+glm::vec3 groundTint(f64 x, f64 z, const glm::vec3& base);
+
+class DetailPatch {
+public:
+    static constexpr i32 kQuads   = 160;
+    static constexpr f32 kSpacing = 5.f;                    // m
+    static constexpr f32 kHalf    = kQuads * kSpacing * 0.5f;
+    static constexpr f32 kFade    = 160.f;                  // Überblendung am Rand (m)
+
+    ~DetailPatch();
+
+    // Baut das Netz neu, wenn sich die Figur weit genug bewegt hat
+    void update(const glm::vec3& focus, WorldData& world, const WorldOrigin& origin);
+    void draw(bgfx::ViewId view, bgfx::ProgramHandle program) const;
+
+    [[nodiscard]] bool valid() const { return bgfx::isValid(m_vbh); }
+    // Bereich (xmin, zmin, xmax, zmax), in dem das grobe Gelände ausgespart wird
+    [[nodiscard]] glm::vec4 holeRect() const;
+
+    // Bodenhöhe inkl. Unebenheiten (Welt-y); außerhalb des Netzes: grobes Gelände
+    [[nodiscard]] f32 groundY(f32 x, f32 z, WorldData& world, const WorldOrigin& origin) const;
+
+private:
+    [[nodiscard]] f32 fadeWeight(f32 x, f32 z) const;
+
+    glm::vec2 m_center{ 1e30f };
+    bgfx::VertexBufferHandle m_vbh = BGFX_INVALID_HANDLE;
+    bgfx::IndexBufferHandle  m_ibh = BGFX_INVALID_HANDLE;
+};
+
+} // namespace wg

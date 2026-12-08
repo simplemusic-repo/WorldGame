@@ -58,6 +58,49 @@ glm::vec3 climateColor(const WorldData& w, f64 lat, f64 lon) {
     return wsum > 1e-4f ? sum / wsum : kClimateColor[(int)Climate::Temperate];
 }
 
+} // namespace
+
+// Farben der natürlichen Vegetation (BotW-artig, saftig, leicht überzeichnet)
+const glm::vec3 kVegColor[(int)Vegetation::Count] = {
+    { 86, 146,  62},   // Wasser (Ersatzfarbe für Ufer)
+    {236, 242, 248},   // Eis
+    {160, 166, 120},   // Tundra
+    { 48,  96,  64},   // Nadelwald
+    { 70, 128,  60},   // Mischwald
+    { 92, 152,  60},   // Laubwald
+    { 40, 110,  62},   // gemäßigter Regenwald
+    {150, 162,  80},   // Hartlaub / mediterran
+    {150, 184,  88},   // Grasland / Steppe
+    {196, 176,  92},   // Savanne
+    {176, 160,  96},   // Trockenbusch
+    {230, 200, 140},   // Wüste
+    { 30, 110,  48},   // tropischer Regenwald
+    {120, 150,  64},   // tropischer Trockenwald
+    {120, 160,  80},   // lichter Wald
+};
+
+glm::vec3 terrainColorAt(const WorldData& w, f64 lat, f64 lon) {
+    if (!w.hasVegetation()) return climateColor(w, lat, lon);
+    const WorldInfo& in = w.info();
+    const f64 vdeg = 180.0 / in.vegH;
+    const f64 fr = (90.0 - lat) / vdeg - 0.5, fc = (lon + 180.0) / vdeg - 0.5;
+    const i64 r0 = (i64)std::floor(fr), c0 = (i64)std::floor(fc);
+    const f32 tr = (f32)(fr - r0), tc = (f32)(fc - c0);
+    glm::vec3 sum(0.f);
+    f32 wsum = 0.f;
+    for (int dr = 0; dr <= 1; ++dr)
+        for (int dc = 0; dc <= 1; ++dc) {
+            const Vegetation v = w.vegetationCell(r0 + dr, c0 + dc);
+            if (v == Vegetation::Water || (int)v >= (int)Vegetation::Count) continue;
+            const f32 wt = (dr ? tr : 1.f - tr) * (dc ? tc : 1.f - tc);
+            sum  += kVegColor[(int)v] * wt;
+            wsum += wt;
+        }
+    return wsum > 1e-4f ? sum / wsum : climateColor(w, lat, lon);
+}
+
+namespace {
+
 u32 packAbgr(const glm::vec3& rgb, bool water) {
     auto c = [](f32 v) { return (u32)std::clamp(v, 0.f, 255.f); };
     return (water ? 0xFFu : 0x00u) << 24 | c(rgb.b) << 16 | c(rgb.g) << 8 | c(rgb.r);
@@ -127,7 +170,7 @@ void TerrainTile::build(WorldData& world, const WorldOrigin& o) {
             TerrainVertex& v = m_verts[(size_t)i * V + j];
             v.x = p.x; v.y = p.y; v.z = p.z;
             v.nx = n.x; v.ny = n.y; v.nz = n.z;
-            v.abgr    = packAbgr(climateColor(world, lat, lon), water);
+            v.abgr    = packAbgr(terrainColorAt(world, lat, lon), water);
             v.heightM = hm;
             v.latDeg  = (f32)lat;
         }

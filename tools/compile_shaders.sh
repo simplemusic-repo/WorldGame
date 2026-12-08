@@ -1,0 +1,38 @@
+#!/usr/bin/env bash
+# ─────────────────────────────────────────────────────────────
+#  Übersetzt alle Shader vorab und legt sie als Header unter
+#  shaders/compiled/ ab. Dadurch muss der Build auf GitHub den
+#  großen Shader-Übersetzer (shaderc) nicht jedes Mal mitbauen.
+#
+#  Aufruf:  tools/compile_shaders.sh <pfad/zu/shaderc> <bgfx-src>
+#  (shaderc entsteht bei einem Build mit -DWG_COMPILE_SHADERS=ON)
+#
+#  Metal (macOS) und SPIR-V (Linux/Vulkan) lassen sich auf jedem
+#  System übersetzen. DirectX (Windows) nur unter Windows → dort
+#  baut CMake die Shader selbst.
+# ─────────────────────────────────────────────────────────────
+set -euo pipefail
+SHADERC="$1"
+BGFX_SRC="$2"
+ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+SRC="$ROOT/shaders/cel"
+OUT="$ROOT/shaders/compiled"
+
+compile() {   # name typ profil plattform ordner endung
+    local name=$1 type=$2 profile=$3 platform=$4 dir=$5 ext=$6
+    mkdir -p "$OUT/$dir"
+    "$SHADERC" -f "$SRC/$name.sc" -o "$OUT/$dir/$name.sc.bin.h" \
+        --bin2c "${name}_${ext}" --type "$type" --platform "$platform" -p "$profile" \
+        --varyingdef "$SRC/varying.def.sc" -i "$BGFX_SRC/src" -O 3
+    echo "  $dir/$name.sc.bin.h"
+}
+
+for s in vs_terrain vs_char; do
+    compile $s vertex metal osx metal mtl
+    compile $s vertex spirv linux spirv spv
+done
+for s in fs_terrain fs_char; do
+    compile $s fragment metal osx metal mtl
+    compile $s fragment spirv linux spirv spv
+done
+echo "fertig."

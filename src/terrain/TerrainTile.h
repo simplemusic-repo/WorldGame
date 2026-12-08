@@ -66,6 +66,9 @@ struct WorldOrigin {
 // (gleiche Dreiecksaufteilung), damit die Figur nicht schwebt/einsinkt.
 f32 terrainHeightAt(WorldData& world, f64 lat, f64 lon, bool* water = nullptr);
 
+// Bodenfarbe (RGB 0..255) aus Vegetation/Klima, weich überblendet
+glm::vec3 terrainColorAt(const WorldData& world, f64 lat, f64 lon);
+
 class TerrainTile {
 public:
     static constexpr i32 kCells = 60;          // Zellen pro Kante (1° bei 1')

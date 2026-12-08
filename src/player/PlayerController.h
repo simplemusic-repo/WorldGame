@@ -19,6 +19,7 @@
 namespace wg {
 
 class Window;
+class DetailPatch;
 class Camera;
 class WorldData;
 
@@ -33,6 +34,8 @@ public:
     [[nodiscard]] glm::vec3 position() const { return m_pos; }
     [[nodiscard]] f32  speed()    const { return m_speed; }
     [[nodiscard]] bool airborne() const { return !m_grounded; }
+
+    const DetailPatch* ground = nullptr;   // feiner Boden (falls vorhanden)
 
     f32 runSpeed  = 6.0f;    // m/s
     f32 turnRate  = 3.0f;    // rad/s

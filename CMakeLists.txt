@@ -49,10 +49,21 @@ FetchContent_Declare(bgfx_cmake
     GIT_REPOSITORY https://github.com/bkaradzic/bgfx.cmake.git
     GIT_TAG        95ae2c22a596a2e097a286d62aa732b8f00699bd
 )
+# Shader: standardmäßig vorübersetzt aus shaders/compiled/ (schneller Build).
+# Mit -DWG_COMPILE_SHADERS=ON wird shaderc mitgebaut und alles neu übersetzt
+# (nötig unter Windows und zum Erzeugen von shaders/compiled, siehe
+# tools/compile_shaders.sh).
+if(WIN32)
+    set(_wg_compile_default ON)    # DirectX-Shader lassen sich nur unter Windows übersetzen
+else()
+    set(_wg_compile_default OFF)
+endif()
+option(WG_COMPILE_SHADERS "Shader beim Build übersetzen (baut shaderc mit)" ${_wg_compile_default})
+
 # Werkzeuge: nur shaderc (Shader-Übersetzer) und bin2c (zum Einbetten)
-set(BGFX_BUILD_TOOLS          ON  CACHE BOOL "" FORCE)
-set(BGFX_BUILD_TOOLS_SHADER   ON  CACHE BOOL "" FORCE)
-set(BGFX_BUILD_TOOLS_BIN2C    ON  CACHE BOOL "" FORCE)
+set(BGFX_BUILD_TOOLS          ${WG_COMPILE_SHADERS} CACHE BOOL "" FORCE)
+set(BGFX_BUILD_TOOLS_SHADER   ${WG_COMPILE_SHADERS} CACHE BOOL "" FORCE)
+set(BGFX_BUILD_TOOLS_BIN2C    ${WG_COMPILE_SHADERS} CACHE BOOL "" FORCE)
 set(BGFX_BUILD_TOOLS_GEOMETRY OFF CACHE BOOL "" FORCE)
 set(BGFX_BUILD_TOOLS_TEXTURE  OFF CACHE BOOL "" FORCE)
 set(BGFX_BUILD_EXAMPLES       OFF CACHE BOOL "" FORCE)
@@ -141,10 +152,6 @@ FetchContent_MakeAvailable(bgfx_cmake SDL2 glm stb curl zstd)
 #  Shader: beim Build übersetzen und als Header einbetten
 #  (pro Plattform nur das nötige Profil → schneller Build)
 # ─────────────────────────────────────────────
-FetchContent_GetProperties(bgfx SOURCE_DIR WG_BGFX_SRC)
-set(BGFX_SHADER_INCLUDE_PATH ${WG_BGFX_SRC}/src)
-include(${bgfx_cmake_SOURCE_DIR}/cmake/bgfxToolUtils.cmake)
-
 if(APPLE)
     set(WG_SHADER_PROFILE metal)
     set(WG_SHADER_DIR metal)
@@ -155,23 +162,32 @@ else()
     set(WG_SHADER_PROFILE spirv)
     set(WG_SHADER_DIR spirv)
 endif()
-set(WG_SHADER_OUT ${CMAKE_BINARY_DIR}/shaders_gen)
 set(WG_SHADER_SRC ${CMAKE_SOURCE_DIR}/shaders/cel)
 
-bgfx_compile_shaders(TYPE VERTEX
-    SHADERS ${WG_SHADER_SRC}/vs_terrain.sc ${WG_SHADER_SRC}/vs_char.sc
-    VARYING_DEF ${WG_SHADER_SRC}/varying.def.sc
-    OUTPUT_DIR ${WG_SHADER_OUT}
-    PROFILES ${WG_SHADER_PROFILE}
-    OUT_FILES_VAR WG_VS_FILES
-    AS_HEADERS)
-bgfx_compile_shaders(TYPE FRAGMENT
-    SHADERS ${WG_SHADER_SRC}/fs_terrain.sc ${WG_SHADER_SRC}/fs_char.sc
-    VARYING_DEF ${WG_SHADER_SRC}/varying.def.sc
-    OUTPUT_DIR ${WG_SHADER_OUT}
-    PROFILES ${WG_SHADER_PROFILE}
-    OUT_FILES_VAR WG_FS_FILES
-    AS_HEADERS)
+if(WG_COMPILE_SHADERS)
+    FetchContent_GetProperties(bgfx SOURCE_DIR WG_BGFX_SRC)
+    set(BGFX_SHADER_INCLUDE_PATH ${WG_BGFX_SRC}/src)
+    include(${bgfx_cmake_SOURCE_DIR}/cmake/bgfxToolUtils.cmake)
+    set(WG_SHADER_OUT ${CMAKE_BINARY_DIR}/shaders_gen)
+    bgfx_compile_shaders(TYPE VERTEX
+        SHADERS ${WG_SHADER_SRC}/vs_terrain.sc ${WG_SHADER_SRC}/vs_char.sc
+        VARYING_DEF ${WG_SHADER_SRC}/varying.def.sc
+        OUTPUT_DIR ${WG_SHADER_OUT}
+        PROFILES ${WG_SHADER_PROFILE}
+        OUT_FILES_VAR WG_VS_FILES
+        AS_HEADERS)
+    bgfx_compile_shaders(TYPE FRAGMENT
+        SHADERS ${WG_SHADER_SRC}/fs_terrain.sc ${WG_SHADER_SRC}/fs_char.sc
+        VARYING_DEF ${WG_SHADER_SRC}/varying.def.sc
+        OUTPUT_DIR ${WG_SHADER_OUT}
+        PROFILES ${WG_SHADER_PROFILE}
+        OUT_FILES_VAR WG_FS_FILES
+        AS_HEADERS)
+    set(WG_SHADER_INCLUDE ${WG_SHADER_OUT}/${WG_SHADER_DIR})
+else()
+    set(WG_SHADER_INCLUDE ${CMAKE_SOURCE_DIR}/shaders/compiled/${WG_SHADER_DIR})
+    message(STATUS "Shader: vorübersetzt aus ${WG_SHADER_INCLUDE}")
+endif()
 
 # stb ist header-only
 add_library(stb INTERFACE)
@@ -188,7 +204,7 @@ file(GLOB_RECURSE WG_SOURCES
 add_executable(WorldGame ${WG_SOURCES} ${WG_VS_FILES} ${WG_FS_FILES})
 
 # bgfx/bx/bimg Include-Pfade kommen automatisch über die Targets
-target_include_directories(WorldGame PRIVATE src ${WG_SHADER_OUT}/${WG_SHADER_DIR})
+target_include_directories(WorldGame PRIVATE src ${WG_SHADER_INCLUDE})
 
 # Eigenes main() statt SDL2main (sonst fehlt unter Windows der Einstiegspunkt)
 target_compile_definitions(WorldGame PRIVATE SDL_MAIN_HANDLED)

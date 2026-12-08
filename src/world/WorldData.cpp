@@ -70,6 +70,24 @@ bool WorldData::load(const std::string& path) {
         return false;
     }
 
+    // Erweiterungen (ältere Dateien haben hier 0)
+    const u32 extOff = readLE<u32>(h + 60);
+    if (extOff && (u64)extOff + 4 <= m_file.size()) {
+        const u32 count = readLE<u32>(h + extOff);
+        for (u32 e = 0; e < count && (u64)extOff + 4 + (e + 1) * 20 <= m_file.size(); ++e) {
+            const u8* ent = h + extOff + 4 + e * 20;
+            const u32 off = readLE<u32>(ent + 4), size = readLE<u32>(ent + 8);
+            const u32 w = readLE<u32>(ent + 12), hh = readLE<u32>(ent + 16);
+            if (std::memcmp(ent, "VEGE", 4) == 0 && (u64)off + size <= m_file.size()) {
+                m_veg.resize((size_t)w * hh);
+                size_t vr = ZSTD_decompress(m_veg.data(), m_veg.size(), h + off, size);
+                if (ZSTD_isError(vr) || vr != m_veg.size()) { m_veg.clear(); continue; }
+                m_info.vegW = w; m_info.vegH = hh;
+            }
+        }
+    }
+    WG_LOG_INFO("Vegetation: %s", m_veg.empty() ? "nicht vorhanden (Klima-Farben)" : "vorhanden");
+
     m_codeToMeters.clear();
     for (const auto& s : kSegments)
         for (i32 m = s.lo; m < s.hi; m += s.step)
@@ -171,6 +189,13 @@ Climate WorldData::climateCell(i64 row, i64 col) const {
     row = std::clamp<i64>(row, 0, H - 1);
     col = ((col % W) + W) % W;
     return (Climate)m_climate[(size_t)row * W + (size_t)col];
+}
+
+Vegetation WorldData::vegetationCell(i64 row, i64 col) const {
+    const i64 W = m_info.vegW, H = m_info.vegH;
+    row = std::clamp<i64>(row, 0, H - 1);
+    col = ((col % W) + W) % W;
+    return (Vegetation)m_veg[(size_t)row * W + (size_t)col];
 }
 
 } // namespace wg

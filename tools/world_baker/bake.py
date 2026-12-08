@@ -12,6 +12,8 @@ Quellen (alle frei):
   * Höhen:   NOAA ETOPO 2022, 60 arc-second, Ice Surface
   * Klima:   Beck et al. (2023) Köppen-Geiger 1991–2020, figshare 21789074
   * Wasser:  Natural Earth 10m (Ozean, Seen ohne Stauseen, Flüsse ohne Kanäle)
+  * Vegetation: Hengl et al. (2018) potenzielle natürliche Vegetation, 1 km
+             (Vegetation ohne menschlichen Einfluss), Gletscher aus Natural Earth
 
 Aufruf:
   python bake.py --data data --out out              (echte Daten, ~20 min)
@@ -32,7 +34,15 @@ Header (64 Byte):
   u32     climate_offset, climate_size   (zstd)
   u32     climate_w, climate_h
   u32     rivers_offset, rivers_size     (zstd)
-  u32     reserved
+  u32     ext_offset   Offset der Erweiterungs-Tabelle (0 = keine)
+
+Erweiterungs-Tabelle (ältere Spielversionen ignorieren sie):
+  u32 anzahl; je Eintrag 20 Byte: char[4] tag, u32 offset, u32 size, u32 w, u32 h
+  "VEGE": natürliche Vegetation (zstd, w × h Bytes, 4 Bogenminuten, wie Klima ausgerichtet)
+     0 Wasser  1 Eis  2 Tundra  3 Nadelwald  4 Mischwald  5 Laubwald
+     6 Gemäßigter Regenwald  7 Hartlaub/Mediterran  8 Grasland/Steppe
+     9 Savanne  10 Trockenbusch  11 Wüste  12 Trop. Regenwald
+     13 Trop. Trockenwald  14 Lichter Wald
 
 Zelle (row, col): Mittelpunkt bei
   lon = -180 + (col + 0.5) * cell_deg,  lat = 90 - (row + 0.5) * cell_deg
@@ -101,6 +111,9 @@ NE_BASE = ("https://raw.githubusercontent.com/nvkelso/"
            "natural-earth-vector/master/geojson/")
 UA = {"User-Agent": "WorldGame-Baker/2.0 (github.com/simplemusic-repo/WorldGame)"}
 
+PNV_DATAVERSE_DOI = "doi:10.7910/DVN/QQHCIK"
+VEG_ARCMIN = 4
+
 CHUNK_DEG = 4
 CLIMATE_DEG = 0.25
 OCEAN_DIST_CELLS = 1          # Land so nah am Ozean wird mind. 1 m hoch
@@ -124,6 +137,21 @@ _K = {1: 9, 2: 9, 3: 8,                     # Af Am Aw
 KOPPEN_LUT = np.zeros(256, np.uint8)
 for k, v in _K.items():
     KOPPEN_LUT[k] = v
+
+
+VEG_NAMES = ["Wasser", "Eis", "Tundra", "Nadelwald", "Mischwald", "Laubwald",
+             "Gem. Regenwald", "Mediterran", "Grasland", "Savanne", "Trockenbusch",
+             "Wüste", "Trop. Regenwald", "Trop. Trockenwald", "Lichter Wald"]
+
+# Hengl et al. 2018 (BIOME 6000) → Fantasy-Vegetation. Unbekannte Werte
+# fallen auf die Köppen-Ableitung zurück (siehe build_vegetation).
+_PNV = {1: 12, 2: 12, 3: 13, 4: 4, 7: 6, 8: 3, 9: 4, 13: 5, 14: 3, 15: 3,
+        16: 7, 17: 14, 18: 9, 20: 10, 22: 8, 27: 11, 28: 2, 30: 2, 31: 2, 32: 2}
+PNV_LUT = np.full(256, 255, np.uint8)
+for k, v in _PNV.items():
+    PNV_LUT[k] = v
+# Klimazone (1..9) → Vegetation, als Rückfall
+CLIMATE_TO_VEG = np.array([0, 1, 2, 3, 5, 7, 8, 11, 9, 12], np.uint8)
 
 
 def log(msg):
@@ -294,9 +322,37 @@ def fetch_koppen(data_dir):
     return out
 
 
+def fetch_pnv(data_dir):
+    """Potenzielle natürliche Vegetation (Hengl 2018) von Harvard Dataverse.
+    Gibt None zurück, wenn es nicht klappt (dann Köppen-Rückfall)."""
+    out = os.path.join(data_dir, "pnv_biome.tif")
+    if os.path.exists(out):
+        return out
+    try:
+        url = ("https://dataverse.harvard.edu/api/datasets/:persistentId/"
+               f"?persistentId={PNV_DATAVERSE_DOI}")
+        meta = json.load(urllib.request.urlopen(urllib.request.Request(url, headers=UA), timeout=60))
+        files = [f["dataFile"] for f in meta["data"]["latestVersion"]["files"]]
+        log("  PNV-Dateien: " + ", ".join(f["filename"] for f in files))
+        cands = [f for f in files if "biome" in f["filename"].lower()
+                 and f["filename"].lower().endswith(".tif")]
+        # harte Klassen-Karte bevorzugen (nicht Wahrscheinlichkeiten je Biom)
+        cands.sort(key=lambda f: (("type" not in f["filename"]) + ("_c_" not in f["filename"]),
+                                  f.get("filesize", 0)))
+        if not cands:
+            raise RuntimeError("keine Biom-Karte gefunden")
+        pick = cands[0]
+        log(f"  verwende {pick['filename']}")
+        return download(f"https://dataverse.harvard.edu/api/access/datafile/{pick['id']}", out)
+    except Exception as e:
+        log(f"  PNV nicht verfügbar ({e}) – Vegetation wird aus dem Klima abgeleitet")
+        return None
+
+
 def fetch_natural_earth(data_dir):
     paths = {}
-    for name in ["ne_10m_ocean", "ne_10m_lakes", "ne_10m_rivers_lake_centerlines"]:
+    for name in ["ne_10m_ocean", "ne_10m_lakes", "ne_10m_rivers_lake_centerlines",
+                 "ne_10m_glaciated_areas"]:
         paths[name] = download(NE_BASE + name + ".geojson",
                                os.path.join(data_dir, name + ".geojson"))
     return paths
@@ -432,14 +488,26 @@ def downsample2(elev, water, ocean):
     return elev2.astype(np.float32), water2, ocean2
 
 
+def coarse_land(ocean_base, H, W):
+    """Land-Maske auf einem gröberen Raster (H × W), Abtastung an den Zellmitten
+    mit 3 × 3 Unterpunkten → robust für beliebige Größenverhältnisse."""
+    hb, wb = ocean_base.shape
+    acc = np.zeros((H, W), np.float32)
+    for fy in (0.17, 0.5, 0.83):
+        r = np.minimum(((np.arange(H) + fy) * hb / H).astype(int), hb - 1)
+        for fx in (0.17, 0.5, 0.83):
+            c = np.minimum(((np.arange(W) + fx) * wb / W).astype(int), wb - 1)
+            acc += ~ocean_base[r[:, None], c[None, :]]
+    return acc / 9.0
+
+
 def build_climate(koppen_path, ocean_base):
     W, H = int(360 / CLIMATE_DEG), int(180 / CLIMATE_DEG)
     tr = from_origin(-180, 90, CLIMATE_DEG, CLIMATE_DEG)
     log(f"Klima {W}×{H} ({CLIMATE_DEG}°)")
     kop = warp_to(koppen_path, (H, W), tr, Resampling.mode, np.uint8)
     zone = KOPPEN_LUT[kop]
-    f = ocean_base.shape[0] // H
-    land = ocean_base.reshape(H, f, W, f).mean((1, 3)) < 0.999
+    land = coarse_land(ocean_base, H, W) > 0.001
     missing = land & (zone == 0)
     if missing.any():
         idx = ndimage.distance_transform_edt(zone == 0, return_distances=False,
@@ -450,6 +518,41 @@ def build_climate(koppen_path, ocean_base):
     log("  " + ", ".join(f"{CLIMATE_NAMES[i]} {100 * hist[i] / max(land.sum(), 1):.1f}%"
                          for i in range(1, 10)))
     return zone.astype(np.uint8)
+
+
+def build_vegetation(pnv_path, ne, climate, ocean_base):
+    W, H = 360 * 60 // VEG_ARCMIN, 180 * 60 // VEG_ARCMIN
+    deg = VEG_ARCMIN / 60.0
+    tr = from_origin(-180, 90, deg, deg)
+    log(f"Vegetation {W}×{H} ({VEG_ARCMIN} Bogenminuten)")
+    land = coarse_land(ocean_base, H, W) > 0.5
+
+    # Rückfall: aus den Klimazonen (0,25°) ableiten
+    ci = np.minimum((np.arange(H) + 0.5) * deg / CLIMATE_DEG, climate.shape[0] - 1).astype(int)
+    cj = np.minimum((np.arange(W) + 0.5) * deg / CLIMATE_DEG, climate.shape[1] - 1).astype(int)
+    fallback = CLIMATE_TO_VEG[climate[ci[:, None], cj[None, :]]]
+
+    veg = fallback.copy()
+    if pnv_path:
+        raw = warp_to(pnv_path, (H, W), tr, Resampling.mode, np.uint8)
+        vals, cnt = np.unique(raw[land], return_counts=True)
+        log("  PNV-Werte (Wert:Anteil%): " + ", ".join(
+            f"{v}:{100 * c / cnt.sum():.1f}" for v, c in zip(vals, cnt) if c / cnt.sum() > 0.001))
+        mapped = PNV_LUT[raw]
+        unknown = set(int(v) for v in vals) - set(_PNV) - {0, 255}
+        if unknown:
+            log(f"  unbekannte PNV-Werte → Klima-Rückfall: {sorted(unknown)}")
+        veg = np.where(mapped != 255, mapped, fallback)
+
+    glacier = load_mask(ne["ne_10m_glaciated_areas"], (H, W), tr, all_touched=True)
+    veg[glacier] = 1
+    veg[~land] = 0
+    missing = land & (veg == 0)
+    veg[missing] = np.maximum(fallback[missing], 2)
+    hist = np.bincount(veg[land], minlength=len(VEG_NAMES))
+    log("  " + ", ".join(f"{VEG_NAMES[i]} {100 * hist[i] / land.sum():.1f}%"
+                         for i in range(1, len(VEG_NAMES)) if hist[i]))
+    return veg.astype(np.uint8)
 
 
 def _varint(v, out):
@@ -492,7 +595,7 @@ def build_rivers(path):
     return bytes(out), lines
 
 
-def write_world(path, elev, water, arcmin, climate, rivers_raw, workers):
+def write_world(path, elev, water, arcmin, climate, rivers_raw, workers, veg=None):
     deg = arcmin / 60.0
     H, W = elev.shape
     n = int(round(CHUNK_DEG / deg))
@@ -511,11 +614,20 @@ def write_world(path, elev, water, arcmin, climate, rivers_raw, workers):
     cctx = zstd.ZstdCompressor(level=19)
     clim_blob = cctx.compress(climate.tobytes())
     riv_blob = cctx.compress(rivers_raw)
+    veg_blob = cctx.compress(veg.tobytes()) if veg is not None else b""
 
     hdr_size, idx_size = 64, cx * cy * 8
     pos = hdr_size + idx_size
     clim_off = pos; pos += len(clim_blob)
     riv_off = pos; pos += len(riv_blob)
+    ext = b""
+    ext_off = 0
+    if veg is not None:
+        veg_off = pos; pos += len(veg_blob)
+        ext_off = pos
+        ext = struct.pack("<I", 1) + struct.pack("<4sIIII", b"VEGE", veg_off, len(veg_blob),
+                                                 veg.shape[1], veg.shape[0])
+        pos += len(ext)
     index = bytearray()
     for r in rows:
         for b in r:
@@ -524,19 +636,21 @@ def write_world(path, elev, water, arcmin, climate, rivers_raw, workers):
     header = struct.pack("<4sIIIIIIfIIIIIIII", b"WGW2", 2, W, H, n, cx, cy, deg,
                          hdr_size, clim_off, len(clim_blob),
                          climate.shape[1], climate.shape[0],
-                         riv_off, len(riv_blob), 0)
+                         riv_off, len(riv_blob), ext_off)
     assert len(header) == 64
     with open(path, "wb") as f:
         f.write(header)
         f.write(index)
         f.write(clim_blob)
         f.write(riv_blob)
+        f.write(veg_blob)
+        f.write(ext)
         for r in rows:
             for b in r:
                 f.write(b)
     terrain = sum(len(b) for r in rows for b in r)
     stats = dict(file=os.path.basename(path), arcmin=arcmin, size=os.path.getsize(path),
-                 terrain=terrain, climate=len(clim_blob), rivers=len(riv_blob),
+                 terrain=terrain, climate=len(clim_blob), rivers=len(riv_blob), veg=len(veg_blob),
                  index=idx_size, chunks_ocean=sum(1 for r in rows for b in r if not b))
     log(f"  {stats['file']}: {stats['size'] / 1e6:.2f} MB  (Gelände {terrain / 1e6:.2f} MB, "
         f"Klima {len(clim_blob) / 1e3:.0f} KB, Flüsse {len(riv_blob) / 1e3:.0f} KB)")
@@ -566,7 +680,14 @@ CLIMATE_COLORS = np.array([
     np.float32)
 
 
-def render_preview(path, elev, water, ocean, climate, lines, lon0, lat0, deg, max_w):
+VEG_COLORS = np.array([
+    (86, 146, 62), (236, 242, 248), (160, 166, 120), (48, 96, 64), (70, 128, 60),
+    (92, 152, 60), (40, 110, 62), (150, 162, 80), (150, 184, 88), (196, 176, 92),
+    (176, 160, 96), (230, 200, 140), (30, 110, 48), (120, 150, 64), (120, 160, 80),
+    (126, 160, 96)], np.float32)
+
+
+def render_preview(path, elev, water, ocean, climate, lines, lon0, lat0, deg, max_w, veg=None):
     from PIL import Image, ImageDraw
     H, W = elev.shape
     step = max(1, int(np.ceil(W / max_w)))
@@ -582,6 +703,11 @@ def render_preview(path, elev, water, ocean, climate, lines, lon0, lat0, deg, ma
     cj = np.clip(((lon + 180) / CLIMATE_DEG).astype(int), 0, climate.shape[1] - 1)
     zone = climate[ci[:, None], cj[None, :]]
     rgb = CLIMATE_COLORS[zone].copy()
+    if veg is not None:
+        vd = VEG_ARCMIN / 60.0
+        vi = np.clip(((90 - lat) / vd).astype(int), 0, veg.shape[0] - 1)
+        vj = np.clip(((lon + 180) / vd).astype(int), 0, veg.shape[1] - 1)
+        rgb = VEG_COLORS[veg[vi[:, None], vj[None, :]]].copy()
 
     alat = np.abs(lat)[:, None]
     snow = np.interp(alat, [0, 30, 45, 60, 70, 90], [5000, 4600, 2900, 1500, 300, -100])
@@ -643,10 +769,12 @@ def main():
     else:
         etopo = fetch_etopo(args.data)
         koppen = fetch_koppen(args.data)
+    pnv = None if args.synthetic else fetch_pnv(args.data)
 
     elev, water, ocean = build_base_grid(etopo, ne, args.arcmin)
     climate = build_climate(koppen, ocean)
     rivers_raw, lines = build_rivers(ne["ne_10m_rivers_lake_centerlines"])
+    veg = build_vegetation(pnv, ne, climate, ocean)
 
     results = []
     grids = [(args.arcmin, elev, water, ocean)]
@@ -654,25 +782,25 @@ def main():
     grids.append((args.arcmin * 2, e2, w2, o2))
     for am, e, w, o in grids:
         path = os.path.join(args.out, f"world_{am}min.bin")
-        stats, rows, codes, n = write_world(path, e, w, am, climate, rivers_raw, args.workers)
+        stats, rows, codes, n = write_world(path, e, w, am, climate, rivers_raw, args.workers, veg)
         verify(rows, codes, w, n)
         results.append(stats)
 
     deg = args.arcmin / 60.0
     render_preview(os.path.join(args.out, "preview_world.png"), e2, w2, o2, climate, lines,
-                   -180, 90, deg * 2, 2160)
+                   -180, 90, deg * 2, 2160, veg)
     # Europa in voller Basisauflösung
     r0, r1 = int((90 - 62) / deg), int((90 - 34) / deg)
     c0, c1 = int((180 - 12) / deg), int((180 + 36) / deg)
     render_preview(os.path.join(args.out, "preview_europe.png"), elev[r0:r1, c0:c1],
                    water[r0:r1, c0:c1], ocean[r0:r1, c0:c1], climate, lines,
-                   -12, 62, deg, 2880)
+                   -12, 62, deg, 2880, veg)
 
     with open(os.path.join(args.out, "sizes.txt"), "w") as f:
         for s in results:
             f.write(f"{s['file']}: {s['size'] / 1e6:.2f} MB  "
                     f"(Gelände {s['terrain'] / 1e6:.2f} MB, Klima {s['climate'] / 1e3:.0f} KB, "
-                    f"Flüsse {s['rivers'] / 1e3:.0f} KB, reine Ozean-Chunks "
+                    f"Flüsse {s['rivers'] / 1e3:.0f} KB, Vegetation {s['veg'] / 1e3:.0f} KB, reine Ozean-Chunks "
                     f"{s['chunks_ocean']})\n")
     log(open(os.path.join(args.out, "sizes.txt")).read())
     log(f"Gesamtdauer {(time.time() - t_start) / 60:.1f} min")

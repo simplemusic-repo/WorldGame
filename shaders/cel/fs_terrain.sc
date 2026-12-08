@@ -18,6 +18,7 @@ uniform vec4 u_lightColor;  // rgb = Sonnenfarbe, a = Umgebungslicht
 uniform vec4 u_camPos;      // xyz = Kameraposition
 uniform vec4 u_fogColor;    // rgb = Dunstfarbe (= Himmel)
 uniform vec4 u_fogParams;   // x = Beginn (m), y = Ende (m), z = Stärke
+uniform vec4 u_holeRect;    // xmin, zmin, xmax, zmax: hier liegt das feine Bodennetz
 
 float snowLine(float alat)
 {
@@ -31,6 +32,11 @@ float snowLine(float alat)
 
 void main()
 {
+    // Grobes Gelände unter dem feinen Bodennetz aussparen
+    if (v_worldPos.x > u_holeRect.x && v_worldPos.x < u_holeRect.z &&
+        v_worldPos.z > u_holeRect.y && v_worldPos.z < u_holeRect.w)
+        discard;
+
     vec3  n      = normalize(v_normal);
     float h      = v_info.x;
     float alat   = abs(v_info.y);
@@ -63,6 +69,7 @@ void main()
     vec3  L    = normalize(-u_lightDir.xyz);
     float ndl  = dot(n, L);
     float band = ndl > 0.55 ? 1.0 : (ndl > 0.20 ? 0.80 : (ndl > -0.10 ? 0.62 : 0.50));
+    band += (ndl - 0.6) * 0.35;   // weicher Verlauf innerhalb der Stufen → Wellen bleiben sichtbar
     vec3  lit  = col * (u_lightColor.rgb * band + vec3_splat(u_lightColor.a) * 0.35);
 
     // Farben etwas überzeichnen

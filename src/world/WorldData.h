@@ -18,12 +18,20 @@
 
 namespace wg {
 
+// Natürliche Vegetation (siehe bake.py, Erweiterung "VEGE")
+enum class Vegetation : u8 {
+    Water = 0, Ice, Tundra, Conifer, Mixed, Deciduous, TemperateRainforest,
+    Mediterranean, Grassland, Savanna, DryScrub, Desert, TropicalRainforest,
+    TropicalDryForest, OpenWoodland, Count
+};
+
 struct WorldInfo {
     u32 width = 0, height = 0;      // Zellen
     u32 chunk = 0;                  // Zellen pro Chunk-Kante
     u32 chunksX = 0, chunksY = 0;
     f64 cellDeg = 0.0;              // Zellgröße in Grad
     u32 climateW = 0, climateH = 0;
+    u32 vegW = 0, vegH = 0;         // 0 = keine Vegetationsdaten (alte Welt-Datei)
 };
 
 // Fantasy-Klimazonen (siehe bake.py)
@@ -45,6 +53,10 @@ public:
     // Klimazone an einem Klima-Rasterpunkt (row/col geklemmt bzw. gewickelt)
     [[nodiscard]] Climate climateCell(i64 row, i64 col) const;
 
+    // Vegetation an einem Vegetations-Rasterpunkt (nur wenn hasVegetation())
+    [[nodiscard]] bool hasVegetation() const { return !m_veg.empty(); }
+    [[nodiscard]] Vegetation vegetationCell(i64 row, i64 col) const;
+
     // Hilfen für Koordinaten
     [[nodiscard]] f64 cellLat(i64 row) const { return 90.0 - (row + 0.5) * m_info.cellDeg; }
     [[nodiscard]] f64 cellLon(i64 col) const { return -180.0 + (col + 0.5) * m_info.cellDeg; }
@@ -63,6 +75,7 @@ private:
     WorldInfo        m_info;
     std::vector<u32> m_offset, m_size;   // Chunk-Tabelle
     std::vector<u8>  m_climate;
+    std::vector<u8>  m_veg;
     std::vector<i16> m_codeToMeters;
     ChunkPtr         m_oceanChunk;
 
