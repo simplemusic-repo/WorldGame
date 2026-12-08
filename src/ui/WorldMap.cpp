@@ -284,9 +284,9 @@ void WorldMap::requestDetail() {
     m_zoom = saveZ; m_cLat = saveLat; m_cLon = saveLon;
     // sichtbarer Ausschnitt (+ Rand)
     // sichtbarer Ausschnitt mit großzügigem Rand (Verschieben bleibt scharf)
-    const f64 halfLat = std::min(std::asin(std::min(1.0, m_rh * 0.5 / unit)) / kDeg * 1.5, 89.0);
-    const f64 cosc = std::max(std::cos(cLat * kDeg), 0.02);
-    const f64 halfLon = std::min(std::asin(std::min(1.0, m_rw * 0.5 / unit)) / kDeg * 1.5 / cosc, 180.0);
+    (void)unit;
+    const f64 halfLat = std::min(90.0 / zoom * 1.5, 89.0);
+    const f64 halfLon = std::min(180.0 / zoom * 1.5, 180.0);
     const f64 lat0 = std::min(cLat + halfLat, 89.9), lat1 = std::max(cLat - halfLat, -89.9);
     const f64 lon0 = cLon - halfLon, lon1 = cLon + halfLon;
     // Kern (ohne Rand) muss abgedeckt sein
@@ -354,7 +354,7 @@ void WorldMap::setOpen(bool open, f64 lat, f64 lon) {
     m_anchor = false;
     if (open) {
         // erst etwas weiter draußen, dann weich auf die Figur hinein
-        m_zoomTarget = 24.0; m_zoom = 6.0;
+        m_zoomTarget = 24.0; m_zoom = 12.0;
         m_cLat = lat; m_cLon = lon; clampView();
         m_stableTime = 0.f;
     }
@@ -369,37 +369,30 @@ void WorldMap::mapRect(u32 sw, u32 sh, f32& x, f32& y, f32& w, f32& h) const {
     y = ((f32)sh - h) * 0.5f;
 }
 
-f64 WorldMap::unitPx() const { return m_rh * 0.47 * m_zoom; }   // Zoom 1: Globus füllt fast die Höhe
+f64 WorldMap::unitPx() const { return m_rw / (360.0 / m_zoom) * 57.29577951; }   // Pixel pro Radiant (für die Detailgröße)
+
+// höchstens so weit heraus, dass gut 100 Längengrade zu sehen sind (nie die ganze Erde)
+constexpr f64 kMinZoom = 3.4, kMaxZoom = 3000.0;
 
 void WorldMap::clampView() {
-    m_zoomTarget = std::clamp(m_zoomTarget, 0.9, 3000.0);
-    m_zoom = std::clamp(m_zoom, 0.9, 3000.0);
-    m_cLat = std::clamp(m_cLat, -89.5, 89.5);   // über die Pole blickt man trotzdem hinweg
-    m_cLon = wrapLon(m_cLon);                   // endlos rundherum
+    m_zoomTarget = std::clamp(m_zoomTarget, kMinZoom, kMaxZoom);
+    m_zoom = std::clamp(m_zoom, kMinZoom, kMaxZoom);
+    const f64 halfLat = 90.0 / m_zoom;
+    m_cLat = std::clamp(m_cLat, -90.0 + halfLat, 90.0 - halfLat);   // Nord/Süd: Rand der Welt
+    m_cLon = wrapLon(m_cLon);                                       // Ost/West: endlos
 }
 
 bool WorldMap::screenToLatLon(f32 px, f32 py, f64& lat, f64& lon) const {
-    const f64 u = unitPx();
-    const f64 X = (px - (m_rx + m_rw * 0.5f)) / u, Y = -(py - (m_ry + m_rh * 0.5f)) / u;
-    const f64 rho = std::sqrt(X * X + Y * Y);
-    if (rho >= 1.0) return false;
-    const f64 p0 = m_cLat * kDeg;
-    if (rho < 1e-12) { lat = m_cLat; lon = m_cLon; return true; }
-    const f64 c = std::asin(rho), sc = std::sin(c), cc = std::cos(c);
-    lat = std::asin(std::clamp(cc * std::sin(p0) + Y * sc * std::cos(p0) / rho, -1.0, 1.0)) / kDeg;
-    lon = wrapLon(m_cLon + std::atan2(X * sc, rho * cc * std::cos(p0) - Y * sc * std::sin(p0)) / kDeg);
-    return true;
+    const f64 fx = (px - m_rx) / m_rw, fy = (py - m_ry) / m_rh;
+    lon = wrapLon(m_cLon + (fx - 0.5) * 360.0 / m_zoom);
+    lat = m_cLat - (fy - 0.5) * 180.0 / m_zoom;
+    return lat >= -90.0 && lat <= 90.0;
 }
 
 bool WorldMap::latLonToScreen(f64 lat, f64 lon, f32& px, f32& py) const {
-    const f64 p = lat * kDeg, p0 = m_cLat * kDeg, dl = wrapLon(lon - m_cLon) * kDeg;
-    const f64 cosc = std::sin(p0) * std::sin(p) + std::cos(p0) * std::cos(p) * std::cos(dl);
-    if (cosc < 0.0) return false;   // Rückseite der Kugel
-    const f64 X = std::cos(p) * std::sin(dl);
-    const f64 Y = std::cos(p0) * std::sin(p) - std::sin(p0) * std::cos(p) * std::cos(dl);
-    const f64 u = unitPx();
-    px = (f32)(m_rx + m_rw * 0.5 + X * u);
-    py = (f32)(m_ry + m_rh * 0.5 - Y * u);
+    const f64 dl = wrapLon(lon - m_cLon);
+    px = (f32)(m_rx + (dl / (360.0 / m_zoom) + 0.5) * m_rw);
+    py = (f32)(m_ry + (-(lat - m_cLat) / (180.0 / m_zoom) + 0.5) * m_rh);
     return true;
 }
 
@@ -414,7 +407,7 @@ bool WorldMap::handleInput(Window& win, u32 sw, u32 sh, f64& outLat, f64& outLon
 
     // weicher Zoom um den Mauszeiger herum
     if (win.mouseWheel() != 0.f) {
-        m_zoomTarget = std::clamp(m_zoomTarget * std::pow(1.3, (f64)win.mouseWheel()), 0.9, 3000.0);
+        m_zoomTarget = std::clamp(m_zoomTarget * std::pow(1.3, (f64)win.mouseWheel()), kMinZoom, kMaxZoom);
         // Zoom immer um die Kartenmitte: das ist die Figur, bis man die
         // Karte selbst verschiebt – dann der neue Mittelpunkt
         m_anchor = false;
@@ -424,16 +417,8 @@ bool WorldMap::handleInput(Window& win, u32 sw, u32 sh, f64& outLat, f64& outLon
     const bool down = win.mouseButtonDown(SDL_BUTTON_LEFT);
     if (down && m_dragging && (mx != m_lastX || my != m_lastY)) {
         m_anchor = false;
-        f64 la0, lo0, la1, lo1;
-        if (screenToLatLon(m_lastX, m_lastY, la0, lo0) && onGlobe) {
-            la1 = lat; lo1 = lon;
-            m_cLat += la0 - la1;
-            m_cLon += wrapLon(lo0 - lo1);
-        } else {   // neben dem Globus: einfach drehen
-            const f64 u = unitPx();
-            m_cLon -= (mx - m_lastX) / u / kDeg / std::max(std::cos(m_cLat * kDeg), 0.1);
-            m_cLat += (my - m_lastY) / u / kDeg;
-        }
+        m_cLon -= (mx - m_lastX) / m_rw * 360.0 / m_zoom;   // verschieben (nicht drehen)
+        m_cLat += (my - m_lastY) / m_rh * 180.0 / m_zoom;
         clampView();
     }
     m_dragging = down && (m_dragging || inRect);
@@ -457,8 +442,8 @@ void WorldMap::drawMap(UiRenderer& ui, u32 sw, u32 sh, f64 lat, f64 lon, f32 ang
     ui.rect(x - 6 * s, y - 6 * s, w + 12 * s, h + 12 * s, { 0.30f, 0.22f, 0.14f, 1 });
     ui.rect(x - 3 * s, y - 3 * s, w + 6 * s, h + 6 * s, { 0.92f, 0.78f, 0.45f, 1 });
     if (worldReady() && bgfx::isValid(m_mapProgram)) {
-        const f32 u = (f32)unitPx();
-        const glm::vec2 uv0(-w * 0.5f / u,  h * 0.5f / u), uv1(w * 0.5f / u, -h * 0.5f / u);
+        const f32 hl = (f32)(180.0 / m_zoom), hb = (f32)(90.0 / m_zoom);
+        const glm::vec2 uv0((f32)m_cLon - hl, (f32)m_cLat + hb), uv1((f32)m_cLon + hl, (f32)m_cLat - hb);   // Länge/Breite der Ecken
         // Detail nur beim Hineinzoomen, beim Herauszoomen weich verschwinden lassen
         const f32 zoomFade = (f32)std::clamp((m_zoom - 4.0) / 3.0, 0.0, 1.0);
         auto pass = [&](bgfx::TextureHandle det, const Image& di, f32 detAlpha, f32 alpha) {

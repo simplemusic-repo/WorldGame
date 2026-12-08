@@ -81,14 +81,19 @@ void main()
     vec3  V  = normalize(u_camPos.xyz - v_worldPos);
     vec3  L  = normalize(-u_lightDir.xyz);
 
-    // Farbe nach Tiefe
-    vec3 shallow = vec3(0.45, 0.88, 0.86);
-    vec3 mid     = vec3(0.14, 0.62, 0.78);
-    vec3 deep    = vec3(0.05, 0.30, 0.58);
+    // Farbe nach Tiefe: am Strand klar (Grund sichtbar), dann hellblau,
+    // immer dunkler bis fast schwarz über der Tiefsee
+    float tD = log(1.0 + depth) / log(1.0 + 4000.0);
+    vec3 shallow = vec3(0.48, 0.90, 0.86);
+    vec3 light   = vec3(0.20, 0.64, 0.86);
+    vec3 blue    = vec3(0.07, 0.34, 0.64);
+    vec3 dark    = vec3(0.02, 0.12, 0.30);
+    vec3 abyss   = vec3(0.005, 0.025, 0.07);
+    vec3 col = mix(shallow, light, smoothstep(0.0, 0.34, tD));
+    col = mix(col, blue,  smoothstep(0.30, 0.58, tD));
+    col = mix(col, dark,  smoothstep(0.55, 0.80, tD));
+    col = mix(col, abyss, smoothstep(0.78, 1.0, tD));
     float d1 = smoothstep(0.0, 2.5, depth);
-    float d2 = smoothstep(2.5, 9.0, depth);
-    vec3 col = mix(mix(shallow, mid, d1), deep, d2);
-
     // helle Lichtstreifen im Flachwasser (wie Sonnenkringel am Grund)
     float band0 = vnoise((p + o0) * 0.18 + vec2(0.07, -0.05) * tw) + vnoise((p + o0) * 0.41 - vec2(0.03, 0.09) * tw) * 0.6;
     float band1 = vnoise((p + o1) * 0.18 + vec2(0.07, -0.05) * tw) + vnoise((p + o1) * 0.41 - vec2(0.03, 0.09) * tw) * 0.6;
@@ -121,7 +126,7 @@ void main()
     col = mix(col, vec3(0.97, 0.99, 1.0), foam * 0.85);
 
     // Durchsichtig im Flachen, deckend in der Tiefe
-    float alpha = mix(0.32, 0.78, smoothstep(0.0, 10.0, depth));   // leicht durchsichtig
+    float alpha = mix(0.18, 1.0, smoothstep(0.0, 28.0, depth));    // am Strand durchsichtig, tief deckend
     alpha = max(alpha, foam * 0.9);
     alpha = mix(alpha, 1.0, fres * 0.5);
 

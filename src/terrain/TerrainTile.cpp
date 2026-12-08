@@ -146,6 +146,11 @@ void sampleGround(WorldData& world, i64 row, i64 col, f32& ground, f32& level, b
     world.sample(row, col, h, water);
     level  = water ? h : kNoWater;
     ground = water ? h - kWaterDepth : h;
+    // Meer: echter Meeresgrund (flach am Strand, tief draußen)
+    if (water && h == 0.f && world.hasOceanDepth()) {
+        const f32 d = world.oceanDepth(row, col);
+        if (d > 0.f) ground = -std::max(d, 0.6f);
+    }
 }
 
 glm::vec2 flowFromLevels(const f32 l[3][3]) {

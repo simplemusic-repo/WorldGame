@@ -57,6 +57,9 @@ public:
 
     // Vegetation an einem Vegetations-Rasterpunkt (nur wenn hasVegetation())
     [[nodiscard]] bool hasVegetation() const { return !m_veg.empty(); }
+    // Meerestiefe an einer Zelle (m, 0 = kein Meer / keine Daten)
+    [[nodiscard]] f32 oceanDepth(i64 row, i64 col) const;
+    [[nodiscard]] bool hasOceanDepth() const { return !m_depth.empty(); }
     [[nodiscard]] Vegetation vegetationCell(i64 row, i64 col) const;
 
     // Hilfen für Koordinaten
@@ -100,6 +103,8 @@ private:
     std::vector<u32> m_offset, m_size;   // Chunk-Tabelle
     std::vector<u8>  m_climate;
     std::vector<u8>  m_veg;
+    std::vector<u8>  m_depth;   // Meerestiefe (Wurzel-Code)
+    u32 m_depthW = 0, m_depthH = 0;
     std::vector<i16> m_codeToMeters;
     ChunkPtr         m_oceanChunk;
 

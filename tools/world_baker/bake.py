@@ -39,6 +39,8 @@ Header (64 Byte):
 Erweiterungs-Tabelle (ältere Spielversionen ignorieren sie):
   u32 anzahl; je Eintrag 20 Byte: char[4] tag, u32 offset, u32 size, u32 w, u32 h
   "VEGE": natürliche Vegetation (zstd, w × h Bytes, 4 Bogenminuten, wie Klima ausgerichtet)
+  "DPTH": Meerestiefe (zstd, w × h Bytes, 2 Bogenminuten): Tiefe = (code/255)² × 6000 m,
+          0 = kein Meer. Flachwasser an Küsten ist dadurch fein abgestuft.
      0 Wasser  1 Eis  2 Tundra  3 Nadelwald  4 Mischwald  5 Laubwald
      6 Gemäßigter Regenwald  7 Hartlaub/Mediterran  8 Grasland/Steppe
      9 Savanne  10 Trockenbusch  11 Wüste  12 Trop. Regenwald
@@ -113,6 +115,9 @@ UA = {"User-Agent": "WorldGame-Baker/2.0 (github.com/simplemusic-repo/WorldGame)
 
 PNV_DATAVERSE_DOI = "doi:10.7910/DVN/QQHCIK"
 VEG_ARCMIN = 4
+DEPTH_ARCMIN = 2          # Raster der Meerestiefe
+DEPTH_MAX_M = 6000.0
+_BATHY = None
 
 CHUNK_DEG = 4
 CLIMATE_DEG = 0.25
@@ -463,6 +468,9 @@ def build_base_grid(etopo_path, ne, arcmin):
     # Küsten-Interpretation: Land direkt am Meer liegt nie unter Wasser
     near = ndimage.binary_dilation(ocean, np.ones((3, 3)), iterations=OCEAN_DIST_CELLS)
     elev = np.where(near & ~ocean & ~lake & (elev < 1), 1.0, elev)
+    # Meerestiefe merken, bevor das Meer auf 0 gesetzt wird (eigene Erweiterung)
+    global _BATHY
+    _BATHY = np.where(ocean, np.clip(-elev, 0.5, DEPTH_MAX_M), 0.0).astype(np.float32)
     elev = np.where(ocean, 0.0, elev).astype(np.float32)
 
     water = ocean | lake
@@ -595,7 +603,19 @@ def build_rivers(path):
     return bytes(out), lines
 
 
-def write_world(path, elev, water, arcmin, climate, rivers_raw, workers, veg=None):
+def build_depth(bathy, arcmin):
+    """Meerestiefe auf DEPTH_ARCMIN verkleinern und als Wurzel-Code (u8) ablegen."""
+    f = DEPTH_ARCMIN // arcmin
+    H, W = bathy.shape
+    b = bathy[:H // f * f, :W // f * f].reshape(H // f, f, W // f, f)
+    sea = (b > 0).mean(axis=(1, 3))
+    d = b.mean(axis=(1, 3)) / np.maximum(sea, 1e-6)          # mittlere Tiefe der Meeresanteile
+    code = np.where(sea >= 0.25, np.clip(np.rint(np.sqrt(d / DEPTH_MAX_M) * 255), 1, 255), 0)
+    log(f"Meerestiefe {W // f}×{H // f} ({DEPTH_ARCMIN} Bogenminuten)")
+    return code.astype(np.uint8)
+
+
+def write_world(path, elev, water, arcmin, climate, rivers_raw, workers, veg=None, depth=None):
     deg = arcmin / 60.0
     H, W = elev.shape
     n = int(round(CHUNK_DEG / deg))
@@ -615,6 +635,7 @@ def write_world(path, elev, water, arcmin, climate, rivers_raw, workers, veg=Non
     clim_blob = cctx.compress(climate.tobytes())
     riv_blob = cctx.compress(rivers_raw)
     veg_blob = cctx.compress(veg.tobytes()) if veg is not None else b""
+    dep_blob = cctx.compress(depth.tobytes()) if depth is not None else b""
 
     hdr_size, idx_size = 64, cx * cy * 8
     pos = hdr_size + idx_size
@@ -622,11 +643,16 @@ def write_world(path, elev, water, arcmin, climate, rivers_raw, workers, veg=Non
     riv_off = pos; pos += len(riv_blob)
     ext = b""
     ext_off = 0
+    entries = []
     if veg is not None:
         veg_off = pos; pos += len(veg_blob)
+        entries.append(struct.pack("<4sIIII", b"VEGE", veg_off, len(veg_blob), veg.shape[1], veg.shape[0]))
+    if depth is not None:
+        dep_off = pos; pos += len(dep_blob)
+        entries.append(struct.pack("<4sIIII", b"DPTH", dep_off, len(dep_blob), depth.shape[1], depth.shape[0]))
+    if entries:
         ext_off = pos
-        ext = struct.pack("<I", 1) + struct.pack("<4sIIII", b"VEGE", veg_off, len(veg_blob),
-                                                 veg.shape[1], veg.shape[0])
+        ext = struct.pack("<I", len(entries)) + b"".join(entries)
         pos += len(ext)
     index = bytearray()
     for r in rows:
@@ -644,6 +670,7 @@ def write_world(path, elev, water, arcmin, climate, rivers_raw, workers, veg=Non
         f.write(clim_blob)
         f.write(riv_blob)
         f.write(veg_blob)
+        f.write(dep_blob)
         f.write(ext)
         for r in rows:
             for b in r:
@@ -653,7 +680,8 @@ def write_world(path, elev, water, arcmin, climate, rivers_raw, workers, veg=Non
                  terrain=terrain, climate=len(clim_blob), rivers=len(riv_blob), veg=len(veg_blob),
                  index=idx_size, chunks_ocean=sum(1 for r in rows for b in r if not b))
     log(f"  {stats['file']}: {stats['size'] / 1e6:.2f} MB  (Gelände {terrain / 1e6:.2f} MB, "
-        f"Klima {len(clim_blob) / 1e3:.0f} KB, Flüsse {len(riv_blob) / 1e3:.0f} KB)")
+        f"Klima {len(clim_blob) / 1e3:.0f} KB, Flüsse {len(riv_blob) / 1e3:.0f} KB, "
+        f"Meerestiefe {len(dep_blob) / 1e6:.2f} MB)")
     return stats, rows, codes, n
 
 
@@ -775,6 +803,7 @@ def main():
     climate = build_climate(koppen, ocean)
     rivers_raw, lines = build_rivers(ne["ne_10m_rivers_lake_centerlines"])
     veg = build_vegetation(pnv, ne, climate, ocean)
+    depth = build_depth(_BATHY, args.arcmin) if _BATHY is not None else None
 
     results = []
     grids = [(args.arcmin, elev, water, ocean)]
@@ -782,7 +811,7 @@ def main():
     grids.append((args.arcmin * 2, e2, w2, o2))
     for am, e, w, o in grids:
         path = os.path.join(args.out, f"world_{am}min.bin")
-        stats, rows, codes, n = write_world(path, e, w, am, climate, rivers_raw, args.workers, veg)
+        stats, rows, codes, n = write_world(path, e, w, am, climate, rivers_raw, args.workers, veg, depth)
         verify(rows, codes, w, n)
         results.append(stats)
 

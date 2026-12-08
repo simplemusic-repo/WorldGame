@@ -84,9 +84,16 @@ bool WorldData::load(const std::string& path) {
                 if (ZSTD_isError(vr) || vr != m_veg.size()) { m_veg.clear(); continue; }
                 m_info.vegW = w; m_info.vegH = hh;
             }
+            if (std::memcmp(ent, "DPTH", 4) == 0 && (u64)off + size <= m_file.size()) {   // Meerestiefe
+                m_depth.resize((size_t)w * hh);
+                size_t dr = ZSTD_decompress(m_depth.data(), m_depth.size(), h + off, size);
+                if (ZSTD_isError(dr) || dr != m_depth.size()) { m_depth.clear(); continue; }
+                m_depthW = w; m_depthH = hh;
+            }
         }
     }
     WG_LOG_INFO("Vegetation: %s", m_veg.empty() ? "nicht vorhanden (Klima-Farben)" : "vorhanden");
+    WG_LOG_INFO("Meerestiefe: %s", m_depth.empty() ? "nicht vorhanden" : "vorhanden");
 
     m_codeToMeters.clear();
     for (const auto& s : kSegments)
@@ -233,6 +240,24 @@ Vegetation WorldData::vegetationCell(i64 row, i64 col) const {
     row = std::clamp<i64>(row, 0, H - 1);
     col = ((col % W) + W) % W;
     return (Vegetation)m_veg[(size_t)row * W + (size_t)col];
+}
+
+f32 WorldData::oceanDepth(i64 row, i64 col) const {
+    if (m_depth.empty()) return 0.f;
+    // Zellmitte → Tiefenraster (bilinear, damit der Meeresgrund weich verläuft)
+    const f64 lat = cellLat(row), lon = cellLon(col);
+    const f64 dd = 180.0 / m_depthH;
+    const f64 fr = (90.0 - lat) / dd - 0.5, fc = (lon + 180.0) / dd - 0.5;
+    const i64 r = (i64)std::floor(fr), c = (i64)std::floor(fc);
+    const f32 v = (f32)(fr - r), u = (f32)(fc - c);
+    auto at = [&](i64 rr, i64 cc) {
+        rr = std::clamp<i64>(rr, 0, (i64)m_depthH - 1);
+        cc = ((cc % (i64)m_depthW) + m_depthW) % (i64)m_depthW;
+        const f32 k = m_depth[(size_t)rr * m_depthW + (size_t)cc] / 255.f;
+        return k * k * 6000.f;
+    };
+    const f32 a = at(r, c), b = at(r, c + 1), cc = at(r + 1, c), d = at(r + 1, c + 1);
+    return (a + (b - a) * u) * (1.f - v) + (cc + (d - cc) * u) * v;
 }
 
 } // namespace wg

@@ -612,7 +612,7 @@ int main(int /*argc*/, char** /*argv*/) {
                 (int)dayNight.hours(), (int)(std::fmod(dayNight.hours(), 1.f) * 60.f),
                 tiles.tilesReady(), tiles.tilesLoading());
             if (worldMap.isOpen())
-                bgfx::dbgTextPrintf(1, 2, 0x0e, "WELTKARTE%s | Mausrad: Zoom | Ziehen: drehen | Doppelklick: dorthin reisen | M/ESC: schliessen | Zeiger: %.3f N  %.3f E",
+                bgfx::dbgTextPrintf(1, 2, 0x0e, "WELTKARTE%s | Mausrad: Zoom | Ziehen: verschieben | Doppelklick: dorthin reisen | M/ESC: schliessen | Zeiger: %.3f N  %.3f E",
                     worldMap.worldReady() ? "" : " (wird erstellt ...)", worldMap.cursorLatLon().x, worldMap.cursorLatLon().y);
             else if (flying)
                 bgfx::dbgTextPrintf(1, 2, 0x07, "FLUG: WASD | Q/E runter/hoch | Shift schnell | Maus halten: umsehen | F landen | ESC Ende");
