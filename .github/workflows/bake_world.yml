@@ -1,0 +1,84 @@
+name: Bake World Data
+
+# Läuft nur manuell (du startest es einmalig auf GitHub)
+# Actions → "Bake World Data" → "Run workflow"
+on:
+  workflow_dispatch:
+    inputs:
+      confirm:
+        description: 'Tippe "ja" um world.bin zu generieren (~8h, 40MB)'
+        required: true
+        default: 'nein'
+
+jobs:
+  bake:
+    name: World Baker (Linux)
+    runs-on: ubuntu-latest
+    if: github.event.inputs.confirm == 'ja'
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: System-Dependencies installieren
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends \
+            ninja-build \
+            libssl-dev \
+            zlib1g-dev \
+            pkg-config
+
+      - name: Baker-Cache wiederherstellen
+        uses: actions/cache@v4
+        with:
+          path: tools/world_baker/baker_cache
+          key: srtm-cache-${{ github.run_id }}
+          restore-keys: srtm-cache-
+
+      - name: WorldBaker bauen
+        working-directory: tools/world_baker
+        run: |
+          cmake -B build -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DFETCHCONTENT_UPDATES_DISCONNECTED=ON
+          cmake --build build --parallel
+
+      - name: world.bin generieren
+        working-directory: tools/world_baker
+        run: |
+          ./build/WorldBaker world.bin baker_cache
+        timeout-minutes: 480  # max 8h
+
+      - name: world.bin Info
+        working-directory: tools/world_baker
+        run: |
+          ls -lh world.bin
+          echo "SHA256: $(sha256sum world.bin)"
+
+      - name: world.bin als Artifact hochladen
+        uses: actions/upload-artifact@v4
+        with:
+          name: world-bin
+          path: tools/world_baker/world.bin
+          retention-days: 90
+
+      # Optional: Als GitHub Release taggen
+      - name: Release erstellen
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: world-data-v1
+          name: "World Data v1 — Komplette Erde (~40 MB)"
+          body: |
+            ## world.bin — Komplette Erde
+
+            Höhendaten + Biome für die komplette Erde.
+            - Format: Delta-kodiert, 4-bit Biome, zstd-komprimiert
+            - Auflösung: 100m pro Punkt
+            - Keine menschlichen Spuren — nur natürliche Klimazonen
+
+            **Verwendung:** `world.bin` in denselben Ordner wie `WorldGame` legen.
+          files: tools/world_baker/world.bin
+          draft: false
+          prerelease: false
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
