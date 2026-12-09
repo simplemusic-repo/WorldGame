@@ -69,8 +69,11 @@ void main()
         float dith = fract(sin(dot(cell, vec3(12.9898, 78.233, 37.719))) * 43758.5453);
         if (dith > vis) discard;
     }
-    vec3 n  = normalize(v_normal);
     vec3 p  = v_worldPos;
+    // Tileset-Look: Steine mit großen, flachen Seiten (facettiert), Kanten weich
+    vec3 nf = normalize(cross(dFdx(p), dFdy(p)));
+    if (dot(nf, v_normal) < 0.0) nf = -nf;
+    vec3 n  = normalize(mix(normalize(v_normal), nf, 0.55));
     vec3 V  = normalize(u_camPos.xyz - p);
     vec3 L  = normalize(-u_lightDir.xyz);
     // Weltkoordinaten klein halten (Genauigkeit)
@@ -80,22 +83,24 @@ void main()
 
     // ── Felstextur (gemalt), je Stein anders skaliert, versetzt, gedreht ──
     vec3  tex = wg_rockTex(q, n, v_flow.x, v_flow.y);
-    vec3  col = tex * (base / 0.72) * 1.05;
+    tex = mix(tex, vec3_splat(dot(tex, vec3(0.333))), 0.2);
+    tex = mix(tex, vec3_splat(0.62), 0.35);            // ruhige Flächen, wenig Muster
+    vec3  col = tex * (base / 0.72) * 1.15;
     // Farbkarte wie am Berg: grau bis dunkel, warm oder kühl
     vec3  mac = wg_macro(q.xz);
-    col = wg_macroTint(col, mac, 0.45);
+    col = wg_macroTint(col, mac, 0.2);
     float hb  = dot(tex, vec3(0.299, 0.587, 0.114));
     // warme (rosa-beige) und kühle (graublaue) Partien wie gemalt
     float tint = wg_noise(q.xz * 0.12 + q.y * 0.07);
     col *= mix(vec3(0.96, 0.98, 1.03), vec3(1.05, 1.00, 0.96), tint);
     // Oberseiten heller (Licht vom Himmel), Unterseiten und Fuß dunkler
-    col *= 0.86 + 0.20 * smoothstep(-0.4, 0.9, n.y);
+    col *= 0.80 + 0.36 * smoothstep(-0.3, 0.9, n.y);   // helle Oberseiten wie gemalt
     col *= mix(0.78, 1.0, smoothstep(0.0, 0.8, v_info.x));
 
     // Moos auf den Oberseiten, ausgefranst
     float mossN = fbm3(q * 1.6 + vec3(2.0, 8.0, 1.0));
-    float moss  = mossF * smoothstep(0.45, 0.85, n.y + (mossN - 0.5) * 0.9) * smoothstep(0.35, 0.6, mossN);
-    col = mix(col, vec3(0.42, 0.58, 0.24) * (0.85 + 0.3 * mossN), moss * 0.85);
+    float moss  = mossF * smoothstep(0.35, 0.75, n.y + (mossN - 0.5) * 0.9) * smoothstep(0.30, 0.55, mossN);
+    col = mix(col, vec3(0.50, 0.70, 0.28) * (0.9 + 0.25 * mossN), moss * 0.9);   // Moospolster oben
 
     // Fuß wie aus einem Guss mit der Landschaft: Gras/Moos bzw. Sand
     // kriecht unregelmäßig am Stein hoch
