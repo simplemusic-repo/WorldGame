@@ -82,18 +82,18 @@ const glm::vec3 kVegColor[(int)Vegetation::Count] = {
     { 86, 146,  62},   // Wasser (Ersatzfarbe für Ufer)
     {236, 242, 248},   // Eis
     {160, 166, 120},   // Tundra
-    { 48,  96,  64},   // Nadelwald
-    { 70, 128,  60},   // Mischwald
-    { 92, 152,  60},   // Laubwald
-    { 40, 110,  62},   // gemäßigter Regenwald
+    { 60, 118,  66},   // Nadelwald
+    { 86, 146,  62},   // Mischwald
+    {106, 168,  64},   // Laubwald
+    { 54, 130,  66},   // gemäßigter Regenwald
     {150, 162,  80},   // Hartlaub / mediterran
-    {150, 184,  88},   // Grasland / Steppe
+    {136, 188,  74},   // Grasland / Steppe
     {196, 176,  92},   // Savanne
     {176, 160,  96},   // Trockenbusch
     {230, 200, 140},   // Wüste
-    { 30, 110,  48},   // tropischer Regenwald
+    { 40, 128,  56},   // tropischer Regenwald
     {120, 150,  64},   // tropischer Trockenwald
-    {120, 160,  80},   // lichter Wald
+    {118, 174,  70},   // lichter Wald
 };
 
 Vegetation vegetationAt(const WorldData& w, f64 lat, f64 lon) {

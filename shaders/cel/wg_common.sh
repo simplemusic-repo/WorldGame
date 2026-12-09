@@ -43,10 +43,28 @@ float wg_strokes(vec2 p)
 // "Verwaschen": Kontrast und Sättigung etwas zurücknehmen, warmer Schleier
 vec3 wg_wash(vec3 c, float amount)
 {
+    // Genshin-Look: klare, kräftige Farben, Schwarz leicht angehoben (nie hart)
     float l = dot(c, vec3(0.299, 0.587, 0.114));
-    c = mix(c, vec3_splat(l), 0.12 * amount);
-    c = mix(c, vec3(0.80, 0.84, 0.80) * l + vec3(0.06, 0.06, 0.05), 0.10 * amount);
-    return c;
+    c = mix(vec3_splat(l), c, 1.0 + 0.10 * amount);
+    return max(c, vec3_splat(0.0)) * 0.96 + vec3(0.025, 0.028, 0.035);
+}
+
+// Licht im Anime-Stil: Sonnenseite hell und warm, Schattenseite kühl bläulich
+// (nie grau oder schwarz); f = 0 Schatten … 1 volle Sonne
+vec3 wg_shade(vec3 col, float f, float ny, vec4 lc)
+{
+    vec3 sky    = vec3_splat(lc.a) * (0.30 + 0.10 * max(ny, 0.0));
+    vec3 dark   = lc.rgb * 0.56 * vec3(0.80, 0.88, 1.10) + sky * vec3(0.86, 0.94, 1.14);
+    vec3 bright = lc.rgb * 1.10 + sky;
+    return col * mix(dark, bright, f);
+}
+
+// Luftperspektive: mit der Entfernung heller und bläulicher (vor dem Dunst)
+vec3 wg_aerial(vec3 c, float dist, vec3 fogC)
+{
+    float a = smoothstep(120.0, 4500.0, dist) * 0.30;
+    vec3  haze = fogC * vec3(0.86, 0.95, 1.10) + vec3(0.02, 0.03, 0.05);
+    return mix(c, haze, a);
 }
 
 // ── Schatten (Schattenkarte um die Figur) ───────────────────

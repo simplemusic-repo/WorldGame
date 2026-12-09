@@ -306,12 +306,15 @@ Spot spotAt(const WorldData& world, f64 lat, f64 lon) {
     const f64 al = std::abs(lat);
     s.needle = std::clamp(s.needle + (f32)sstep(52.f, 62.f, (f32)al) * 0.5f, 0.f, 1.f);
     const bool green = !s.desert && v != Vegetation::Ice && v != Vegetation::Water;
-    s.lone = green ? (s.savanna ? 0.05f : 0.035f) : 0.f;
+    s.lone = green ? (s.savanna ? 0.03f : 0.012f) : 0.f;
     s.bush = green ? (s.savanna ? 0.05f : 0.025f) : 0.f;
     s.snowM = snowLineM(al);
     return s;
 }
 
+// Wald nur dort, wo er wirklich dicht ist; Äcker, Wiesen und Weiden mit
+// wenigen Bäumen bleiben offen (große freie Flächen)
+f32 coverAt(f32 cover, f32 x, f32 z);
 f32 forestNoise(f32 x, f32 z) {
     return 0.5f + 0.5f * gradientNoise(x / 140.0 + 13.0, z / 140.0 - 7.0) * 1.4f
          + 0.25f * gradientNoise(x / 40.0, z / 40.0 + 3.0);
@@ -377,13 +380,18 @@ void roots(Mesh& m, glm::vec3 base, f32 r, const glm::vec3& col, Part part, Rng&
     }
 }
 
+f32 coverAt(f32 cover, f32 x, f32 z) {
+    const f32 c = sstep(0.22f, 0.65f, cover);
+    return std::clamp(c * 1.3f - (1.f - forestNoise(x, z)) * 0.75f, 0.f, 1.f);
+}
+
 } // namespace
 
 f32 forestFloorAt(const WorldData& world, f64 lat, f64 lon, f32 x, f32 z, f32* needle) {
     const Spot sp = spotAt(world, lat, lon);
     if (needle) *needle = standNeedle(x, z, sp.needle);
     if (sp.cover < 0.05f) return 0.f;
-    const f32 cover = std::clamp(sp.cover * 1.35f - (1.f - forestNoise(x, z)) * 0.55f, 0.f, 1.f);
+    const f32 cover = coverAt(sp.cover, x, z);
     return sstep(0.25f, 0.6f, cover);
 }
 
@@ -438,7 +446,7 @@ TreeField::Chunk TreeField::build(i32 cx, i32 cz, bool far, bool leafy, WorldDat
                 const f32 pick = rng.f();
                 // Waldrand und Lichtungen aus Rauschen; dichte Wälder bleiben dicht
                 const f32 forestN = forestNoise(x, z);
-                const f32 cover = std::clamp(sp.cover * 1.35f - (1.f - forestN) * 0.55f, 0.f, 1.f);
+                const f32 cover = coverAt(sp.cover, x, z); (void)forestN;
                 const f32 grove = sstep(0.62f, 0.85f, forestN) * sp.lone * 6.f;     // Haine
                 f32 p = (cover * 0.95f + sp.lone + grove * 0.3f) * density * (slot ? 0.55f : 1.f);
                 const bool isBush = !slot && rng.f() < std::min(0.9f, sp.bush * 18.f * density) && pick > p;

@@ -109,9 +109,9 @@ void main()
     float sh    = wg_shadow(p);
     float toon  = smoothstep(0.0, 0.3, ndl);
     float soft  = smoothstep(-0.4, 0.8, ndl);
-    float light = mix(0.62, 1.05, mix(toon, soft, 0.45) * sh);
-    vec3  lit   = col * (u_lightColor.rgb * light + vec3_splat(u_lightColor.a) * (0.32 + 0.12 * max(n.y, 0.0)));
+    vec3  lit   = wg_shade(col, mix(toon, soft, 0.45) * sh, n.y, u_lightColor);
     lit = wg_wash(lit, 0.9);
+    lit = wg_aerial(lit, dist, u_fogColor.rgb);
 
     float ft  = clamp((dist - u_fogParams.x) / (u_fogParams.y - u_fogParams.x), 0.0, 1.0);
     float fog = (1.0 - exp(-3.0 * ft)) / (1.0 - exp(-3.0)) * u_fogParams.z;

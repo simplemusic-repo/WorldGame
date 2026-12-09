@@ -361,9 +361,8 @@ void main()
     float toon  = smoothstep(0.02, 0.28, ndl + (wob2 * 0.12));
     float soft  = smoothstep(-0.35, 0.75, ndl);
     // Seegrund: nur weiches Licht (harte Stufen würden durchs Wasser als Linien wirken)
-    float light = mix(0.64, 1.05, mix(water ? soft : mix(toon, soft, 0.35), soft, 0.0) * sh);
-    vec3  amb   = vec3_splat(u_lightColor.a) * (0.30 + 0.12 * n.y);
-    vec3  lit   = col * (u_lightColor.rgb * light + amb);
+    float lf    = (water ? soft : mix(toon, soft, 0.35)) * sh;
+    vec3  lit   = wg_shade(col, lf, n.y, u_lightColor);
     // Glanz nach Rauheit: nasser Fels und Schnee glänzen, Erde/Gras bleiben stumpf
     {
         vec3  V     = normalize(u_camPos.xyz - v_worldPos);
@@ -374,6 +373,7 @@ void main()
 
     // leicht verwaschen wie gemalt
     lit = wg_wash(lit, 0.7);
+    lit = wg_aerial(lit, dist, u_fogColor.rgb);
 
     // Dunst: früh und sanft, am Horizont dicht; hohe Gipfel ragen heraus
     float ft    = clamp((dist - u_fogParams.x) / (u_fogParams.y - u_fogParams.x), 0.0, 1.0);

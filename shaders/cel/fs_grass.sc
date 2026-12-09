@@ -26,7 +26,7 @@ void main()
     col *= 0.94 + seed * 0.12;
 
     float sh  = wg_shadow(v_worldPos);
-    vec3  lit = col * (u_lightColor.rgb * mix(0.62, 1.0, sh) + vec3_splat(u_lightColor.a) * 0.30);
+    vec3  lit = wg_shade(col, sh, 1.0, u_lightColor);
 
     // Gegenlicht: Spitzen leuchten, wenn man Richtung Sonne schaut
     vec3  V    = normalize(u_camPos.xyz - v_worldPos);
@@ -40,6 +40,7 @@ void main()
     // Dunst: setzt früh und ganz sanft ein, wird zum Horizont dicht
     float ft   = clamp((dist - u_fogParams.x) / (u_fogParams.y - u_fogParams.x), 0.0, 1.0);
     float fog  = (1.0 - exp(-3.0 * ft)) / (1.0 - exp(-3.0)) * u_fogParams.z;
+    lit = wg_aerial(lit, dist, u_fogColor.rgb);
     lit = mix(lit, u_fogColor.rgb, fog);
 
     gl_FragColor = vec4(clamp(lit, 0.0, 1.0), 1.0);

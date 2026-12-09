@@ -109,8 +109,7 @@ void main()
     float ndl   = dot(n, L);
     float sh    = wg_shadow(p);
     float toon  = smoothstep(0.0, 0.25, ndl);
-    float light = mix(0.60, 1.04, mix(toon, smoothstep(-0.25, 0.55, ndl), 0.4) * sh);
-    vec3  lit   = col * (u_lightColor.rgb * light + vec3_splat(u_lightColor.a) * (0.32 + 0.10 * max(n.y, 0.0)));
+    vec3  lit   = wg_shade(col, mix(toon, smoothstep(-0.25, 0.55, ndl), 0.4) * sh, n.y, u_lightColor);
     // zarter heller Saum am Rand (BotW)
     float ndv = max(dot(n, V), 0.0);
     lit += smoothstep(0.7, 0.92, 1.0 - ndv) * step(0.0, ndl) * 0.08;
