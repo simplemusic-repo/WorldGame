@@ -119,9 +119,10 @@ struct Gen {
         c.tint = t * (1.f + 0.08f * n1);
 
         // ferne Stufen: Wald als blockige Laubmasse
-        if (L >= 1 && L <= 4 && !under && c.fc > 0.3f && (c.surf == BForest || c.surf == BGrass)) {
+        if (L >= 1 && L <= 4 && !under && c.fc > 0.32f && (c.surf == BForest || c.surf == BGrass)) {
             const u32 hh = hash3(bx, bz, 0x77u + (u32)L);
-            if (u01(hh) < 0.35f + 0.6f * c.fc) {
+            const f32 f = std::clamp((c.fc - 0.32f) / 0.28f, 0.f, 1.f);   // wie die nahen Bäume: erst ab richtigem Wald
+            if (u01(hh) < f * (0.55f + 0.4f * c.fc)) {
                 const f32 hM = (c.needle > 0.5f ? 12.f : 9.f) + 6.f * u01(hh >> 3);
                 c.canopyH = (i16)std::max(1, (i32)std::lround(hM / (f32)S));
                 c.canopyLeaf = b.tropical ? BLeafJungle : (c.needle > 0.5f ? BLeafSpruce : BLeafOak);
@@ -278,8 +279,14 @@ void collectTrees(const Gen& g, i32 bx0, i32 bz0, std::vector<TreeSpec>& out) {
             if (c.wtop > c.top + 1) continue;
             if (c.surf != BGrass && c.surf != BForest && c.surf != BDirt && c.surf != BDryEarth && c.surf != BSand) continue;
             if (c.hm > c.treeLine + 120.f) continue;
-            const f32 pTree = c.fc > 0.3f ? 0.22f + 0.6f * c.fc : c.lone * 7.f;
-            const f32 pBush = c.bush * 6.f + (c.fc > 0.3f ? 0.05f : 0.f);
+            // Wald nach den echten Walddaten, Ränder laufen locker aus; auf offenem Land nur
+            // wenige Bäume (ein paar je Hektar), und die stehen in kleinen Gruppen beisammen
+            auto ss = [](f32 a, f32 b, f32 v) { const f32 t = std::clamp((v - a) / (b - a), 0.f, 1.f); return t * t * (3.f - 2.f * t); };
+            const f32 clump = ss(0.58f, 0.78f, gradientNoise(tx / 90.0 + 31.0, tz / 90.0 - 17.0) * 0.5f + 0.5f);
+            const f32 forest = ss(0.28f, 0.6f, c.fc);
+            const f32 pTree = forest * (0.18f + 0.62f * c.fc) + (1.f - forest) * c.lone * (0.12f + 2.6f * clump);
+            const f32 edge = ss(0.15f, 0.35f, c.fc) * (1.f - ss(0.45f, 0.7f, c.fc));   // Waldrand
+            const f32 pBush = c.bush * (0.3f + 2.4f * clump) * (1.f - forest) + 0.06f * edge;
             TreeSpec t{ tx, c.top + 1, tz, TOak, BLeafOak, hash3(tx, tz, 0x51u) };
             const u32 h2 = hash3(tx, tz, 0x9au);
             if (r0 < pTree) {
