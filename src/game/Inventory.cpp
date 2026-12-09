@@ -18,8 +18,8 @@ std::string invFile() {
 
 bool Inventory::add(u8 id, int n) {
     if (id == 0 || n <= 0) return false;
-    for (int pass = 0; pass < 2 && n > 0; ++pass)   // erst Stapel auffüllen, dann freie Felder
-        for (int i = 0; i < kSlots && n > 0; ++i) {
+    for (int pass = 0; pass < 2 && n > 0; ++pass)   // erst Stapel auffüllen, dann freie Felder (nur Tasche)
+        for (int i = kHotbar; i < kSlots && n > 0; ++i) {
             ItemStack& s = slot[i];
             if (pass == 0 && (s.empty() || s.id != id || s.count >= kMaxStack)) continue;
             if (pass == 1 && !s.empty()) continue;

@@ -49,8 +49,8 @@ void PlayerController::update(Window& win, f32 dt, WorldData& world, const World
     if (rmb) m_heading = m_camYaw;   // Figur schaut dahin, wohin die Kamera schaut
 
     // Zoom (WoW: Mausrad) – weich zum Ziel gleiten statt springen
-    // Zoom: Strg + Mausrad oder +/− (das Mausrad allein wählt das Feld der Leiste)
-    f32 zoom = (SDL_GetModState() & KMOD_CTRL) ? win.mouseWheel() : 0.f;
+    // Zoom (wie in WoW): Mausrad oder +/−
+    f32 zoom = win.mouseWheel();
     if (win.keyDown(SDL_SCANCODE_KP_PLUS) || win.keyDown(SDL_SCANCODE_EQUALS) || win.keyDown(SDL_SCANCODE_RIGHTBRACKET)) zoom += dt * 4.f;
     if (win.keyDown(SDL_SCANCODE_KP_MINUS) || win.keyDown(SDL_SCANCODE_MINUS)) zoom -= dt * 4.f;
     if (zoom != 0.f)
