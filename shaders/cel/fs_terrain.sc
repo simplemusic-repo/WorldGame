@@ -339,6 +339,8 @@ void main()
     col = mix(col, seabedC, wW);
     bool  water = wW > 0.5;
 
+    // kleine Buckel und Mulden (feiner als das Bodennetz), im Wald mehr
+    hb += (wg_fbm(q * 0.42 + vec2(3.0, 7.0)) - 0.5) * (0.7 + 0.8 * v_flow.x) * (1.0 - snowA);
     // Relief aus den Texturen (nah stark, fern aus → kein Flimmern)
     if (tq > 0.5) n = wg_bump(n, v_worldPos, hb, (0.28 * nearW + 0.10 * midW) * bumpK * (1.0 - snowA * 0.8) * min(tq * 0.5, 1.0));
 

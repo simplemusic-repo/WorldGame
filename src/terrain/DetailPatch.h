@@ -45,8 +45,8 @@ glm::vec3 groundTint(f64 x, f64 z, const glm::vec3& base);
 
 class DetailPatch {
 public:
-    static constexpr i32 kQuads   = 160;
-    static constexpr f32 kSpacing = 5.f;                    // m
+    static constexpr i32 kQuads   = 240;   // (kQuads+1)² < 65536 (16-Bit-Indizes)
+    static constexpr f32 kSpacing = 3.3f;                   // m (fein genug für kleine Buckel)
     static constexpr f32 kHalf    = kQuads * kSpacing * 0.5f;
     static constexpr f32 kFade    = 160.f;                  // Überblendung am Rand (m)
 

@@ -423,6 +423,7 @@ TreeField::Chunk TreeField::build(i32 cx, i32 cz, bool far, bool leafy, WorldDat
     f64 lat, lon;
     o.toLatLon({ x0 + size * 0.5f, 0.f, z0 + size * 0.5f }, lat, lon);
     const Spot sp = spotAt(world, lat, lon);
+    const glm::vec3 groundRGB = terrainColorAt(world, lat, lon) / 255.f;
     const f32 wl = waterLevelAt(world, lat, lon);
     const f32 waterY = wl == kNoWater ? kNoWater : wl * o.heightScale;
 
@@ -461,7 +462,11 @@ TreeField::Chunk TreeField::build(i32 cx, i32 cz, bool far, bool leafy, WorldDat
                     // Strauch: mal grün, mal bunt (rosa, blauviolett) wie in BotW
                     static const glm::vec3 cols[] = { { 0.36f, 0.55f, 0.24f }, { 0.42f, 0.60f, 0.28f }, { 0.88f, 0.62f, 0.70f },
                                                       { 0.58f, 0.58f, 0.92f }, { 0.75f, 0.55f, 0.88f } };
-                    const glm::vec3 col = cols[(int)(rng.f() * 4.99f)] * tint;
+                    // Farbe aus dem Boden ringsum (passt zur Umgebung); nur selten leicht bunt
+                    const glm::vec3 gnd = groundRGB * glm::vec3(0.92f, 1.02f, 0.85f);
+                    const bool bunt = rng.f() < 0.15f;
+                    const glm::vec3 col = (bunt ? glm::mix(gnd, cols[2 + (int)(rng.f() * 2.99f)], 0.35f)
+                                                : glm::mix(gnd, cols[(int)(rng.f() * 1.99f)], 0.3f)) * tint;
                     const int n = 2 + (int)(rng.f() * 3.f);
                     for (int k = 0; k < n; ++k) {
                         const f32 a = rng.f() * 6.28f, d = rng.f() * 0.5f;

@@ -132,6 +132,25 @@ f32 groundBumpsAt(WorldData& world, f64 lat, f64 lon, f32 smoothM) {
             const f64 z = -lat * 111320.0, x = lon * 111320.0 * std::cos(lat * 3.14159265358979 / 180.0);
             gd += duneAt(x, z) * dw;
         }
+        // kleines Relief je nach Boden: Wiesen leicht buckelig, Wälder mit Hügelchen
+        // und Wurzelbuckeln, alles mal ruhiger, mal unruhiger (nie gleichförmig)
+        if (dw < 0.999f) {
+            const f64 z = -lat * 111320.0, x = lon * 111320.0 * std::cos(lat * 3.14159265358979 / 180.0);
+            f32 rough = 0.45f;
+            switch (vegetationAt(world, lat, lon)) {
+                case Vegetation::Conifer: case Vegetation::Mixed: case Vegetation::Deciduous:
+                case Vegetation::TemperateRainforest: case Vegetation::TropicalRainforest: rough = 1.0f; break;
+                case Vegetation::OpenWoodland: case Vegetation::TropicalDryForest: rough = 0.8f; break;
+                case Vegetation::Tundra: case Vegetation::DryScrub: rough = 0.7f; break;
+                case Vegetation::Ice: rough = 0.25f; break;
+                default: break;
+            }
+            const f32 field = std::clamp(0.35f + 0.9f * (noise2(x / 240.0 + 61.0, z / 240.0 - 13.0) + 0.3f), 0.15f, 1.3f);
+            const f32 hum = noise2(x / 6.5 - 13.0, z / 6.5 + 29.0) * 0.30f
+                          + noise2(x / 14.0 + 7.0, z / 14.0 - 3.0) * 0.45f
+                          + noise2(x / 33.0 - 2.0, z / 33.0 + 11.0) * 0.55f;
+            gd += hum * rough * field * (1.f - dw);
+        }
     }
     const f64 deg = world.info().cellDeg;
     (void)deg;
