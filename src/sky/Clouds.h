@@ -36,6 +36,10 @@ public:
     void setShadeUniforms(bgfx::UniformHandle u_cloud, bgfx::UniformHandle u_cloudSh, f32 time, bool on) const;
     // Dämpfung des Sonnenlichts durch die Bewölkung (1 = klar)
     f32 sunDim() const;
+    // mittlere Bodenhöhe der Gegend (Welt-y): die Wolken liegen über ihr statt fest auf 2.700 m
+    // (sonst stecken sie auf Hochebenen im Boden und verschwinden beim Näherkommen)
+    void setRegionGround(f32 y, bool jump = false);
+    f32  base() const { return m_base; }
 
 private:
     bgfx::VertexBufferHandle m_vb = BGFX_INVALID_HANDLE;
@@ -43,6 +47,8 @@ private:
     glm::vec2 m_wind{ 0.f };      // aufsummierter Windversatz (m)
     f32  m_height = 4200.f;       // Höhe der Schicht (lokale Einheiten)
     bool m_heightSet = false;
+    f32  m_base = kBase, m_baseWant = kBase;
+    bool m_baseSet = false;
     f64  m_weatherT = 0.0;       // Uhr des Wetters (s)
 };
 

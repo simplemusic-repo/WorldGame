@@ -52,6 +52,10 @@ void Clouds::update(f32 dt, const glm::vec3& camPos, f32 groundY, bool jump) {
     const f64 t = m_weatherT + 400.0;
     coverage = (f32)std::clamp(0.68 + 0.24 * std::sin(t * 0.0037) + 0.14 * std::sin(t * 0.0113 + 1.3), 0.3, 1.0);
 
+    // Untergrenze sanft der Gegend nachführen (über Minuten, man sieht kein Springen)
+    m_base += (m_baseWant - m_base) * std::min(dt * 0.03f, 1.f);
+    if (jump) m_base = m_baseWant;
+
     // Wolken ~2,5 km über dem Boden, mind. 4 km über dem Meer und immer
     // deutlich über der Kamera (die ferne Ansicht beginnt erst bei 2 km)
     const f32 want = std::max({ 4200.f, groundY + 3800.f, camPos.y + 2600.f });
@@ -77,9 +81,14 @@ void Clouds::draw(bgfx::ViewId view, bgfx::ProgramHandle program, bgfx::UniformH
 
 void Clouds::setShadeUniforms(bgfx::UniformHandle u_cloud, bgfx::UniformHandle u_cloudSh, f32 time, bool on) const {
     const float cp[4] = { m_wind.x, m_wind.y, coverage, kRadius };
-    const float sh[4] = { kBase, on ? 0.36f : 0.f, time, kThick };
+    const float sh[4] = { m_base, on ? 0.36f : 0.f, time, kThick };
     bgfx::setUniform(u_cloud, cp);
     bgfx::setUniform(u_cloudSh, sh);
+}
+
+void Clouds::setRegionGround(f32 y, bool jump) {
+    m_baseWant = std::max(kBase, y + 1500.f);
+    if (jump || !m_baseSet) { m_base = m_baseWant; m_baseSet = true; }
 }
 
 f32 Clouds::sunDim() const {

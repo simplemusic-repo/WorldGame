@@ -468,6 +468,14 @@ int main(int /*argc*/, char** /*argv*/) {
     }
 
     // Figur auf den Boden der Blockwelt stellen
+    // mittlere Bodenhöhe der Gegend (±12 km) für die Wolkenuntergrenze
+    auto regionGround = [&](const glm::vec3& c) {
+        f32 sum = 0.f; int n = 0;
+        for (int i = -2; i <= 2; ++i) for (int j = -2; j <= 2; ++j) {
+            sum += std::max(wg::midSurface(world, origin, c.x + i * 6000.f, c.z + j * 6000.f), 0.f); ++n; }
+        return sum / n;
+    };
+    f64 cloudGroundT = 0.0;
     auto placeAt = [&](f32 x, f32 z, f32 heading) {
         const i32 top = voxels.groundTop((i32)std::floor(x), (i32)std::floor(z));
         f32 y = (f32)(top + 1);
@@ -498,6 +506,7 @@ int main(int /*argc*/, char** /*argv*/) {
         if (const char* ps = std::getenv("WG_POS")) std::sscanf(ps, "%f,%f", &px, &pz);
         placeAt(px + 0.5f, pz + 0.5f, player.heading());
         player.applyCamera(camera, world, origin);
+        clouds.setRegionGround(regionGround(player.position()), true);
         clouds.update(0.f, camera.position(), player.position().y, true);
         flying = false;
     };
@@ -643,6 +652,7 @@ int main(int /*argc*/, char** /*argv*/) {
             if (const char* ps = std::getenv("WG_POS")) std::sscanf(ps, "%f,%f", &px, &pz);
             placeAt(px + 0.5f, pz + 0.5f, std::getenv("WG_HEADING") ? (f32)std::atof(std::getenv("WG_HEADING")) : 0.f);
             player.applyCamera(camera, world, origin);
+            clouds.setRegionGround(regionGround(player.position()), true);
             clouds.update(0.f, camera.position(), player.position().y, true);
             playerPlaced = true;
             if (std::getenv("WG_COLDEBUG")) for (int k = 0; k < 5; ++k) voxels.debugColumn(k * 40, k * 40);
@@ -792,6 +802,7 @@ int main(int /*argc*/, char** /*argv*/) {
 
         double camLat = 0, camLon = 0;
         origin.toLatLon(camera.position(), camLat, camLon);
+        if (worldReady && (cloudGroundT += dt) > 3.0) { cloudGroundT = 0.0; clouds.setRegionGround(regionGround(player.position())); }
         if (worldReady) clouds.update(dt, camera.position(), player.position().y);
         if (worldReady) { double la, lo; origin.toLatLon(player.position(), la, lo); dayNight.latitude = la; dayNight.longitude = lo; dayNight.placed = true; }
         dayNight.update(dt);
