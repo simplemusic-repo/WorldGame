@@ -562,40 +562,8 @@ int main(int /*argc*/, char** /*argv*/) {
             const bool control = !worldMap.isOpen() && !uiBlocks && !bagOpen;
             if (control) worldMap.handleMinimapInput(window, sw, sh);
             if (control) player.update(window, dt, world, origin);
-            // Abbauen (linke Maus) / Setzen (rechte Maus): kurzer Klick ohne Ziehen
-            if (control && !mapTraveled) {
-                i32 rdx = 0, rdy = 0;
-                window.mouseRelMotion(rdx, rdy);
-                for (int b = 0; b < 2; ++b) {
-                    const int btn = b == 0 ? SDL_BUTTON_LEFT : SDL_BUTTON_RIGHT;
-                    const bool down = window.mouseButtonDown(btn);
-                    Click& c = clk[b];
-                    if (down && !c.down) { c = Click{}; c.down = true; window.mousePosPixels(c.x, c.y); }
-                    if (down) { c.t += dt; c.moved += std::abs((f32)rdx) + std::abs((f32)rdy); }
-                    if (!down && c.down) {
-                        c.down = false;
-                        if (c.t < 0.35f && c.moved < 8.f) {
-                            wg::RayHit hit;
-                            if (pick(c.x, c.y, hit)) {
-                                if (b == 0) {
-                                    // Abbauen ist (vorerst) nicht erlaubt
-                                    (void)dropOf;
-                                } else if (inv.selectedId() != 0) {
-                                    const glm::ivec3 p = hit.block + hit.normal;
-                                    const glm::vec3 pp = player.position();
-                                    const bool inside = p.x + 1 > pp.x - 0.3f && p.x < pp.x + 0.3f && p.z + 1 > pp.z - 0.3f
-                                                     && p.z < pp.z + 0.3f && p.y + 1 > pp.y && p.y < pp.y + 1.3f;
-                                    if (!inside && !voxels.solidAt(p.x, p.y, p.z)) {
-                                        voxels.setBlock(p.x, p.y, p.z, inv.takeSelected());
-                                        figure.swing();
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-                // keine Markierung unter dem Mauszeiger (Spielgefühl wie WoW, nicht wie ein Baukasten)
-            }
+            // kein Bauspiel: Blöcke werden weder abgebaut noch gesetzt
+            (void)mapTraveled; (void)dropOf; (void)pick; (void)clk;
             if (control && !player.airborne() && !player.swimming() && player.speed() > 0.5f) {
                 double fla, flo; origin.toLatLon(player.position(), fla, flo);
                 footpaths.step(fla, flo, dt);
@@ -940,7 +908,7 @@ int main(int /*argc*/, char** /*argv*/) {
             else if (flying)
                 bgfx::dbgTextPrintf(1, 2, 0x07, "FLUG: WASD | Q/E runter/hoch | Shift schnell | Maus halten: umsehen | F landen");
             else
-                bgfx::dbgTextPrintf(1, 2, 0x07, "Klick rechts: setzen | Mausrad/1-9: Leiste | E: Tasche | Strg+Mausrad: Zoom | ESC: Menue | M: Karte");
+                bgfx::dbgTextPrintf(1, 2, 0x07, "Mausrad/1-9: Leiste | E: Tasche | Strg+Mausrad: Zoom | ESC: Menue | M: Karte");
             break;
         }
 
