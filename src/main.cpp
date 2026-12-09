@@ -98,6 +98,90 @@ int main(int /*argc*/, char** /*argv*/) {
     wg::WindowConfig winCfg;   // Standard: randloses Fenster-Vollbild
     if (!window.init(winCfg)) return 1;
 
+    // Mauszeiger: schräger Lederhandschuh mit Zeigefinger (wie in WoW) im Pixel-Stil des Spiels,
+    // plastisch (Licht oben links, Schatten unten rechts) mit weichem Schlagschatten, ~40 Pixel
+    SDL_Cursor* handCursor = nullptr;
+    {
+        static const char* kHand[] = {
+            "OO..............",
+            "OHO.............",
+            "OLHO............",
+            ".OLHO...........",
+            "..OLMO..........",
+            "...OLMO.OO......",
+            "....OLMOHLO.....",
+            "....OLMMLMHO....",
+            "..OOOLMMMMMLO...",
+            ".OHLLOMMMMMMO...",
+            ".OLMMMMMMMMMDO..",
+            "..OMMMMMMMMMDO..",
+            "...OMMMMMMMMBO..",
+            "....ODMMMMMBBBO.",
+            ".....ODDMBBbBBO.",
+            "......OOBBBBBO..",
+            "........OOOOO...",
+        };
+        constexpr int W = 16, H = 17, S = 8, T = 40;   // Kunstpixel, Unterteilung, Zielbreite
+        auto cell = [&](int x, int y) -> char {
+            if (x < 0 || y < 0 || x >= W * S || y >= H * S) return '.';
+            const char* r = kHand[y / S];
+            return (int)std::strlen(r) > x / S ? r[x / S] : '.';
+        };
+        auto rgb = [](char c) -> glm::vec3 {
+            switch (c) {
+            case 'O': return { 32, 20, 14 };    case 'H': return { 242, 204, 148 };
+            case 'L': return { 198, 140, 83 };  case 'M': return { 154, 102, 57 };
+            case 'D': return { 112, 68, 35 };   case 'B': return { 240, 190, 90 };
+            case 'b': return { 158, 106, 38 };  default:  return { 0, 0, 0 };
+            }
+        };
+        const int BW = W * S + 4 * S, BH = H * S + 4 * S;
+        std::vector<glm::vec4> big((size_t)BW * BH, glm::vec4(0.f));
+        for (int y = 0; y < H * S; ++y)   // Schlagschatten
+            for (int x = 0; x < W * S; ++x)
+                if (cell(x, y) != '.') {
+                    const int sx = x + (int)(2.2f * S), sy = y + (int)(2.6f * S);
+                    if (sx < BW && sy < BH) big[(size_t)sy * BW + sx] = glm::vec4(0.f, 0.f, 0.f, 0.35f);
+                }
+        for (int y = 0; y < H * S; ++y)
+            for (int x = 0; x < W * S; ++x) {
+                const char ch = cell(x, y);
+                if (ch == '.') continue;
+                glm::vec3 c = rgb(ch);
+                if (ch != 'O') {   // Fase und leichte Wölbung je Kunstpixel
+                    f32 k = 0.f;
+                    for (int d = 1; d < 6; ++d) { const char n = cell(x - d, y - d); if (n == '.' || n == 'O') { k += 0.18f * (6 - d) / 5.f; break; } }
+                    for (int d = 1; d < 6; ++d) { const char n = cell(x + d, y + d); if (n == '.' || n == 'O') { k -= 0.22f * (6 - d) / 5.f; break; } }
+                    k += 0.05f * (0.5f - (f32)(x % S) / S) + 0.05f * (0.5f - (f32)(y % S) / S);
+                    c = glm::clamp(c * (1.f + k), 0.f, 255.f);
+                }
+                big[(size_t)y * BW + x] = glm::vec4(c / 255.f, 1.f);
+            }
+        // auf ~40 Pixel verkleinern (Flächenmittel, Farben mit Deckkraft gewichtet)
+        const f32 f = (f32)(W * S) / (f32)T;
+        const int OW = (int)(BW / f), OH = (int)(BH / f);
+        if (SDL_Surface* sf = SDL_CreateRGBSurfaceWithFormat(0, OW, OH, 32, SDL_PIXELFORMAT_RGBA32)) {
+            SDL_LockSurface(sf);
+            for (int y = 0; y < OH; ++y)
+                for (int x = 0; x < OW; ++x) {
+                    glm::vec3 c(0.f); f32 a = 0.f; int n = 0;
+                    for (int yy = (int)(y * f); yy < std::min((int)((y + 1) * f), BH); ++yy)
+                        for (int xx = (int)(x * f); xx < std::min((int)((x + 1) * f), BW); ++xx, ++n) {
+                            const glm::vec4 v = big[(size_t)yy * BW + xx];
+                            c += glm::vec3(v) * v.a; a += v.a;
+                        }
+                    const f32 al = n ? a / (f32)n : 0.f;
+                    const glm::vec3 cc = a > 0.f ? c / a : glm::vec3(0.f);
+                    u8* p = (u8*)sf->pixels + y * sf->pitch + x * 4;
+                    p[0] = (u8)(cc.r * 255.f); p[1] = (u8)(cc.g * 255.f); p[2] = (u8)(cc.b * 255.f); p[3] = (u8)(al * 255.f);
+                }
+            SDL_UnlockSurface(sf);
+            handCursor = SDL_CreateColorCursor(sf, 1, 1);   // Spitze des Zeigefingers
+            SDL_FreeSurface(sf);
+            if (handCursor) SDL_SetCursor(handCursor);
+        }
+    }
+
     wg::Renderer renderer;
     wg::RendererConfig renCfg;
     renCfg.width  = window.width();
@@ -953,6 +1037,7 @@ int main(int /*argc*/, char** /*argv*/) {
     if (bgfx::isValid(sceneFb)) bgfx::destroy(sceneFb);
     for (auto& fb : blurFb) if (bgfx::isValid(fb)) bgfx::destroy(fb);
     renderer.shutdown();
+    if (handCursor) SDL_FreeCursor(handCursor);
     window.shutdown();
     curl_global_cleanup();
     WG_LOG_INFO("WorldGame beendet");
