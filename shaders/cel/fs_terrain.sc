@@ -171,7 +171,7 @@ void main()
             vec3  grv  = tq > 0.5 ? wg_top2(q, 0.06, 1.0) : vec3(0.50, 0.46, 0.40);
             float sm   = smoothstep(0.55, 0.8, wg_noise(q * 0.03 + vec2(5.0, 1.0)));
             float gm   = smoothstep(0.45, 0.7, wg_noise(q * 0.05 + vec2(-2.0, 8.0)));
-            vec3  bareC = mix(mix(dirt, grv, gm * 0.7), slb, sm * 0.75);
+            vec3  bareC = mix(mix(dirt, grv, gm * 0.5), slb, sm * 0.22);   // vor allem Erde, kaum Pflaster
             // Rand: zuerst ragen helle Steine heraus (nach Helligkeit gemischt)
             float edge = clamp(mb + (dot(bareC, vec3(0.333)) - 0.45) * 0.5 * mb, 0.0, 1.0);
             col = mix(col, bareC, edge * 0.92);

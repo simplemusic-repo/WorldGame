@@ -191,8 +191,8 @@ RockField::Chunk RockField::build(i32 cx, i32 cz, WorldData& world, const WorldO
     // größtenteils kahl – nicht gleichmäßig verstreut
     auto cluster = [](f32 x, f32 z) {
         const f32 n = gradientNoise(x / 38.0 + 7.3, z / 38.0 - 1.9) + 0.45f * gradientNoise(x / 11.0 - 3.0, z / 11.0 + 8.0);
-        const f32 t = std::clamp((n - 0.28f) / 0.30f, 0.f, 1.f);
-        return 0.02f + 0.98f * t * t * (3.f - 2.f * t);
+        const f32 t = std::clamp((n - 0.36f) / 0.30f, 0.f, 1.f);
+        return 0.005f + 0.995f * t * t * (3.f - 2.f * t);
     };
     const i32 nSmall = count(st.small * 3.f), nBig = count(st.big * 2.f);
     for (i32 i = 0; i < nSmall + nBig; ++i) {
@@ -211,6 +211,11 @@ RockField::Chunk RockField::build(i32 cx, i32 cz, WorldData& world, const WorldO
         const f32 g = glm::length(grad);
         const f32 sl = std::clamp((g - 0.18f) / 0.5f, 0.f, 1.f);
         const f32 slopeF = sl * sl * (3.f - 2.f * sl);
+        // Steine liegen an Hängen, auf kahlen Stellen und an Wegen – kaum als Streusel auf der Wiese
+        {
+            const f32 habitat = std::max({ slopeF * 1.5f, meadowBareAt(x, z), rockPeekAt(x, z), pathAt(x, z) * 0.6f });
+            if (rng.f() > 0.18f + 0.82f * std::min(habitat, 1.f)) continue;
+        }
         const f32 grow = rng.f();
         if (big) size *= 1.f + slopeF * (1.5f + 4.5f * grow * grow);
         if (big && st.sandstone) size *= 1.4f + 1.2f * rng.f();   // Wüste: mächtige, rund geschliffene Brocken

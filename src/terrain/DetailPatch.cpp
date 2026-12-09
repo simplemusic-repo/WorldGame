@@ -59,7 +59,7 @@ f32 forestGrassAt(f32 x, f32 z) {
 }
 f32 meadowBareAt(f32 x, f32 z) {
     const f32 n = shaderNoise(x / 85.f, z / 85.f) * 0.65f + shaderNoise(x / 29.f + 7.f, z / 29.f - 3.f) * 0.35f;
-    return sstepf(0.58f, 0.72f, n);
+    return sstepf(0.68f, 0.80f, n);   // wie wg_meadowBare im Shader
 }
 f32 pathAt(f32 x, f32 z) {
     const f32 region = sstepf(0.50f, 0.62f, shaderNoise(x / 1100.f + 3.f, z / 1100.f - 8.f));

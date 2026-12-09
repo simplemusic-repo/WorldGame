@@ -523,7 +523,9 @@ TreeField::Chunk TreeField::build(i32 cx, i32 cz, bool far, bool leafy, WorldDat
                 const f32 oasis = sp.desert ? sstep(0.30f, 0.42f, gradientNoise(x / 650.0 + 5.0, z / 650.0 - 3.0)) : 0.f;
                 p = std::max(p, oasis * 0.9f * density);
                 const bool isPalm = oasis > 0.05f || (sp.tropical && rng.f() < 0.25f);
-                const bool isBush = !slot && rng.f() < std::min(0.9f, sp.bush * 18.f * density) && pick > p;
+                // Sträucher in Gruppen (bei Baumgruppen, am Waldrand), nicht als Streusel
+                const f32 bushHab = std::max(clump, sstep(0.15f, 0.5f, cover) * (1.f - sstep(0.7f, 0.95f, cover)));
+                const bool isBush = !slot && rng.f() < std::min(0.9f, sp.bush * 18.f * density) * (0.08f + 0.92f * bushHab) && pick > p;
                 if (pick > p && !isBush) continue;
                 if (far && isBush) continue;   // Sträucher nur nah
                 const f32 y = groundAt(x, z);
@@ -693,7 +695,8 @@ TreeField::Chunk TreeField::build(i32 cx, i32 cz, bool far, bool leafy, WorldDat
                     const f32 H = (birch ? 10.f : thin ? 11.f : 7.f) * sc * (1.f + 0.3f * rng.f()) * (sp.tropical ? 1.3f : 1.f);
                     const f32 tr = (birch ? 0.16f : thin ? 0.2f : 0.42f) * sc + 0.06f;
                     const glm::vec3 lean((rng.f() - 0.5f) * 0.8f, 0.f, (rng.f() - 0.5f) * 0.8f);
-                    const glm::vec3 top = glm::vec3(x, y + H * (thin || birch ? 0.75f : 0.55f), z) + lean;
+                    // Krone setzt tief an (breite, schwere Kronen wie im Vorbild, kein „Lutscher“)
+                    const glm::vec3 top = glm::vec3(x, y + H * (birch ? 0.68f : thin ? 0.58f : 0.46f), z) + lean;
                     tube(m, { x, y - 0.4f, z }, top, tr, tr * 0.55f, far ? 4 : 8, far ? 1 : 9, lean * 0.4f,
                          birch ? glm::vec3(0.86f, 0.84f, 0.78f) : glm::vec3(0.38f, 0.35f, 0.31f), birch ? PBirch : PTrunk, 0.f, 0.15f,
                          far ? 0.f : 0.8f);

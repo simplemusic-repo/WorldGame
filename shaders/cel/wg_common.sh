@@ -144,7 +144,7 @@ float wg_shadow(vec3 wp)
 float wg_meadowBare(vec2 xz)
 {
     float n = wg_noise(xz / 85.0) * 0.65 + wg_noise(xz / 29.0 + vec2(7.0, -3.0)) * 0.35;
-    return smoothstep(0.58, 0.72, n);
+    return smoothstep(0.68, 0.80, n);   // seltener: Erde vor allem an Wegen und Hängen
 }
 // Trampelpfade: gewundene Erdwege durch Wiesen (gleiche Formel wie pathAt()
 // im Spielcode, dort wächst dann kein Gras): 0 = Wiese … 1 = Wegmitte
