@@ -62,6 +62,8 @@ void main()
     float nearW = 1.0 - smoothstep(25.0, 140.0, dist);
     float midW  = 1.0 - smoothstep(250.0, 2500.0, dist);
     float farW  = 1.0 - smoothstep(6000.0, 60000.0, dist);
+    float fineW = 1.0 - smoothstep(250.0, 450.0, dist);   // feine Rausch-Oktaven nur nah
+    float fineN = 1.0 - smoothstep(120.0, 260.0, dist);   // Meter-Muster nur ganz nah
 
     // Normale leicht "malerisch" verbiegen → keine glatten Dreiecksflächen
     float bx = wg_fbm(q * 0.004 + vec2(3.0, 9.0)) - 0.5;
@@ -77,7 +79,7 @@ void main()
 
     // großräumige Unregelmäßigkeit für alle Grenzen
     float wob  = wg_fbm(q * 0.0011) - 0.5;
-    float wob2 = wg_fbm(q * 0.013 + vec2(7.0, 3.0)) - 0.5;
+    float wob2 = wg_fbmD(q * 0.013 + vec2(7.0, 3.0), fineW) - 0.5;
 
     vec3 col = v_color0.rgb;
     float tq  = u_quality.x * step(dist, 2600.0);   // Bodendetails; jenseits 2,6 km sind die Texturen ohnehin ausgeblendet
@@ -88,9 +90,9 @@ void main()
     vec3  mac = wg_macro(q);
     // Bodenfarbe: weiche, gemalte Flecken in mehreren Größen
     float big   = wg_fbm(q * 0.0025);
-    float mid   = wg_fbm(q * 0.035 + vec2(1.0, 4.0));
-    float small = wg_fbm(q * 0.45);
-    float strok = wg_strokes(q * 1.3);
+    float mid   = wg_fbmD(q * 0.035 + vec2(1.0, 4.0), fineW);
+    float small = wg_fbmN(q * 0.45, fineN);
+    float strok = nearW > 0.0 ? wg_strokes(q * 1.3) : 0.5;
     col *= 0.90 + 0.20 * big * farW + (0.14 * mid - 0.07) * midW;
     col *= 1.0 + (0.10 * small + 0.10 * strok - 0.10) * nearW;
     // warme/kühle Zonen wie gemalt
@@ -122,9 +124,9 @@ void main()
         hb = dot(gt, vec3(0.299, 0.587, 0.114)) * 0.6;
         // der Boden wechselt: hellere und dunklere Flächen, trockene gelbliche
         // Stellen und sattgrüne Mulden (verschiedene Größen, weich)
-        float gv1 = wg_fbm(q * 0.028 + vec2(9.0, -3.0));
-        float gv2 = wg_fbm(q * 0.010 + vec2(-21.0, 6.0));
-        float gv3 = wg_fbm(q * 0.065 + vec2(2.0, 15.0));
+        float gv1 = wg_fbmD(q * 0.028 + vec2(9.0, -3.0), fineW);
+        float gv2 = wg_fbmD(q * 0.010 + vec2(-21.0, 6.0), fineW);
+        float gv3 = wg_fbmD(q * 0.065 + vec2(2.0, 15.0), fineW);
         col *= mix(vec3(0.86, 0.92, 0.82), vec3(1.10, 1.06, 0.94), gv1 * 0.7 + gv3 * 0.3) * midW + (1.0 - midW);
         float dryP  = smoothstep(0.58, 0.76, gv2 + (gv3 - 0.5) * 0.3) * midW;
         col = mix(col, col * vec3(1.16, 1.06, 0.70), dryP * 0.55);
@@ -229,10 +231,10 @@ void main()
             vec3  litter  = mix(leafC, needleC, nd);
             // der Waldboden wechselt: Zonen mit dichter Streu, nackter Erde,
             // Moosteppichen, Grasinseln und hellem Falllaub
-            float zA = wg_fbm(q * 0.055 + vec2(3.0, 41.0)) * 0.75 + wg_fbm(q * 0.014) * 0.25;
-            float zB = wg_fbm(q * 0.075 + vec2(-17.0, 5.0)) * 0.75 + wg_fbm(q * 0.02 + vec2(4.0, 1.0)) * 0.25;
-            float zC = wg_fbm(q * 0.035 + vec2(23.0, -9.0));
-            litter *= 0.78 + 0.45 * wg_fbm(q * 0.06 + vec2(8.0, 8.0));         // hell/dunkel fleckig
+            float zA = wg_fbmD(q * 0.055 + vec2(3.0, 41.0), fineW) * 0.75 + wg_fbmD(q * 0.014, fineW) * 0.25;
+            float zB = wg_fbmD(q * 0.075 + vec2(-17.0, 5.0), fineW) * 0.75 + wg_fbmD(q * 0.02 + vec2(4.0, 1.0), fineW) * 0.25;
+            float zC = wg_fbmD(q * 0.035 + vec2(23.0, -9.0), fineW);
+            litter *= 0.78 + 0.45 * wg_fbmD(q * 0.06 + vec2(8.0, 8.0), fineW);         // hell/dunkel fleckig
             vec3  soil  = (tq > 0.5 ? wg_groundTex(q, 0.03, 1.0) : vec3(0.515, 0.478, 0.402)) * vec3(0.78, 0.66, 0.50);
             float bareZ = smoothstep(0.52, 0.68, zB);
             float mossZ = smoothstep(0.50, 0.66, zA);
@@ -270,7 +272,7 @@ void main()
     vec3 seabedC = vec3(0.80, 0.74, 0.54) * (0.9 + 0.2 * mid);   // Seegrund: Sand
     {
         // vereinzelte Erd- und trockene Stellen (nur im Grünen)
-        float dirt = smoothstep(0.62, 0.78, wg_fbm(q * 0.06 + vec2(31.0, 8.0))) * midW;
+        float dirt = smoothstep(0.62, 0.78, wg_fbmD(q * 0.06 + vec2(31.0, 8.0), fineW)) * midW;
         col = mix(col, vec3(0.62, 0.54, 0.38) * (0.9 + 0.2 * small), dirt * 0.15);
 
         float snow = snowLine(alat) + wob * 500.0;
@@ -290,7 +292,7 @@ void main()
         float wall  = smoothstep(0.35, 0.75, slope);
         vec2  fp    = mix(v_worldPos.xz, vec2(v_worldPos.x * 0.7 + v_worldPos.z * 0.7, v_worldPos.y), wall);
         float r1    = wg_fbm(fp * vec2(0.018, 0.007) + vec2(3.0, 1.0));
-        float r2    = wg_fbm(fp * vec2(0.09, 0.035) + vec2(9.0, 4.0));
+        float r2    = wg_fbmD(fp * vec2(0.09, 0.035) + vec2(9.0, 4.0), fineW);
         float r3    = wg_noise(fp * vec2(0.6, 0.25));
         float layer = r1 * 0.55 + r2 * 0.35 + r3 * 0.10 * nearW;
         vec3  rockC = mix(vec3(0.44, 0.42, 0.40), vec3(0.74, 0.71, 0.67), smoothstep(0.25, 0.75, layer));
@@ -308,7 +310,7 @@ void main()
         rockC = mix(rockC, rockT * (0.85 + 0.25 * big), 0.75 * midW);
         rockC = mix(rockC, vec3(0.40, 0.48, 0.30), smoothstep(0.55, 0.30, r2) * 0.22);              // Moos in Spalten
         // Nach oben immer kahler: erst lückige Matten, dann Geröll, dann Fels
-        float patchy = wg_fbm(q * 0.012 + vec2(13.0, 4.0));
+        float patchy = wg_fbmD(q * 0.012 + vec2(13.0, 4.0), fineW);
         float bareA  = clamp(bare * (0.65 + 0.7 * patchy), 0.0, 1.0);
         vec3  scree  = mix(vec3(0.57, 0.54, 0.49), vec3(0.69, 0.65, 0.59), small) * (0.94 + 0.12 * mid);
         // Bergboden-Textur (Geröll, Steinplatten, Moos) für kahle Hänge
@@ -348,7 +350,7 @@ void main()
         col = mix(col, rockC, rockA);
         // Moos schimmert grün auf flacheren Felspartien (unterhalb der Schneegrenze)
         {
-            float mz = smoothstep(0.52, 0.72, wg_fbm(q * 0.012 + vec2(17.0, 3.0)) + (wg_noise(q * 0.15) - 0.5) * 0.25);
+            float mz = smoothstep(0.52, 0.72, wg_fbmD(q * 0.012 + vec2(17.0, 3.0), fineW) + (wg_noise(q * 0.15) - 0.5) * 0.25);
             float mo = mz * smoothstep(0.55, 0.85, n.y) * rockA * (1.0 - smoothstep(snow - 400.0, snow, h));
             col = mix(col, vec3(0.44, 0.60, 0.28) * (0.85 + 0.3 * mid), mo * 0.55);
         }
@@ -363,7 +365,7 @@ void main()
             gt2 = wg_macroTint(gt2, mac, macA * 0.6);
             float gl    = dot(gt2, vec3(0.299, 0.587, 0.114));
             float where = max(bareA, smoothstep(0.10, 0.32, slope)) * (1.0 - rockA * 0.6);
-            float field = wg_fbm(q * 0.0045 + vec2(21.0, 13.0)) * 0.7 + wg_fbm(q * 0.03 + vec2(4.0, 17.0)) * 0.3;
+            float field = wg_fbm(q * 0.0045 + vec2(21.0, 13.0)) * 0.7 + wg_fbmD(q * 0.03 + vec2(4.0, 17.0), fineW) * 0.3;
             float m     = field + where * 0.45 - 0.62;
             float sA    = smoothstep(0.0, 0.22, m + (gl - 0.5) * 0.45) * midW;
             // feiner Kies als Übergang rund um die Geröllfelder
@@ -392,7 +394,7 @@ void main()
         float s = smoothstep(snow - 80.0, snow + 80.0, h + wob2 * 150.0) * (1.0 - smoothstep(0.50, 0.70, slope + wob2 * 0.1));
         // Schnee ist nicht nur weiß: sanfte Verwehungen, kühles Blau in den Mulden,
         // leicht körnig, ganz selten ein Glitzern – alles dezent
-        float sd   = wg_fbm(q * 0.045 + vec2(5.0, 1.0)) * 0.55 + wg_fbm(q * 0.16 + vec2(2.0, 9.0)) * 0.35
+        float sd   = wg_fbmD(q * 0.045 + vec2(5.0, 1.0), fineW) * 0.55 + wg_fbmN(q * 0.16 + vec2(2.0, 9.0), fineN) * 0.35
                    + wg_noise(q * 1.7) * 0.10;
         vec3  snowC = mix(vec3(0.80, 0.85, 0.93), vec3(0.93, 0.95, 0.97), smoothstep(0.30, 0.70, sd));   // weiß, Mulden zart blau
         if (tq > 0.5)
@@ -409,7 +411,7 @@ void main()
         snowA = s;   // nicht überstrahlt → Schatten bleiben sichtbar
     }
     // Ufer: nasser, dunklerer Sand knapp über dem Wasser, darunter Seegrund
-    float edgeN = (wg_fbm(q * 0.35 + vec2(2.0, 7.0)) - 0.5) * 0.05;
+    float edgeN = (wg_fbmN(q * 0.35 + vec2(2.0, 7.0), fineN) - 0.5) * 0.05;
     float wetS  = smoothstep(0.38, 0.47, wetA + edgeN) * (1.0 - smoothstep(0.47, 0.53, wetA + edgeN));
     col = mix(col, seabedC * vec3(0.78, 0.76, 0.72), wetS * 0.8 * step(0.01, wetA));
     float wW    = smoothstep(0.47, 0.53, wetA + edgeN);
@@ -417,7 +419,7 @@ void main()
     bool  water = wW > 0.5;
 
     // kleine Buckel und Mulden (feiner als das Bodennetz), im Wald mehr
-    hb += (wg_fbm(q * 0.42 + vec2(3.0, 7.0)) - 0.5) * (0.7 + 0.8 * v_flow.x) * (1.0 - snowA);
+    hb += (wg_fbmN(q * 0.42 + vec2(3.0, 7.0), fineN) - 0.5) * (0.7 + 0.8 * v_flow.x) * (1.0 - snowA);
     // Trockenland: Steilwände der Tafelberge und Schluchten in Canyon-Schichten
     {
         float desC = smoothstep(0.08, 0.20, v_color0.r - v_color0.b) * smoothstep(-0.03, 0.03, v_color0.r - v_color0.g);

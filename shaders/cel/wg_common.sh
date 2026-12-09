@@ -31,6 +31,30 @@ float wg_fbm(vec2 p)
     return v;
 }
 
+// fbm mit Detailstufe: fine = 1 alle vier Oktaven, 0 nur die zwei groben (Rest als Mittelwert).
+// Fern sieht man die feinen Oktaven nicht – spart die Hälfte der Rechnung, ohne Sprung.
+float wg_fbmD(vec2 p, float fine)
+{
+    float v = 0.5 * wg_noise(p);
+    p = vec2(p.x * 1.6 + p.y * 1.2, -p.x * 1.2 + p.y * 1.6) + vec2(5.3, 1.7);
+    v += 0.25 * wg_noise(p);
+    float e = 0.094;
+    if (fine > 0.001)
+    {
+        p = vec2(p.x * 1.6 + p.y * 1.2, -p.x * 1.2 + p.y * 1.6) + vec2(5.3, 1.7);
+        float f2 = 0.125 * wg_noise(p);
+        p = vec2(p.x * 1.6 + p.y * 1.2, -p.x * 1.2 + p.y * 1.6) + vec2(5.3, 1.7);
+        f2 += 0.0625 * wg_noise(p);
+        e = mix(0.094, f2, fine);
+    }
+    return v + e;
+}
+// feines fbm (Muster im Meterbereich): fern ganz weglassen (Mittelwert)
+float wg_fbmN(vec2 p, float w)
+{
+    return w > 0.001 ? mix(0.47, wg_fbm(p), w) : 0.47;
+}
+
 // Pinselstriche: gestrecktes Rauschen, Richtung wechselt großräumig
 float wg_strokes(vec2 p)
 {
@@ -107,30 +131,33 @@ float wg_shadow(vec3 wp)
     vec4 sc = mul(u_shadowMtx, vec4(wp, 1.0));
     vec3 c  = sc.xyz / sc.w;
     if (c.x <= 0.0 || c.x >= 1.0 || c.y <= 0.0 || c.y >= 1.0 || c.z >= 1.0) return 1.0;
-    float t = u_shadowParams.y;
-    float z = c.z - 0.0015;
-    float s = 0.0;
-    if (u_shadowRange.z < 0.5)        // einfach: eine Probe (Hardware filtert die Kante)
-        s = shadow2D(s_shadowMap, vec3(c.xy, z));
-    else if (u_shadowRange.z < 1.5)   // gut: 3×3 Proben
-    {
-        for (int y = -1; y <= 1; y++)
-            for (int x = -1; x <= 1; x++)
-                s += shadow2D(s_shadowMap, vec3(c.xy + vec2(float(x), float(y)) * t * 1.5, z));
-        s /= 9.0;
-    }
-    else                              // sehr gut: 4×4 Proben im festen Raster → sehr weich, ohne Körnung
-    {
-        for (int y = 0; y < 4; y++)
-            for (int x = 0; x < 4; x++)
-                s += shadow2D(s_shadowMap, vec3(c.xy + (vec2(float(x), float(y)) - 1.5) * t * 1.4, z));
-        s /= 16.0;
-    }
+    // erst prüfen, ob hier überhaupt Schatten liegt (fern/Rand: keine Proben)
     float d    = length(wp.xz - u_shadowParams.zw);
     float fade = 1.0 - smoothstep(u_shadowRange.x, u_shadowRange.y, d);
     // auch zum Rand der Schattenkarte weich auslaufen (sonst gerade Kanten bei tiefer Sonne)
     float edge = min(min(c.x, 1.0 - c.x), min(c.y, 1.0 - c.y));
     fade *= smoothstep(0.0, 0.15, edge);
+    if (fade <= 0.001) return 1.0;
+    float t = u_shadowParams.y;
+    float z = c.z - 0.0015;
+    float s = 0.0;
+    if (u_shadowRange.z < 0.5)        // einfach: eine Probe (Hardware filtert die Kante)
+        s = shadow2D(s_shadowMap, vec3(c.xy, z));
+    else if (u_shadowRange.z < 1.5)   // gut: 2×2 Proben (je Probe filtert die Hardware 2×2) – weich und günstig
+    {
+        s  = shadow2D(s_shadowMap, vec3(c.xy + vec2(-0.75, -0.75) * t, z));
+        s += shadow2D(s_shadowMap, vec3(c.xy + vec2( 0.75, -0.75) * t, z));
+        s += shadow2D(s_shadowMap, vec3(c.xy + vec2(-0.75,  0.75) * t, z));
+        s += shadow2D(s_shadowMap, vec3(c.xy + vec2( 0.75,  0.75) * t, z));
+        s *= 0.25;
+    }
+    else                              // sehr gut: 3×3 Proben im festen Raster → sehr weich, ohne Körnung
+    {
+        for (int y = -1; y <= 1; y++)
+            for (int x = -1; x <= 1; x++)
+                s += shadow2D(s_shadowMap, vec3(c.xy + vec2(float(x), float(y)) * t * 1.6, z));
+        s /= 9.0;
+    }
     return mix(1.0, s, u_shadowParams.x * fade);
 }
 

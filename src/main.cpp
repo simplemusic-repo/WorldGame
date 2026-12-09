@@ -453,7 +453,8 @@ int main(int /*argc*/, char** /*argv*/) {
                 minFrame = 1.0 / (f64)(hz + 2);
             }
             const f64 el = (f64)(SDL_GetPerformanceCounter() - lastTime) / (f64)freq;
-            if (el < minFrame - 0.0015) SDL_Delay((u32)((minFrame - el) * 1000.0));
+            // nur mit VSync: ohne VSync soll die volle Bildrate sichtbar sein (Messen, schnelle Monitore)
+            if (gfx.vsync && el < minFrame - 0.0015) SDL_Delay((u32)((minFrame - el) * 1000.0));
         }
         const u64 now2 = SDL_GetPerformanceCounter();
         f32 dt = std::min((f32)(now2 - lastTime) / (f32)freq, 0.1f);

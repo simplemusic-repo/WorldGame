@@ -214,17 +214,19 @@ void frond(Mesh& m, glm::vec3 root, glm::vec3 dir, f32 len, f32 droop, f32 wid, 
         m.vert(c + up * w * 0.10f, nU, packC(topC, PLeaf, sway * (0.3f + t)));
         m.vert(c - side * w * (2.f - jag - 0.1f * rng.f()) - up * w * 0.28f, glm::normalize(nU - side * 0.5f),
                packC(col * lit * 0.86f, PLeaf, sway * (0.3f + t)));
+        // Unterseite: das Polster hat Volumen (geschlossen, dunkler) – stilisierte Nadelmasse statt dünner Fläche
+        m.vert(c - up * w * 0.50f, glm::normalize(-up + dir * 0.2f), packC(col * lit * 0.62f, PLeaf, sway * (0.3f + t)));
     }
     const glm::vec3 tipP = root + dir * len - up * droop * 1.05f;
     m.vert(tipP, glm::normalize(up + dir), packC(col * 1.05f, PLeaf, sway * 1.3f));
     const u32 tip = (u32)m.v.size() - 1;
     for (int i = 0; i < S - 1; ++i)
-        for (int k = 0; k < 2; ++k) {
-            const u32 a = b0 + i * 3 + k, b = a + 1, c2 = a + 3, d = a + 4;
+        for (int k = 0; k < 4; ++k) {
+            const u32 a = b0 + i * 4 + k, b = b0 + i * 4 + (k + 1) % 4, c2 = a + 4, d = b + 4;
             m.idx.insert(m.idx.end(), { a, c2, b, b, c2, d });   // beidseitig über den Zeichenzustand
         }
-    const u32 l = b0 + (S - 1) * 3;
-    m.idx.insert(m.idx.end(), { l, tip, l + 1, l + 1, tip, l + 2 });
+    const u32 l = b0 + (S - 1) * 4;
+    for (int k = 0; k < 4; ++k) m.idx.insert(m.idx.end(), { l + k, tip, l + (k + 1) % 4 });
 }
 
 // Nadelbaum-Etage: Kegel mit gezacktem Rand
@@ -394,10 +396,14 @@ void roots(Mesh& m, glm::vec3 base, f32 r, const glm::vec3& col, Part part, Rng&
     for (int k = 0; k < n; ++k) {
         const f32 a = a0 + 6.2831f * ((f32)k + 0.5f * (rng.f() - 0.5f)) / (f32)n;
         const glm::vec3 d(std::cos(a), 0.f, std::sin(a));
-        const f32 len = r * (0.4f + 0.7f * rng.f());
-        const glm::vec3 p0 = base + d * r * 0.6f + glm::vec3(0, r * (0.25f + 0.35f * rng.f()), 0);
-        const glm::vec3 p1 = base + d * (r + len) - glm::vec3(0, 0.15f + 0.1f * rng.f(), 0);   // taucht gleich in den Boden
-        tube(m, p0, p1, r * (0.28f + 0.14f * rng.f()), r * 0.1f, 6, 2, glm::vec3(0, r * 0.08f, 0), col * 0.9f, part, 0.f, 0.f);
+        // Wurzelanlauf: beginnt ganz im Stamm (offenes Ende nie sichtbar), wölbt sich weich
+        // nach außen und taucht flach in den Boden – rund, verjüngt, ohne Knick und ohne Spitze
+        const f32 len = r * (0.7f + 0.6f * rng.f());
+        const f32 h0  = r * (0.55f + 0.35f * rng.f());
+        const glm::vec3 p0 = base + d * r * 0.30f + glm::vec3(0, h0, 0);
+        const glm::vec3 p1 = base + d * (r + len) - glm::vec3(0, r * 0.25f + 0.25f, 0);
+        tube(m, p0, p1, r * (0.30f + 0.08f * rng.f()), r * 0.05f, 7, 6, glm::vec3(0, h0 * 0.22f, 0) + d * r * 0.08f,
+             col * 0.9f, part, 0.f, 0.f);
     }
 }
 
@@ -559,6 +565,10 @@ TreeField::Chunk TreeField::build(i32 cx, i32 cz, bool far, bool leafy, WorldDat
                 const f32 r0 = rng.f();
                 const f32 sc = age * (0.62f + 0.6f * r0 * r0 + 0.15f * rng.f()) * (1.f - 0.4f * nearTop);
                 const glm::vec3 tint(0.9f + 0.2f * rng.f(), 0.9f + 0.2f * rng.f(), 0.9f + 0.15f * rng.f());
+                // Art und Belaubung vorab würfeln – nah und fern gleich (danach verbrauchen nur die
+                // nahen Stufen Zufallszahlen für Wurzeln/Äste; sonst wäre derselbe Baum fern
+                // belaubt und nah kahl oder ein Stumpf)
+                const f32 rStump = rng.f(), rSap = rng.f(), rForm = rng.f(), rOne = rng.f();
                 if (isBush) {
                     // Strauch: mal grün, mal bunt (rosa, blauviolett) wie in BotW
                     static const glm::vec3 cols[] = { { 0.36f, 0.55f, 0.24f }, { 0.42f, 0.60f, 0.28f }, { 0.88f, 0.62f, 0.70f },
@@ -577,7 +587,8 @@ TreeField::Chunk TreeField::build(i32 cx, i32 cz, bool far, bool leafy, WorldDat
                     spherizeCrown(m, vStart);
                     continue;
                 }
-                if (!far && !sp.savanna && cover > 0.25f && rng.f() < 0.035f) {
+                if (!sp.savanna && cover > 0.25f && rStump < 0.035f) {
+                    if (far) continue;   // Stumpf: fern nichts
                     // alter Baumstumpf mit Wurzelansätzen, bemoost
                     const f32 sr = (0.32f + 0.22f * rng.f()) * 2.6f, sh = (0.45f + 0.6f * rng.f()) * 1.8f;
                     const glm::vec3 bc(0.40f, 0.36f, 0.27f);
@@ -587,7 +598,8 @@ TreeField::Chunk TreeField::build(i32 cx, i32 cz, bool far, bool leafy, WorldDat
                     ch.trunks.push_back({ x, z, sr + 0.05f });
                     continue;
                 }
-                if (!far && !sp.savanna && rng.f() < 0.07f) {
+                if (!sp.savanna && rSap < 0.07f) {
+                    if (far) continue;   // Bäumchen: fern nichts
                     // junges Bäumchen (wie frisch gepflanzt): dünner Stamm, ein paar kleine Blattbüschel
                     const f32 H = 1.4f + 1.3f * rng.f();
                     const glm::vec3 lean((rng.f() - 0.5f) * 0.3f, 0.f, (rng.f() - 0.5f) * 0.3f);
@@ -699,18 +711,22 @@ TreeField::Chunk TreeField::build(i32 cx, i32 cz, bool far, bool leafy, WorldDat
                                           gc * (0.9f + 0.2f * rng.f()), 0.3f + 0.6f * f, rng);
                                     continue;
                                 }
-                                // nah: dichte, hängende Zweigfläche, darauf fransige Nadelbüschel
-                                frond(m, root, dir, len, droop, len * (0.55f + 0.15f * rng.f()),
-                                      gc * (0.9f + 0.2f * rng.f()), 0.3f + 0.6f * f, rng);
-                                t_leafCap = 6; t_leafSize = 0.55f; t_leafNarrow = 0.3f;   // feine Nadeln (sparsam)
-                                const int nt = f < 0.6f ? 2 : 1;   // oben (kleine Etagen) genügt eins
-                                for (int j = 1; j <= nt; ++j) {
-                                    const f32 u = (f32)j / (f32)nt;
-                                    const glm::vec3 pp = root + dir * len * u - glm::vec3(0.f, droop * u * u, 0.f);
-                                    const f32 rs = Rt * (0.22f - 0.08f * u) * (0.85f + 0.3f * rng.f());
-                                    blob(m, pp + glm::vec3(0.f, rs * 0.15f, 0.f), glm::vec3(rs, rs * 0.35f, rs), gc * (0.95f + 0.25f * rng.f()), rng, true, PLeaf, 0.3f + 0.6f * f);
+                                // nah: sichtbarer Ast, darauf ein kräftiges Nadelpolster und zwei seitliche
+                                // Polster wie ein Fächer – grob und stilisiert (keine feinen Nadelkärtchen)
+                                const f32 sw = 0.3f + 0.6f * f;
+                                const glm::vec3 brEnd = root + dir * len * 0.85f - glm::vec3(0.f, droop * 0.75f, 0.f);
+                                tube(m, root, brEnd, trR * 0.30f, trR * 0.08f, 4, 2, glm::vec3(0.f, droop * 0.12f, 0.f),
+                                     bark * 0.9f, PTrunk, sw * 0.3f, sw);
+                                frond(m, root + glm::vec3(0.f, ht * 0.10f, 0.f), dir, len, droop, len * (0.42f + 0.12f * rng.f()),
+                                      gc * (0.9f + 0.2f * rng.f()), sw, rng);
+                                const glm::vec3 sideV = glm::normalize(glm::cross(glm::vec3(0, 1, 0), dir));
+                                for (int j = -1; j <= 1; j += 2) {
+                                    const f32 u = 0.35f + 0.15f * rng.f();
+                                    const glm::vec3 sp = root + dir * len * u - glm::vec3(0.f, droop * u * u, 0.f);
+                                    const glm::vec3 sd = glm::normalize(dir + sideV * (f32)j * (0.75f + 0.3f * rng.f()));
+                                    const f32 sl = len * (0.55f + 0.15f * rng.f());
+                                    frond(m, sp, sd, sl, droop * 0.6f, sl * 0.45f, gc * (0.85f + 0.2f * rng.f()), sw, rng);
                                 }
-                                t_leafCap = 0; t_leafSize = 1.f; t_leafNarrow = 1.f;
                             }
                         }
                         // Spitze
@@ -765,7 +781,7 @@ TreeField::Chunk TreeField::build(i32 cx, i32 cz, bool far, bool leafy, WorldDat
                     // Laubfarbe je Bestand (ganze Haine gelb/orange), selten ein einzelner bunter Baum
                     if (!sp.tropical) {
                         const f32 au = gradientNoise(x / 300.0 - 71.0, z / 300.0 + 13.0) * 0.5f + 0.5f;
-                        const f32 one = rng.f();
+                        const f32 one = rOne;
                         if (au > 0.82f || one < 0.015f) leaf = glm::vec3(0.86f, 0.64f, 0.16f);
                         else if (au < 0.12f) leaf = glm::vec3(0.88f, 0.46f, 0.14f);
                         else if (au > 0.70f) leaf = glm::vec3(0.56f, 0.72f, 0.22f);   // hellgrün-gelblich
@@ -789,7 +805,7 @@ TreeField::Chunk TreeField::build(i32 cx, i32 cz, bool far, bool leafy, WorldDat
                               birch ? glm::vec3(0.8f, 0.78f, 0.72f) : glm::vec3(0.36f, 0.33f, 0.29f), birch ? PBirch : PTrunk, rng);
                     // Belaubung wechselt: meist voll, manche licht (Äste sichtbar, Blattbüschel
                     // an den Zweigenden), einzelne ganz kahl und knorrig (abgestorben)
-                    const f32 fk = rng.f();
+                    const f32 fk = rForm;
                     const bool dead = !sp.tropical && fk < 0.03f;
                     const bool sparse = !dead && fk < 0.12f;
                     // breite, schwere Kronen wie im Vorbild (Laubbäume oft breiter als hoch)
