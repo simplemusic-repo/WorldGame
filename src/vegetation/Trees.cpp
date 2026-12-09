@@ -61,8 +61,10 @@ void tube(Mesh& m, glm::vec3 a, glm::vec3 b, f32 r0, f32 r1, int sides, int ring
         const f32 rad = r0 + (r1 - r0) * t;
         // Stämme sind nie gerade: leicht krumm, mit Beulen und Knubbeln abgebrochener Äste
         const f32 ph = a.x * 0.731f + a.z * 1.37f;
+        // unten gerade aus dem Boden (kein Versatz am Fuß), nach oben krummer
+        const f32 foot = std::min(1.f, t * 5.f);
         if (knob > 0.f && r > 0)
-            c += (side * std::sin(t * 5.3f + ph) + up2 * std::cos(t * 4.1f + ph * 1.7f)) * rad * 0.35f * knob;
+            c += (side * std::sin(t * 5.3f + ph) + up2 * std::cos(t * 4.1f + ph * 1.7f)) * rad * 0.35f * knob * foot;
         for (int s = 0; s <= sides; ++s) {
             const f32 ang = 2.f * kPi * (f32)s / (f32)sides;
             const glm::vec3 n = side * std::cos(ang) + up2 * std::sin(ang);
@@ -70,6 +72,9 @@ void tube(Mesh& m, glm::vec3 a, glm::vec3 b, f32 r0, f32 r1, int sides, int ring
             f32 rr = rad;
             if (knob > 0.f) {
                 rr *= 1.f + knob * 0.09f * std::sin(ang * 3.f + t * 9.f + ph) * std::sin(t * 13.f + ph * 2.f);
+                // Stammfuß weich verbreitert (in einem Stück, keine Stufe)
+                const f32 hm = t * glm::length(b - a);
+                rr *= 1.f + 0.28f * std::exp(-hm / (rad * 1.6f + 0.05f)) * (1.f + 0.5f * std::sin(ang * 3.f + ph));
                 for (int k = 0; k < 4; ++k) {   // Knubbel: alte Astansätze
                     const f32 tk = std::fmod(std::abs(std::sin(ph * (3.1f + k) + k)) * 0.9f + 0.05f, 1.f);
                     const f32 ak = std::fmod(std::abs(std::cos(ph * (1.7f + k) + k * 2.f)) * 6.2831f, 6.2831f);
@@ -367,9 +372,7 @@ void limb(Mesh& m, glm::vec3 p, glm::vec3 dir, f32 len, f32 r, int depth, const 
 void roots(Mesh& m, glm::vec3 base, f32 r, const glm::vec3& col, Part part, Rng& rng) {
     // nur angedeutet: Fuß kaum breiter, Wurzelansätze flach und schnell im Boden;
     // jeder Baum anders (manche ganz ohne sichtbare Wurzeln)
-    const f32 flare = 1.05f + 0.2f * rng.f();
-    tube(m, base - glm::vec3(0, 0.3f, 0), base + glm::vec3(0, r * (0.6f + 0.8f * rng.f()) + 0.05f, 0), r * flare, r * 0.98f, 8, 2,
-         { 0, 0, 0 }, col * 0.95f, part, 0.f, 0.f);
+    (void)col;
     if (rng.f() < 0.3f) return;
     const int n = 2 + (int)(rng.f() * 4.f);
     const f32 a0 = rng.f() * 6.2831f;
@@ -384,11 +387,35 @@ void roots(Mesh& m, glm::vec3 base, f32 r, const glm::vec3& col, Part part, Rng&
 }
 
 f32 coverAt(f32 cover, f32 x, f32 z) {
-    const f32 c = sstep(0.22f, 0.65f, cover);
+    const f32 c = sstep(0.26f, 0.70f, cover);
     return std::clamp(c * 1.3f - (1.f - forestNoise(x, z)) * 0.75f, 0.f, 1.f);
 }
 
 } // namespace
+
+void forestStats(const WorldData& world) {
+    // Prüfung: welcher Anteil der Landfläche wird im Spiel zu Wald?
+    Rng rng(12345);
+    int land = 0, forest = 0, hasData = 0, anyT = 0;
+    f64 rawSum = 0;
+    for (int i = 0; i < 200000; ++i) {
+        const f64 lat = std::asin(rng.f() * 2.0 - 1.0) * 57.29578, lon = rng.f() * 360.0 - 180.0;
+        const Vegetation v = vegetationAt(world, lat, lon);
+        if (v == Vegetation::Water) continue;
+        if (std::abs(lat) > 60.0 && v == Vegetation::Ice) continue;   // Antarktis/Grönland nicht als Land zählen
+        ++land;
+        f32 c = 0, n = 0;
+        if (world.treeCover(lat, lon, c, n)) ++hasData;
+        const Spot sp = spotAt(world, lat, lon);
+        rawSum += sp.cover;
+        const f32 x = rng.f() * 100000.f, z = rng.f() * 100000.f;
+        const f32 cv = coverAt(sp.cover, x, z);
+        if (cv > 0.25f) ++forest;
+        if (cv > 0.03f) ++anyT;
+    }
+    SDL_Log("Waldstatistik: Land %d, mit Walddaten %d, Rohdeckung %.1f %%, im Spiel Wald %.1f %%, mit Bäumen %.1f %%",
+            land, hasData, 100.0 * rawSum / std::max(land, 1), 100.0 * forest / std::max(land, 1), 100.0 * anyT / std::max(land, 1));
+}
 
 f32 forestFloorAt(const WorldData& world, f64 lat, f64 lon, f32 x, f32 z, f32* needle) {
     const Spot sp = spotAt(world, lat, lon);

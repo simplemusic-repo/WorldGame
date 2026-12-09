@@ -362,9 +362,6 @@ void main()
             snowC *= mix(vec3_splat(1.0), st / vec3(0.857, 0.912, 0.991), 0.8 * midW) * 0.95;
         }
         snowC *= 0.98 + 0.03 * wg_noise(q * 2.5) * nearW;                      // feines Korn
-        float glint = step(0.993, fract(sin(dot(floor(q * 5.0), vec2(12.9898, 78.233))) * 43758.5453))
-                    * (1.0 - smoothstep(8.0, 30.0, dist));
-        snowC += vec3(0.10, 0.10, 0.12) * glint;
         col = mix(col, snowC, s);   // nicht überstrahlt
         hb  = mix(hb, sd * 1.1, s); // Verwehungen als Relief
         snowA = s;   // nicht überstrahlt → Schatten bleiben sichtbar
@@ -388,7 +385,8 @@ void main()
     float ndl   = dot(nGeo, L);
     float ndlB  = dot(n, L) - ndl;   // Relief: nur sanfte Helligkeit, nie harte Stufen
     // Comic-Look wie BotW: zwei Licht-Töne mit weichem Übergang + sanfter Verlauf
-    float sh    = wg_shadow(v_worldPos);
+    // Schatten auf dem Boden etwas weicher/heller (keine harten Linien), auf Schnee noch mehr
+    float sh    = mix(1.0, wg_shadow(v_worldPos), 0.8 - 0.35 * snowA);
     float toon  = smoothstep(0.02, 0.28, ndl + (wob2 * 0.12));
     float soft  = smoothstep(-0.35, 0.75, ndl);
     // Seegrund: nur weiches Licht (harte Stufen würden durchs Wasser als Linien wirken)

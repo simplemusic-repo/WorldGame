@@ -362,6 +362,26 @@ void TerrainTile::build(WorldData& world, const WorldOrigin& o) {
                 const glm::vec2 f = flowFromLevels(l3);
                 w.fx = f.x; w.fz = f.y;
             }
+        // Wasser liegt IMMER waagerecht: springt der Spiegel zwischen Nachbarpunkten
+        // stärker als ~2 % Gefälle, dort keine (schräge) Wasserfläche
+        {
+            const f32 spacing = std::max(1.f, std::abs(m_verts[1].x - m_verts[0].x) + std::abs(m_verts[1].z - m_verts[0].z));
+            const f32 maxStep = std::max(1.5f * s, spacing * 0.02f);
+            std::vector<u8> steep(lv.size(), 0);
+            for (i32 i = 0; i < V; ++i)
+                for (i32 j = 0; j < V; ++j) {
+                    const size_t k = (size_t)i * V + j;
+                    if (lv[k] == kNoWater || lv[k] == 0.f) continue;   // Meer ist immer flach
+                    const i32 nb[4][2] = { { 1, 0 }, { -1, 0 }, { 0, 1 }, { 0, -1 } };
+                    for (const auto& d : nb) {
+                        const i32 ii = i + d[0], jj = j + d[1];
+                        if (ii < 0 || jj < 0 || ii >= V || jj >= V) continue;
+                        const size_t n = (size_t)ii * V + jj;
+                        if (lv[n] != kNoWater && std::abs(lv[n] - lv[k]) * s > maxStep) { steep[k] = 1; break; }
+                    }
+                }
+            for (size_t k = 0; k < lv.size(); ++k) if (steep[k]) lv[k] = kNoWater;
+        }
         for (i32 i = 0; i < V; ++i)
             for (i32 j = 0; j < V; ++j) {
                 const size_t k = (size_t)i * V + j;

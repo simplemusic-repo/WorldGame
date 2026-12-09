@@ -347,6 +347,26 @@ DetailPatch::Built DetailPatch::compute(glm::vec2 c, WorldData& world, const Wor
     // Punkte ohne Wasser: immer unter dem benachbarten Spiegel und unter dem
     // Land verstecken → keine hellen Splitter/Linien am Hang
     {
+        // Wasser liegt IMMER waagerecht: wo der Spiegel zwischen Nachbarpunkten
+        // springt (Gebirgsbach, Gletscher), keine schräge Wasserfläche zeichnen
+        {
+            std::vector<u8> steep(wv.size(), 0);
+            const f32 maxStep = 1.2f * o.heightScale;
+            for (i32 i = 0; i < V; ++i)
+                for (i32 j = 0; j < V; ++j) {
+                    const size_t k = (size_t)i * V + j;
+                    if (wv[k].y == kNoWater) continue;
+                    const i32 nb[4][2] = { { 1, 0 }, { -1, 0 }, { 0, 1 }, { 0, -1 } };
+                    for (const auto& d : nb) {
+                        const i32 ii = i + d[0], jj = j + d[1];
+                        if (ii < 0 || jj < 0 || ii >= V || jj >= V) continue;
+                        const size_t n = (size_t)ii * V + jj;
+                        if (wv[n].y != kNoWater && std::abs(wv[n].y - wv[k].y) > maxStep) { steep[k] = 1; break; }
+                    }
+                }
+            for (size_t k = 0; k < wv.size(); ++k)
+                if (steep[k]) { wv[k].y = kNoWater; wv[k].depth = 0.f; verts[k].abgr &= 0x00FFFFFFu; }
+        }
         std::vector<u8> has(wv.size());
         for (size_t k = 0; k < wv.size(); ++k) has[k] = wv[k].y != kNoWater;
         for (i32 i = 0; i < V; ++i)

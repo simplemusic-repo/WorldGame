@@ -88,6 +88,14 @@ void PlayerController::update(Window& win, f32 dt, WorldData& world, const World
                      || (autoWalk && std::strcmp(autoWalk, "sprint") == 0);
     f32 speed = sprint ? runSpeed * sprintScale : (m_walkMode ? walkSpeed : runSpeed);
     if (m_swimming) speed = std::min(speed, 2.6f) * (sprint ? 1.3f : 1.f);   // schwimmen ist langsamer
+    // Figur dreht sich in die Laufrichtung (seitwärts, schräg), statt steif seitlich zu laufen;
+    // rückwärts läuft sie weiter mit Blick nach vorn
+    {
+        f32 target = m_heading;
+        if (glm::length(move) > 0.05f && glm::dot(move, fwd) > -0.2f)
+            target = std::atan2(move.x, move.z);
+        m_bodyYaw = wrapAngle(m_bodyYaw + wrapAngle(target - m_bodyYaw) * std::min(dt * 10.f, 1.f));
+    }
     const glm::vec3 before = m_pos;
     m_pos += move * speed * dt;
     // Steine sind fest: zu hohe Brocken versperren den Weg (man gleitet daran
@@ -194,7 +202,7 @@ void PlayerController::applyCamera(Camera& cam, WorldData& world, const WorldOri
 }
 
 glm::mat4 PlayerController::worldMatrix() const {
-    return glm::rotate(glm::translate(glm::mat4(1.f), m_pos), m_heading, glm::vec3(0, 1, 0));
+    return glm::rotate(glm::translate(glm::mat4(1.f), m_pos), m_bodyYaw, glm::vec3(0, 1, 0));
 }
 
 } // namespace wg

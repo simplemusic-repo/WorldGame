@@ -31,9 +31,11 @@ Kind kindAt(const WorldData& world, f64 lat, f64 lon, f32 heightM) {
     // Schneegrenze wie im Gelände-Shader (grob)
     const f32 snow = al < 30 ? 5000.f - 13.3f * (f32)al : al < 45 ? 4600.f - 113.f * ((f32)al - 30.f)
                    : al < 60 ? 2900.f - 93.f * ((f32)al - 45.f) : 1500.f - 120.f * ((f32)al - 60.f);
-    if (heightM > snow - 150.f) return Kind::Winter;
+    // auf Schnee und Eis wächst nichts – nur am Rand zwischen Erde und Schnee
+    if (heightM > snow + 20.f) return Kind::None;
+    if (heightM > snow - 180.f) return Kind::Winter;
     switch (vegetationAt(world, lat, lon)) {
-        case Vegetation::Ice: return Kind::Winter;
+        case Vegetation::Ice: return Kind::None;
         case Vegetation::Tundra: return Kind::Winter;
         case Vegetation::Desert: case Vegetation::Savanna: case Vegetation::DryScrub: return Kind::Dry;
         case Vegetation::Conifer: case Vegetation::Mixed: case Vegetation::Deciduous:
@@ -166,7 +168,8 @@ void PlantField::draw(bgfx::ViewId view, bgfx::ProgramHandle program, bgfx::Unif
         if (!cullFrustum().visible(c.mn, c.mx, 2.f)) continue;
         bgfx::setVertexBuffer(0, c.vb);
         bgfx::setIndexBuffer(c.ib);
-        bgfx::setState(BGFX_STATE_WRITE_RGB | BGFX_STATE_WRITE_A | BGFX_STATE_WRITE_Z | BGFX_STATE_DEPTH_TEST_LESS | BGFX_STATE_MSAA);
+        bgfx::setState(BGFX_STATE_WRITE_RGB | BGFX_STATE_WRITE_Z | BGFX_STATE_DEPTH_TEST_LESS | BGFX_STATE_MSAA
+                     | BGFX_STATE_BLEND_ALPHA_TO_COVERAGE);
         bindShadowMap();
         bgfx::setTexture(0, sampler, atlas);
         bgfx::submit(view, program);

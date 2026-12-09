@@ -30,8 +30,11 @@ WorldDownloader::~WorldDownloader() {
 }
 
 void WorldDownloader::start(std::vector<std::string> candidatePaths, std::string url) {
+    if (m_thread.joinable()) m_thread.join();   // erneut starten (z. B. veraltete Welt ersetzen)
     m_candidates = std::move(candidatePaths);
     m_url = std::move(url);
+    m_state = State::Checking;
+    m_progress = 0.f;
     m_thread = std::thread([this] { run(); });
 }
 

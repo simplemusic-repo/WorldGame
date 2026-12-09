@@ -26,6 +26,7 @@ namespace wg {
 class WorldData;
 
 // Waldboden an einem Ort (0 … 1), passend zu den Bäumen; needle = Nadelanteil
+void forestStats(const WorldData& world);   // WG_FORESTSTAT: Waldanteil prüfen
 f32 forestFloorAt(const WorldData& world, f64 lat, f64 lon, f32 x, f32 z, f32* needle = nullptr);
 
 class TreeField {

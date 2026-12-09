@@ -31,7 +31,7 @@ class PlayerController {
 public:
     // Figur exakt hinstellen (stehend, ohne Fallen)
     void place(const glm::vec3& pos, f32 heading) {
-        m_pos = pos; m_heading = heading; m_camYaw = heading;
+        m_pos = pos; m_heading = heading; m_camYaw = heading; m_bodyYaw = heading;
         m_vy = 0.f; m_grounded = true; m_groundY = pos.y;
     }
 
@@ -62,6 +62,7 @@ public:
 private:
     glm::vec3 m_pos{ 0.f };
     f32  m_heading  = 0.f;   // Blickrichtung der Figur: vorwärts = (sin, 0, cos)
+    f32  m_bodyYaw  = 0.f;   // sichtbare Drehung des Körpers (folgt der Laufrichtung)
     f32  m_vy       = 0.f;
     bool m_grounded = true;
     f32  m_speed    = 0.f;

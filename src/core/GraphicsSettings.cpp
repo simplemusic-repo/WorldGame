@@ -16,9 +16,9 @@ constexpr int kPresets[10][8] = {
     { 1, 1, 0, 0, 1, 1, 1, 0 },   // 3
     { 1, 2, 1, 1, 1, 1, 1, 0 },   // 4
     { 2, 2, 1, 1, 1, 1, 1, 1 },   // 5
-    { 2, 3, 1, 1, 2, 2, 1, 1 },   // 6
-    { 2, 3, 2, 2, 2, 2, 1, 1 },   // 7  ausgewogen
-    { 3, 3, 2, 2, 2, 2, 1, 1 },   // 8
+    { 2, 3, 1, 1, 2, 2, 1, 2 },   // 6
+    { 2, 3, 2, 2, 2, 2, 1, 2 },   // 7  ausgewogen (4× Kantenglättung)
+    { 3, 3, 2, 2, 2, 2, 1, 2 },   // 8
     { 3, 4, 2, 2, 2, 3, 1, 2 },   // 9
     { 4, 4, 2, 2, 2, 3, 1, 2 },   // 10 alles auf Maximum
 };
@@ -70,7 +70,7 @@ bool GraphicsSettings::load() {
     FILE* f = std::fopen(path().c_str(), "r");
     if (!f) return false;
     char key[64];
-    int val;
+    int val, ver = 1;
     while (std::fscanf(f, "%63s %d", key, &val) == 2) {
         if      (!std::strcmp(key, "preset"))     preset = val;
         else if (!std::strcmp(key, "shadows"))    shadows = val;
@@ -82,15 +82,18 @@ bool GraphicsSettings::load() {
         else if (!std::strcmp(key, "clouds"))     clouds = val;
         else if (!std::strcmp(key, "aa"))         aa = val;
         else if (!std::strcmp(key, "vsync"))      vsync = val;
+        else if (!std::strcmp(key, "cfgver"))     ver = val;
     }
     std::fclose(f);
+    // ältere Einstellungen: Kantenglättung auf den neuen Stufenwert anheben
+    if (ver < 2 && preset >= 1 && preset <= 10) aa = std::max(aa, kPresets[preset - 1][7]);
     return true;
 }
 
 void GraphicsSettings::save() const {
     FILE* f = std::fopen(path().c_str(), "w");
     if (!f) return;
-    std::fprintf(f, "preset %d\nshadows %d\ngrass %d\ngrassRange %d\nterrain %d\nwater %d\nview %d\nclouds %d\naa %d\nvsync %d\n",
+    std::fprintf(f, "cfgver 2\npreset %d\nshadows %d\ngrass %d\ngrassRange %d\nterrain %d\nwater %d\nview %d\nclouds %d\naa %d\nvsync %d\n",
                  preset, shadows, grass, grassRange, terrain, water, view, clouds, aa, vsync);
     std::fclose(f);
 }

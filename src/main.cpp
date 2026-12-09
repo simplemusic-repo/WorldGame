@@ -433,7 +433,18 @@ int main(int /*argc*/, char** /*argv*/) {
 
         // ── Welt bereit? ─────────────────────────────────────
         if (!worldReady && downloader.state() == wg::WorldDownloader::State::Ready) {
-            if (world.load(downloader.path())) {
+            static bool staleChecked = false;
+            const bool loaded = world.load(downloader.path());
+            if (loaded && !staleChecked && !world.hasTrees() && !std::getenv("WG_OLDWORLD")) {
+                // alte Weltdatei aus dem Zwischenspeicher (ohne echte Walddaten) → neu laden
+                staleChecked = true;
+                WG_LOG_INFO("Weltdatei veraltet (keine Walddaten) – lade neu: %s", downloader.path().c_str());
+                std::error_code ec;
+                std::filesystem::remove(downloader.path(), ec);
+                downloader.start(worldCandidates(), kWorldUrl);
+            } else if (loaded) {
+                staleChecked = true;
+                if (std::getenv("WG_FORESTSTAT")) wg::forestStats(world);
                 tiles.init(tileCfg, &world, origin);
                 worldMap.init(&world);
                 if (world.hasOceanDepth()) {   // Meerestiefe als Textur für das Wasser
