@@ -54,6 +54,9 @@ f32 shaderNoise(f32 x, f32 y) {
     return (a + (b - a) * ux) + ((c + (d - c) * ux) - (a + (b - a) * ux)) * uy;
 }
 static f32 sstepf(f32 a, f32 b, f32 x) { const f32 t = std::clamp((x - a) / (b - a), 0.f, 1.f); return t * t * (3.f - 2.f * t); }
+f32 forestGrassAt(f32 x, f32 z) {
+    return sstepf(0.62f, 0.76f, shaderNoise(x / 38.f + 5.f, z / 38.f - 11.f) * 0.7f + shaderNoise(x / 11.f - 2.f, z / 11.f + 4.f) * 0.3f);
+}
 f32 meadowBareAt(f32 x, f32 z) {
     const f32 n = shaderNoise(x / 85.f, z / 85.f) * 0.65f + shaderNoise(x / 29.f + 7.f, z / 29.f - 3.f) * 0.35f;
     return sstepf(0.58f, 0.72f, n);
@@ -112,7 +115,13 @@ f32 duneAt(f64 x, f64 z) {
     // Stärke wechselt großflächig: viele Flächen fast flach, manche Felder hoch
     const f32 patch = std::clamp((noise2(x / 420.0 - 11.0, z / 420.0 + 5.0) + 0.45f) * 1.6f, 0.f, 1.f);
     const f32 len = 0.6f + 0.4f * (noise2(x / 90.0 + 41.0, z / 90.0 - 2.0) + 0.7f) / 1.4f;   // Kämme mal kürzer
-    return prof * patch * len * 6.0f;   // bis ~5 m hoch
+    // dazu kleinere Sandwellen (~18 m), nur hier und da, mit eigener Richtung
+    const f64 warp2 = noise2(x / 120.0 - 5.0, z / 120.0 + 2.0) * 25.0;
+    const f64 a2 = (x * 0.80 + z * 0.60 + warp2) / 18.0;
+    f32 f2 = (f32)(a2 - std::floor(a2));
+    const f32 r2 = f2 < 0.72f ? f2 / 0.72f : (1.f - f2) / 0.28f;
+    const f32 patch2 = std::clamp((noise2(x / 160.0 + 23.0, z / 160.0 - 17.0) - 0.05f) * 2.5f, 0.f, 1.f);
+    return prof * patch * len * 6.0f + r2 * r2 * (3.f - 2.f * r2) * patch2 * 0.45f;   // bis ~5 m hoch
 }
 
 f32 groundBumpsAt(WorldData& world, f64 lat, f64 lon, f32 smoothM) {

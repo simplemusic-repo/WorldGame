@@ -178,7 +178,7 @@ GrassField::Chunk GrassField::build(i32 cx, i32 cz, i32 lod, WorldData& world, c
         o.toLatLon({ x, 0.f, z }, la, lo);
         const GrassStyle st = styleAt(world, la, lo);
         // im Wald unter den Bäumen wächst kaum Gras (nur vereinzelte Büschel)
-        if (rng.f() < forestFloorAt(world, la, lo, x, z) * 0.88f) continue;
+        if (rng.f() < forestFloorAt(world, la, lo, x, z) * 0.88f * (1.f - forestGrassAt(x, z))) continue;
         const f32 y = heightAt(x, z);
         const f32 wob = (groundDetail(x * 0.35 + 91.0, z * 0.35 - 17.0) / 8.f - 0.8f) * 350.f;
         const f32 bare = sstep(tree - 150.f, tree + 700.f, WorldData::realHeight(y / o.heightScale) + wob);

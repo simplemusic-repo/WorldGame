@@ -24,6 +24,8 @@ void main()
     float d    = length(base.xz - u_player.xz);
     float nearVis = 1.0 - smoothstep(u_treeLod.y - 24.0, u_treeLod.y, d);
     float vis  = u_treeLod.x < 0.5 ? nearVis : (1.0 - nearVis) * (1.0 - smoothstep(u_treeLod.z - 200.0, u_treeLod.z, d));
+    // Tafelberge gibt es nur in der fernen Stufe: nie gerastert ausblenden (sonst Pünktchen)
+    if (part > 3.5 && part < 4.5) vis = u_treeLod.x < 0.5 ? 0.0 : 1.0;
 
     // Wind: Kronen wiegen sanft, Böen wandern über das Land
     float t    = u_time.x;
@@ -38,8 +40,10 @@ void main()
     if (part > 4.5)
     {
         float lp = dot(floor(a_position * 2.0), vec3(1.7, 3.1, 2.3));
-        float fl = sin(t * (5.0 + fract(lp * 0.37) * 4.0) + lp) * (0.3 + 0.7 * gust);
-        wp += (a_normal * 0.05 + vec3(0.03, 0.04, 0.03)) * fl;
+        float fl = sin(t * (2.2 + fract(lp * 0.37) * 2.0) + lp) * (0.35 + 0.65 * gust);
+        // ganz sanft; große Bäume (große Blätter) etwas mehr als kleine Sträucher
+        float amp = 0.012 * (1.0 + min(hgt / 8.0, 5.0));
+        wp += (a_normal + vec3(0.5, 0.6, 0.5)) * amp * fl;
     }
 
     v_worldPos = wp;

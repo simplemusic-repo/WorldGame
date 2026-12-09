@@ -30,11 +30,11 @@ f32 forestFloorAt(const WorldData& world, f64 lat, f64 lon, f32 x, f32 z, f32* n
 
 class TreeField {
 public:
-    static constexpr f32 kNearChunk = 48.f;   // m
-    static constexpr i32 kNearRadius = 5;     // ±240 m
-    static constexpr f32 kFarChunk = 192.f;
-    static constexpr i32 kFarRadius = 6;      // ±1,2 km
-    static constexpr i32 kLeafRing = 2;       // bis ±120 m: Kronen aus einzelnen Blättern
+    static constexpr f32 kNearChunk = 144.f;   // m
+    static constexpr i32 kNearRadius = 3;     // ±430 m
+    static constexpr f32 kFarChunk = 576.f;
+    static constexpr i32 kFarRadius = 4;      // ±2,3 km
+    static constexpr i32 kLeafRing = 1;       // bis ±220 m: Kronen aus einzelnen Blättern
     static constexpr f32 nearEnd() { return kNearRadius * kNearChunk - 20.f; }
 
     ~TreeField();

@@ -87,6 +87,9 @@ float wg_shadow(vec3 wp)
     }
     float d    = length(wp.xz - u_shadowParams.zw);
     float fade = 1.0 - smoothstep(u_shadowRange.x, u_shadowRange.y, d);
+    // auch zum Rand der Schattenkarte weich auslaufen (sonst gerade Kanten bei tiefer Sonne)
+    float edge = min(min(c.x, 1.0 - c.x), min(c.y, 1.0 - c.y));
+    fade *= smoothstep(0.0, 0.15, edge);
     return mix(1.0, s, u_shadowParams.x * fade);
 }
 
@@ -96,6 +99,11 @@ float wg_meadowBare(vec2 xz)
 {
     float n = wg_noise(xz / 85.0) * 0.65 + wg_noise(xz / 29.0 + vec2(7.0, -3.0)) * 0.35;
     return smoothstep(0.58, 0.72, n);
+}
+// Grasinseln im Wald (0 … 1); gleiche Formel wie forestGrassAt() im Spielcode
+float wg_forestGrass(vec2 xz)
+{
+    return smoothstep(0.62, 0.76, wg_noise(xz / 38.0 + vec2(5.0, -11.0)) * 0.7 + wg_noise(xz / 11.0 + vec2(-2.0, 4.0)) * 0.3);
 }
 // Gestein schimmert ganz leicht durch (0 … 1)
 float wg_rockPeek(vec2 xz)

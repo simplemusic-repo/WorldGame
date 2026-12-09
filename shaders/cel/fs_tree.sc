@@ -15,19 +15,20 @@ SAMPLER2D(s_barkGrey, 12);
 SAMPLER2D(s_barkMoss, 13);
 SAMPLER2D(s_barkBrown, 14);
 SAMPLER2D(s_barkLight, 15);
+SAMPLER2D(s_canyonTex, 6);    // Sandsteinschichten (eigene, gemalte Textur)
 
 // Rinde senkrecht um den Stamm gelegt (zwei Seitenprojektionen, in der Höhe gestreckt)
 vec3 barkSample(vec3 p, vec3 n, float which)
 {
-    vec2 ux = vec2(p.z, p.y * 0.45) * 0.85;
-    vec2 uz = vec2(p.x, p.y * 0.45) * 0.85;
+    vec2 ux = vec2(p.z, p.y * 0.45) * 0.30;
+    vec2 uz = vec2(p.x, p.y * 0.45) * 0.30;
     float wx = abs(n.x), wz = abs(n.z);
     float s = wx + wz + 1e-3;
     vec3 a, b;
-    if (which < 0.5)      { a = texture2DBias(s_barkGrey, ux, 0.7).rgb;  b = texture2DBias(s_barkGrey, uz, 0.7).rgb; }
-    else if (which < 1.5) { a = texture2DBias(s_barkMoss, ux, 0.7).rgb;  b = texture2DBias(s_barkMoss, uz, 0.7).rgb; }
-    else if (which < 2.5) { a = texture2DBias(s_barkBrown, ux, 0.7).rgb; b = texture2DBias(s_barkBrown, uz, 0.7).rgb; }
-    else                  { a = texture2DBias(s_barkLight, ux, 0.7).rgb; b = texture2DBias(s_barkLight, uz, 0.7).rgb; }
+    if (which < 0.5)      { a = texture2DBias(s_barkGrey, ux, 1.5).rgb;  b = texture2DBias(s_barkGrey, uz, 1.5).rgb; }
+    else if (which < 1.5) { a = texture2DBias(s_barkMoss, ux, 1.5).rgb;  b = texture2DBias(s_barkMoss, uz, 1.5).rgb; }
+    else if (which < 2.5) { a = texture2DBias(s_barkBrown, ux, 1.5).rgb; b = texture2DBias(s_barkBrown, uz, 1.5).rgb; }
+    else                  { a = texture2DBias(s_barkLight, ux, 1.5).rgb; b = texture2DBias(s_barkLight, uz, 1.5).rgb; }
     return (a * wx + b * wz) / s;
 }
 
@@ -63,12 +64,14 @@ void main()
         float tl = dot(tex, vec3(0.299, 0.587, 0.114));
         // Helligkeitsrelief der Rinde, Farbe weitgehend aus dem Baum (passt zur Welt)
         vec3 painted = col * (tl / 0.40) * 1.08;
-        col = mix(painted, tex * 1.15, 0.35);
-        col = mix(col, vec3_splat(dot(col, vec3(0.333))), 0.12);        // leicht verwaschen
+        col = mix(painted, tex * 1.15, 0.22);
+        col = mix(col, vec3_splat(dot(col, vec3(0.333))), 0.2);        // leicht verwaschen
         // Fuß: dunkler und erdig, geht in den Boden über
         col = mix(col * vec3(0.72, 0.70, 0.62), col, smoothstep(0.0, 0.7, v_info.x));
-        n = normalize(n + (vec3(tl) - 0.4) * 0.0);   // Platzhalter (Relief unten)
-        n = wg_bump(n, p, tl, 0.06 * nearW);
+        // kräftiges Rindenrelief: Furchen aus dem Foto plus längs laufende Risse
+        float fur = wg_noise(vec2(atan2(n.z, n.x) * 3.0 + p.x * 0.3, p.y * 0.35)) ;
+        float hgtB = tl * 1.6 + fur * 0.35;
+        n = wg_bump(n, p, hgtB, 0.5 * nearW);
     }
     else if (part < 1.5 || (part > 2.5 && part < 3.5) || part > 4.5)   // Blätter / Sträucher / einzelne Blätter
     {
@@ -88,13 +91,17 @@ void main()
     }
     else                   // Tafelberg: Gesteinsschichten wie im Canyon
     {
-        float y  = p.y * 0.18 + wg_noise(p.xz * 0.02) * 2.5 + wg_noise(vec2(p.y * 0.05, p.x * 0.01)) * 0.8;
-        vec3 c1 = vec3(0.93, 0.78, 0.58), c2 = vec3(0.86, 0.52, 0.32), c3 = vec3(0.68, 0.36, 0.24), c4 = vec3(0.80, 0.62, 0.44);
-        float b = fract(y * 0.5);
-        vec3 band = b < 0.25 ? mix(c1, c2, b * 4.0) : b < 0.5 ? mix(c2, c3, (b - 0.25) * 4.0)
-                  : b < 0.75 ? mix(c3, c4, (b - 0.5) * 4.0) : mix(c4, c1, (b - 0.75) * 4.0);
-        vec3 rt = wg_rockTex(p, n, 0.03, 0.4);
-        col = band * (0.75 + 0.5 * dot(rt, vec3(0.333)));
+        // Schichten aus der eigenen Sandstein-Textur: waagerecht um den Berg gewickelt,
+        // senkrecht ~70 m je Kachel, leicht verbogen; weich (Mip-Stufe höher)
+        float wx = abs(n.x), wz = abs(n.z), ws = wx + wz + 1e-3;
+        float vv = p.y / 70.0 + wg_noise(p.xz * 0.006) * 0.12;
+        vec3 ca = texture2DBias(s_canyonTex, vec2(p.z / 90.0, vv), 1.0).rgb;
+        vec3 cb = texture2DBias(s_canyonTex, vec2(p.x / 90.0, vv), 1.0).rgb;
+        vec3 band = (ca * wx + cb * wz) / ws;
+        vec3 rt = wg_rockTex(p, n, 0.015, 0.4);
+        col = band * (0.85 + 0.3 * dot(rt, vec3(0.333)));
+        // Relief: helle Schichten stehen vor, Kanten werfen Schatten
+        n = wg_bump(n, p, dot(band, vec3(0.333)) * 1.5, 0.6 * nearW + 0.2);
         col *= 0.9 + 0.2 * smoothstep(0.3, 0.9, n.y);   // Kuppe etwas heller
     }
 

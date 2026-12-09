@@ -8,7 +8,7 @@ SAMPLER2D(s_rockTex, 1);
 
 vec3 wg_rockSample(vec2 uv)
 {
-    return texture2DBias(s_rockTex, uv, 0.9).rgb;
+    return texture2DBias(s_rockTex, uv, 2.0).rgb;
 }
 
 // p = Weltposition, n = Normale, scale = Wiederholungen pro Meter,
@@ -48,8 +48,8 @@ SAMPLER2D(s_grassTex, 3);
 //  - stellenweise blendet die Textur ganz aus (nur gemalte Grundfarbe)
 vec3 wg_groundSample(vec2 uv, float which)
 {
-    if (which > 0.5) return texture2DBias(s_mountainTex, uv, 0.8).rgb;
-    return texture2DBias(s_grassTex, uv, 0.8).rgb;
+    if (which > 0.5) return texture2DBias(s_mountainTex, uv, 1.9).rgb;
+    return texture2DBias(s_grassTex, uv, 1.9).rgb;
 }
 vec2 wg_rot(vec2 v, float a) { float c = cos(a), s = sin(a); return vec2(v.x * c - v.y * s, v.x * s + v.y * c); }
 vec3 wg_groundTex(vec2 xz, float scale, float which)
@@ -112,8 +112,8 @@ vec3 wg_bump(vec3 n, vec3 wp, float hgt, float amount)
 SAMPLER2D(s_screeTex, 8);
 vec3 wg_screeTex(vec2 xz, float scale)
 {
-    vec3 a = texture2DBias(s_screeTex, xz * scale, 0.6).rgb;
-    vec3 b = texture2DBias(s_screeTex, vec2(xz.x * 0.6 - xz.y * 0.8, xz.x * 0.8 + xz.y * 0.6) * scale * 0.71 + vec2(0.43, 0.19), 0.6).rgb;
+    vec3 a = texture2DBias(s_screeTex, xz * scale, 1.8).rgb;
+    vec3 b = texture2DBias(s_screeTex, vec2(xz.x * 0.6 - xz.y * 0.8, xz.x * 0.8 + xz.y * 0.6) * scale * 0.71 + vec2(0.43, 0.19), 1.8).rgb;
     float m = smoothstep(0.35, 0.65, wg_noise(xz * 0.021 + vec2(5.0, 2.0)));
     vec3 c = mix(a, b, m);
     float l = dot(c, vec3(0.299, 0.587, 0.114));
@@ -129,8 +129,8 @@ vec3 wg_top2(vec2 xz, float scale, float which)
     vec2 o2 = vec2(xz.x * 0.8 + xz.y * 0.6, -xz.x * 0.6 + xz.y * 0.8) * scale * 0.67 + vec2(0.29, 0.53);
     float m = smoothstep(0.35, 0.65, wg_noise(xz * 0.017 + vec2(which * 9.0, 3.0)));
     vec3 a, b;
-    if (which > 0.5) { a = texture2DBias(s_gravelTex, o1, 0.6).rgb; b = texture2DBias(s_gravelTex, o2, 0.6).rgb; }
-    else             { a = texture2DBias(s_slabTex,   o1, 0.6).rgb; b = texture2DBias(s_slabTex,   o2, 0.6).rgb; }
+    if (which > 0.5) { a = texture2DBias(s_gravelTex, o1, 1.8).rgb; b = texture2DBias(s_gravelTex, o2, 1.8).rgb; }
+    else             { a = texture2DBias(s_slabTex,   o1, 1.8).rgb; b = texture2DBias(s_slabTex,   o2, 1.8).rgb; }
     vec3 c = mix(a, b, m);
     float l = dot(c, vec3(0.299, 0.587, 0.114));
     return mix(c, vec3_splat(l), 0.15);

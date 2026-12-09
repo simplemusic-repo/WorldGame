@@ -26,12 +26,12 @@ uniform vec4 u_quality;     // x = Bodendetails (0 niedrig … 2 hoch), y = Wass
 SAMPLER2D(s_forestTex, 12);  // Waldboden (Nadelstreu)
 
 // Waldboden ohne sichtbare Wiederholung: zwei gedrehte Lagen, weich gemischt
-vec3 wg_forestTex(vec2 q)
+vec3 wg_forestTex(vec2 q, float bias)
 {
-    vec2 a = q * 0.42;
-    vec2 b = vec2(q.x * 0.81 - q.y * 0.59, q.x * 0.59 + q.y * 0.81) * 0.33 + vec2(0.37, 0.71);
+    vec2 a = q * 0.24;
+    vec2 b = vec2(q.x * 0.81 - q.y * 0.59, q.x * 0.59 + q.y * 0.81) * 0.19 + vec2(0.37, 0.71);
     float m = smoothstep(0.3, 0.7, wg_noise(q * 0.09 + vec2(4.0, 2.0)));
-    return mix(texture2D(s_forestTex, a).rgb, texture2D(s_forestTex, b).rgb, m);
+    return mix(texture2DBias(s_forestTex, a, bias).rgb, texture2DBias(s_forestTex, b, bias).rgb, m);
 }
 
 float snowLine(float alat)
@@ -77,6 +77,7 @@ void main()
     float hb  = 0.5;    // gemalte Höhe (für das Relief der Normalen)
     float wet = 0.0;    // feucht glänzend (Fels)
     float snowA = 0.0;  // Schnee (glatt: kein Relief)
+    float bumpK = 0.5;  // Reliefstärke: Gras sanft; Waldboden, Steine und Fels kräftiger
     vec3  mac = wg_macro(q);
     // Bodenfarbe: weiche, gemalte Flecken in mehreren Größen
     float big   = wg_fbm(q * 0.0025);
@@ -91,40 +92,60 @@ void main()
 
     // Grasboden-Textur: Muster aus dem Bild, Farbe aus der Vegetation
     {
-        vec3  gt  = tq > 0.5 ? wg_groundTex(q, 0.16, 0.0) : vec3(0.42, 0.47, 0.23);
+        vec3  gt  = tq > 0.5 ? wg_groundTex(q, 0.08, 0.0) : vec3(0.42, 0.47, 0.23);
         vec3  avg = vec3(0.42, 0.47, 0.23);             // Mittelwert der Grastextur
         vec3  tinted = gt / avg * v_color0.rgb;
         col = mix(col, tinted * (0.92 + 0.16 * big), 0.85 * midW);
         hb = dot(gt, vec3(0.299, 0.587, 0.114)) * 0.6;
+        // der Boden wechselt: hellere und dunklere Flächen, trockene gelbliche
+        // Stellen und sattgrüne Mulden (verschiedene Größen, weich)
+        float gv1 = wg_fbm(q * 0.028 + vec2(9.0, -3.0));
+        float gv2 = wg_fbm(q * 0.010 + vec2(-21.0, 6.0));
+        float gv3 = wg_fbm(q * 0.065 + vec2(2.0, 15.0));
+        col *= mix(vec3(0.86, 0.92, 0.82), vec3(1.10, 1.06, 0.94), gv1 * 0.7 + gv3 * 0.3) * midW + (1.0 - midW);
+        float dryP  = smoothstep(0.58, 0.76, gv2 + (gv3 - 0.5) * 0.3) * midW;
+        col = mix(col, col * vec3(1.16, 1.06, 0.70), dryP * 0.55);
+        float lushP = smoothstep(0.60, 0.78, gv3 + (gv1 - 0.5) * 0.4) * (1.0 - dryP) * midW;
+        col = mix(col, col * vec3(0.82, 1.02, 0.80), lushP * 0.6);
     }
     // Wüstensand: Rippeln wie vom Wind (dunklere, geschwungene Wellenlinien)
     {
         float sandW = smoothstep(0.10, 0.22, v_color0.r - v_color0.b) * smoothstep(0.55, 0.68, v_color0.r)
-                    * (1.0 - step(v_color0.r, v_color0.g));
+                    * smoothstep(-0.03, 0.03, v_color0.r - v_color0.g);   // weich, sonst Kanten entlang der Dreiecke
         if (sandW > 0.001)
         {
+            // Rippeln: schiefes Profil (flach hoch, steil ab), Richtung durch Verbiegen wechselnd,
+            // nur hier und da deutlich – dazwischen glatter Sand
             vec2  wd  = vec2(0.93, 0.37);
-            float ph  = dot(q, wd) + wg_noise(q * 0.045) * 9.0 + wg_noise(q * 0.21 + vec2(4.0, 1.0)) * 1.4;
-            float fine = sin(ph / 0.9 * 6.2831);                          // Rippeln ~0,9 m
-            float wide = sin((ph + wg_noise(q * 0.012) * 30.0) / 7.0 * 6.2831);   // breitere Wellen ~7 m
-            float rip  = smoothstep(-0.2, 1.0, fine) * (1.0 - smoothstep(12.0, 45.0, dist))
-                       + 0.22 * smoothstep(-0.6, 1.0, wide) * (1.0 - smoothstep(80.0, 400.0, dist));
-            float patchR = smoothstep(0.25, 0.6, wg_noise(q * 0.006 + vec2(9.0, 2.0)));   // nicht überall gleich stark
-            col *= 1.0 - 0.12 * rip * sandW * (0.5 + 0.5 * patchR);
-            hb  += 0.05 * rip * sandW;
+            float ph  = dot(q, wd) + wg_noise(q * 0.004 + vec2(3.0, 8.0)) * 60.0 + wg_noise(q * 0.045) * 9.0
+                      + wg_noise(q * 0.21 + vec2(4.0, 1.0)) * 1.4;
+            float w1  = fract(ph / 0.9);
+            float w2  = fract((ph + wg_noise(q * 0.012) * 30.0) / 3.2);
+            float p1  = w1 < 0.7 ? smoothstep(0.0, 0.7, w1) : 1.0 - smoothstep(0.7, 1.0, w1);
+            float p2  = w2 < 0.7 ? smoothstep(0.0, 0.7, w2) : 1.0 - smoothstep(0.7, 1.0, w2);
+            float patchA = smoothstep(0.42, 0.70, wg_noise(q * 0.008 + vec2(9.0, 2.0)) * 0.7 + wg_noise(q * 0.03 + vec2(1.0, 7.0)) * 0.3);
+            float patchB = smoothstep(0.58, 0.80, wg_noise(q * 0.005 + vec2(-4.0, 13.0)) * 0.8 + wg_noise(q * 0.04 + vec2(6.0, 2.0)) * 0.2);
+            float brk    = smoothstep(0.25, 0.65, wg_noise(q * 0.06 + vec2(2.0, -9.0)));   // Kämme laufen aus
+            float near1 = 1.0 - smoothstep(15.0, 50.0, dist);
+            float near2 = 1.0 - smoothstep(40.0, 160.0, dist);
+            float rip  = (p1 * patchA * near1 * 0.6 + p2 * patchB * near2 * 0.7) * (0.35 + 0.65 * brk);
+            col *= 1.0 - 0.05 * rip * sandW;     // kaum Farbe – das Relief macht die Wellen
+            hb  += 0.32 * rip * sandW;
+            bumpK = max(bumpK, 1.0 + 1.2 * sandW * max(patchA, patchB));
         }
     }
     // Wiesen: hier und da große kahle Stellen (Erde, Kies, Felsplatten) und
     // ganz leicht durchschimmerndes Gestein – weich ausgefranst
     {
-        float green = v_color0.g > v_color0.r * 1.05 ? 1.0 : 0.0;   // nur auf grünem Boden
+        // nur auf grünem Boden – weich und unregelmäßig, sonst gerade Kanten entlang der Dreiecke
+        float green = smoothstep(0.98, 1.16, v_color0.g / max(v_color0.r, 0.01) + (wg_noise(q * 0.05) - 0.5) * 0.12);
         float mb    = wg_meadowBare(q) * green;
         float rp    = wg_rockPeek(q) * green * (1.0 - mb);
         if (mb + rp > 0.001)
         {
-            vec3  dirt = (tq > 0.5 ? wg_groundTex(q, 0.06, 1.0) : vec3(0.515, 0.478, 0.402)) * vec3(1.02, 0.94, 0.80);
-            vec3  slb  = tq > 0.5 ? wg_top2(q, 0.05, 0.0) : vec3(0.55, 0.53, 0.50);
-            vec3  grv  = tq > 0.5 ? wg_top2(q, 0.12, 1.0) : vec3(0.50, 0.46, 0.40);
+            vec3  dirt = (tq > 0.5 ? wg_groundTex(q, 0.03, 1.0) : vec3(0.515, 0.478, 0.402)) * vec3(1.02, 0.94, 0.80);
+            vec3  slb  = tq > 0.5 ? wg_top2(q, 0.025, 0.0) : vec3(0.55, 0.53, 0.50);
+            vec3  grv  = tq > 0.5 ? wg_top2(q, 0.06, 1.0) : vec3(0.50, 0.46, 0.40);
             float sm   = smoothstep(0.55, 0.8, wg_noise(q * 0.03 + vec2(5.0, 1.0)));
             float gm   = smoothstep(0.45, 0.7, wg_noise(q * 0.05 + vec2(-2.0, 8.0)));
             vec3  bareC = mix(mix(dirt, grv, gm * 0.7), slb, sm * 0.75);
@@ -133,6 +154,7 @@ void main()
             col = mix(col, bareC, edge * 0.92);
             col = mix(col, slb * 0.95, rp * 0.35);
             hb  = mix(hb, dot(bareC, vec3(0.333)) * 1.2, edge);
+            bumpK = max(bumpK, 1.0 + 1.6 * edge + 1.2 * rp);
         }
     }
 
@@ -143,28 +165,48 @@ void main()
         if (forF > 0.005)
         {
             float nd   = v_flow.y;
-            vec3  ft   = tq > 0.5 ? wg_forestTex(q) : vec3(0.30, 0.23, 0.17);
+            vec3  ft   = tq > 0.5 ? wg_forestTex(q, 1.6) : vec3(0.30, 0.23, 0.17);
             vec3  favg = vec3(0.30, 0.23, 0.17);
             // verwaschen und etwas heller (gemalt statt Foto)
             ft = mix(ft, favg, 0.42) * 1.25;
             vec3  needleC = ft * vec3(1.02, 1.0, 0.92);
             vec3  leafC   = ft * vec3(1.18, 0.98, 0.72);          // Laub: wärmer
             vec3  litter  = mix(leafC, needleC, nd);
-            // grüne Stellen: Moos und spärliches Gras
+            // der Waldboden wechselt: Zonen mit dichter Streu, nackter Erde,
+            // Moosteppichen, Grasinseln und hellem Falllaub
+            float zA = wg_fbm(q * 0.055 + vec2(3.0, 41.0)) * 0.75 + wg_fbm(q * 0.014) * 0.25;
+            float zB = wg_fbm(q * 0.075 + vec2(-17.0, 5.0)) * 0.75 + wg_fbm(q * 0.02 + vec2(4.0, 1.0)) * 0.25;
+            float zC = wg_fbm(q * 0.035 + vec2(23.0, -9.0));
+            litter *= 0.78 + 0.45 * wg_fbm(q * 0.06 + vec2(8.0, 8.0));         // hell/dunkel fleckig
+            vec3  soil  = (tq > 0.5 ? wg_groundTex(q, 0.03, 1.0) : vec3(0.515, 0.478, 0.402)) * vec3(0.78, 0.66, 0.50);
+            float bareZ = smoothstep(0.52, 0.68, zB);
+            float mossZ = smoothstep(0.50, 0.66, zA);
+            float fg    = wg_forestGrass(q);
+            float fallZ = smoothstep(0.60, 0.78, zC) * (1.0 - nd);             // Laubwald: hellere Laubteppiche
             float moss = smoothstep(0.42, 0.72, wg_noise(q * 0.16 + vec2(2.0, 9.0)) + 0.25 * (wg_noise(q * 0.8) - 0.5));
             vec3  greenC = v_color0.rgb * vec3(0.80, 0.95, 0.70) * (0.85 + 0.3 * small);
-            vec3  floorC = mix(litter, greenC, clamp(0.10 + moss * 0.50, 0.0, 1.0));
+            vec3  mossC  = v_color0.rgb * vec3(0.62, 0.92, 0.55) * (0.8 + 0.35 * mid);
+            vec3  floorC = mix(litter, litter * vec3(1.25, 1.05, 0.75) + vec3(0.06, 0.03, 0.0), fallZ * 0.8);
+            floorC = mix(floorC, soil, bareZ * 0.75);
+            floorC = mix(floorC, greenC, clamp(0.06 + moss * 0.35, 0.0, 1.0) * (1.0 - bareZ));
+            floorC = mix(floorC, mossC, mossZ * 0.85);
+            floorC = mix(floorC, v_color0.rgb * (0.92 + 0.16 * small), fg * 0.85);   // Grasinseln
             // dazwischen karge Stellen: Kies, Steine und Felsplatten
             float stn = smoothstep(0.58, 0.78, wg_noise(q * 0.045 + vec2(-7.0, 3.0)) + 0.2 * (wg_noise(q * 0.4) - 0.5));
             float grv = smoothstep(0.50, 0.70, wg_noise(q * 0.11 + vec2(12.0, -4.0))) * (1.0 - stn);
-            vec3  slbC = (tq > 0.5 ? wg_top2(q, 0.06, 0.0) : vec3(0.55, 0.53, 0.50)) * vec3(0.92, 0.95, 0.90);
-            vec3  grvC = (tq > 0.5 ? wg_top2(q, 0.14, 1.0) : vec3(0.50, 0.46, 0.40)) * mix(vec3(1.0), litter * 2.2, 0.3);
+            vec3  slbC = (tq > 0.5 ? wg_top2(q, 0.03, 0.0) : vec3(0.55, 0.53, 0.50)) * vec3(0.92, 0.95, 0.90);
+            vec3  grvC = (tq > 0.5 ? wg_top2(q, 0.07, 1.0) : vec3(0.50, 0.46, 0.40)) * mix(vec3(1.0), litter * 2.2, 0.3);
             floorC = mix(floorC, grvC, grv * 0.55);
             floorC = mix(floorC, slbC, stn * 0.85);
             // ausgefranster Übergang
             float edge = clamp(forF * 1.25 + (wg_noise(q * 0.07) - 0.5) * 0.5, 0.0, 1.0);
             col = mix(col, floorC, edge * 0.92);
-            hb  = mix(hb, dot(ft, vec3(0.333)) * 1.1, edge);
+            // Zweige und Nadeln heben sich ab, Steine ragen heraus
+            // Relief aus einer weicheren Stufe der Textur (kein Flimmern)
+            float fl = tq > 0.5 ? dot(wg_forestTex(q, 2.4), vec3(0.333)) : 0.25;
+            fl *= (1.0 - mossZ * 0.6) * (1.0 - fg * 0.5);
+            hb  = mix(hb, fl * 1.6 + stn * dot(slbC, vec3(0.333)) * 0.8, edge);
+            bumpK = max(bumpK, 1.0 + 1.3 * edge);
         }
     }
 
@@ -198,11 +240,11 @@ void main()
         rockC = mix(rockC, vec3(0.62, 0.58, 0.52), (wg_noise(q * 0.004) - 0.5) * 0.4 + 0.2);       // warme Zonen
         // Felswände mit der gemalten Felstextur (zwei Maßstäbe, nah sichtbar)
         // größer aufgetragen (Fels ~35 m, Bergboden ~22 m je Wiederholung)
-        vec3 rockT = tq > 0.5 ? wg_rockTex(v_worldPos, n, 0.028, fract(wg_noise(q * 0.0005) * 3.0)) : rockC;
+        vec3 rockT = tq > 0.5 ? wg_rockTex(v_worldPos, n, 0.014, fract(wg_noise(q * 0.0005) * 3.0)) : rockC;
         // Detail beim Nahekommen: dieselbe Textur sehr fein darüber
         if (nearW > 0.0 && tq > 1.5)
         {
-            vec3 rockD = wg_rockTex(v_worldPos, n, 0.21, fract(wg_noise(q * 0.0007) * 5.0 + 0.3));
+            vec3 rockD = wg_rockTex(v_worldPos, n, 0.105, fract(wg_noise(q * 0.0007) * 5.0 + 0.3));
             rockT *= mix(vec3_splat(1.0), rockD / max(dot(rockD, vec3(0.333)), 0.05) * 0.55 + 0.45, nearW * 0.7);
         }
         float rockL = dot(rockT, vec3(0.299, 0.587, 0.114));
@@ -213,20 +255,20 @@ void main()
         float bareA  = clamp(bare * (0.65 + 0.7 * patchy), 0.0, 1.0);
         vec3  scree  = mix(vec3(0.57, 0.54, 0.49), vec3(0.69, 0.65, 0.59), small) * (0.94 + 0.12 * mid);
         // Bergboden-Textur (Geröll, Steinplatten, Moos) für kahle Hänge
-        vec3  mtex   = (tq > 0.5 ? wg_groundTex(q, 0.045, 1.0) : vec3(0.515, 0.478, 0.402)) * 1.12;
+        vec3  mtex   = (tq > 0.5 ? wg_groundTex(q, 0.0225, 1.0) : vec3(0.515, 0.478, 0.402)) * 1.12;
         if (nearW > 0.0 && tq > 1.5)
         {
-            vec3 mdet = wg_groundTex(q, 0.33, 1.0);
+            vec3 mdet = wg_groundTex(q, 0.165, 1.0);
             mtex *= mix(vec3_splat(1.0), mdet / max(dot(mdet, vec3(0.333)), 0.05) * 0.5 + 0.5, nearW * 0.7);
         }
         // stellenweise feiner Kies statt Bergboden (weich nach Höhe gemischt)
-        vec3  grav   = tq > 0.5 ? wg_top2(q, 0.11, 1.0) : vec3(0.50, 0.46, 0.40);
+        vec3  grav   = tq > 0.5 ? wg_top2(q, 0.055, 1.0) : vec3(0.50, 0.46, 0.40);
         float gravL  = dot(grav, vec3(0.299, 0.587, 0.114));
         float gravA  = smoothstep(0.0, 0.25, wg_fbm(q * 0.007 + vec2(41.0, 6.0)) - 0.48 + (gravL - 0.45) * 0.4);
         mtex = mix(mtex, grav * 1.05, gravA * 0.9);
         float mtexL  = dot(mtex, vec3(0.299, 0.587, 0.114));
         // Felsplatten: auf flacheren kahlen Stellen und im Fels (von oben gesehen)
-        vec3  slab   = tq > 0.5 ? wg_top2(q, 0.045, 0.0) : vec3(0.55, 0.53, 0.50);
+        vec3  slab   = tq > 0.5 ? wg_top2(q, 0.0225, 0.0) : vec3(0.55, 0.53, 0.50);
         float slabL  = dot(slab, vec3(0.299, 0.587, 0.114));
         float slabF  = 1.0 - smoothstep(0.30, 0.55, slope);
         float slabM  = smoothstep(0.0, 0.2, wg_fbm(q * 0.0055 + vec2(8.0, 29.0)) - 0.45 + (slabL - 0.5) * 0.5);
@@ -254,7 +296,7 @@ void main()
         // Hängen; am Rand ragen zuerst die großen Steine heraus (Höhenmischung)
         if (tq > 0.5)
         {
-            vec3  gt2   = wg_screeTex(q, 0.085);
+            vec3  gt2   = wg_screeTex(q, 0.0425);
             gt2 = wg_macroTint(gt2, mac, macA * 0.6);
             float gl    = dot(gt2, vec3(0.299, 0.587, 0.114));
             float where = max(bareA, smoothstep(0.10, 0.32, slope)) * (1.0 - rockA * 0.6);
@@ -268,6 +310,7 @@ void main()
             hb  = mix(hb, gravL, gR * 0.75);
             col = mix(col, gt2 * (0.92 + 0.16 * big), sA);
             hb  = mix(hb, gl * 1.3, sA);
+            bumpK = max(bumpK, 1.0 + 1.8 * max(sA, gR * 0.8));
         }
         // Fels an steilen Hängen, ausgefranste Grenze
         float rockN = slope + wob2 * 0.12 + (mid - 0.5) * 0.10 + bare * 0.10;
@@ -277,6 +320,7 @@ void main()
         col = mix(col, col * 1.10 + vec3(0.02, 0.03, 0.0), rim * 0.35);
         col = mix(col, rockC, rock);
         hb  = mix(hb, rockL * 1.4, rock);
+        bumpK = max(bumpK, 1.0 + 1.5 * max(max(rock, rockA), max(screeA, slabA)));
         }
         // Fels stellenweise feucht: dunkler und glänzend
         wet = smoothstep(0.35, 0.9, mac.b) * max(rock, rockA) * (1.0 - smoothstep(snow - 200.0, snow, h));
@@ -296,7 +340,7 @@ void main()
     bool  water = wW > 0.5;
 
     // Relief aus den Texturen (nah stark, fern aus → kein Flimmern)
-    if (tq > 0.5) n = wg_bump(n, v_worldPos, hb, (0.28 * nearW + 0.10 * midW) * (1.0 - snowA * 0.8) * min(tq * 0.5, 1.0));
+    if (tq > 0.5) n = wg_bump(n, v_worldPos, hb, (0.28 * nearW + 0.10 * midW) * bumpK * (1.0 - snowA * 0.8) * min(tq * 0.5, 1.0));
 
     // Licht: weich (umhüllend), dazu Himmelslicht von oben und Schatten
     vec3  L     = normalize(-u_lightDir.xyz);

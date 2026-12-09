@@ -14,7 +14,8 @@ namespace wg {
 namespace {
 
 constexpr f32 kPi = 3.14159265358979f;
-constexpr f32 kCell = 12.f;   // Kandidaten-Raster für Bäume (m)
+constexpr f32 kCell = 36.f;   // Kandidaten-Raster für Bäume (m)
+constexpr f32 kTreeScale = 5.f;   // Bäume groß wie in BotW (Figur ~1 m)
 thread_local bool t_leafy = false;   // ganz nahe Stücke: Kronen aus einzelnen Blättern
 
 struct Rng {
@@ -49,20 +50,35 @@ struct Mesh {
 
 // Stamm: verjüngte, leicht gebogene Röhre
 void tube(Mesh& m, glm::vec3 a, glm::vec3 b, f32 r0, f32 r1, int sides, int rings, glm::vec3 bend,
-          const glm::vec3& col, Part part, f32 sway0, f32 sway1) {
+          const glm::vec3& col, Part part, f32 sway0, f32 sway1, f32 knob = 0.f) {
     const u32 b0 = (u32)m.v.size();
     const glm::vec3 axis = glm::normalize(b - a);
     glm::vec3 side = std::abs(axis.y) < 0.95f ? glm::normalize(glm::cross(axis, glm::vec3(0, 1, 0))) : glm::vec3(1, 0, 0);
     const glm::vec3 up2 = glm::cross(side, axis);
     for (int r = 0; r <= rings; ++r) {
         const f32 t = (f32)r / (f32)rings;
-        const glm::vec3 c = a + (b - a) * t + bend * (std::sin(t * kPi) * 1.f);
+        glm::vec3 c = a + (b - a) * t + bend * (std::sin(t * kPi) * 1.f);
         const f32 rad = r0 + (r1 - r0) * t;
+        // Stämme sind nie gerade: leicht krumm, mit Beulen und Knubbeln abgebrochener Äste
+        const f32 ph = a.x * 0.731f + a.z * 1.37f;
+        if (knob > 0.f && r > 0)
+            c += (side * std::sin(t * 5.3f + ph) + up2 * std::cos(t * 4.1f + ph * 1.7f)) * rad * 0.35f * knob;
         for (int s = 0; s <= sides; ++s) {
             const f32 ang = 2.f * kPi * (f32)s / (f32)sides;
             const glm::vec3 n = side * std::cos(ang) + up2 * std::sin(ang);
             const f32 shade = 0.82f + 0.18f * (0.5f + 0.5f * n.x);
-            m.vert(c + n * rad, n, packC(col * shade, part, sway0 + (sway1 - sway0) * t));
+            f32 rr = rad;
+            if (knob > 0.f) {
+                rr *= 1.f + knob * 0.09f * std::sin(ang * 3.f + t * 9.f + ph) * std::sin(t * 13.f + ph * 2.f);
+                for (int k = 0; k < 4; ++k) {   // Knubbel: alte Astansätze
+                    const f32 tk = std::fmod(std::abs(std::sin(ph * (3.1f + k) + k)) * 0.9f + 0.05f, 1.f);
+                    const f32 ak = std::fmod(std::abs(std::cos(ph * (1.7f + k) + k * 2.f)) * 6.2831f, 6.2831f);
+                    f32 da = std::abs(ang - ak); da = std::min(da, 6.2831f - da);
+                    const f32 dt = (t - tk) * glm::length(b - a) / (rad * 2.5f + 0.05f);
+                    rr *= 1.f + knob * 0.45f * std::exp(-dt * dt - da * da * 3.f);
+                }
+            }
+            m.vert(c + n * rr, n, packC(col * shade, part, sway0 + (sway1 - sway0) * t));
         }
     }
     for (int r = 0; r < rings; ++r)
@@ -74,7 +90,7 @@ void tube(Mesh& m, glm::vec3 a, glm::vec3 b, f32 r0, f32 r1, int sides, int ring
 
 // Blatt-Ballen: Ikosaeder (1× unterteilt) mit Beulen; Farbe oben hell, unten dunkel
 void blob(Mesh& m, glm::vec3 c, glm::vec3 r, const glm::vec3& col, Rng& rng, bool fine, Part part, f32 sway,
-          f32 lumpy = 0.18f) {
+          f32 lumpy = 0.18f, f32 core = 0.80f) {
     static std::vector<glm::vec3> ico[3];
     static std::vector<u32> icoI[3];
     if (ico[0].empty()) {
@@ -107,39 +123,34 @@ void blob(Mesh& m, glm::vec3 c, glm::vec3 r, const glm::vec3& col, Rng& rng, boo
     }
     const int lvl = fine ? 2 : 0;
     const u32 b0 = (u32)m.v.size();
+    const bool leavesOnly = fine && t_leafy && (part == PLeaf || part == PBush);   // nah: kein Ballen, nur Blätter
     const f32 ph = rng.f() * 6.f, ph2 = rng.f() * 6.f;
-    for (const auto& d : ico[lvl]) {
+    if (!leavesOnly) for (const auto& d : ico[lvl]) {
         const f32 bump = 1.f + lumpy * std::sin(d.x * 3.1f + ph) * std::sin(d.z * 2.7f + ph2) + lumpy * 0.5f * std::sin(d.y * 4.f + ph);
         const glm::vec3 p = c + d * r * bump;
         const f32 up = 0.5f + 0.5f * d.y;
         const glm::vec3 cc = col * (0.62f + 0.50f * up);
         m.vert(p, glm::normalize(d / r), packC(cc, part, sway));
     }
-    for (u32 i : icoI[lvl]) m.idx.push_back(b0 + i);
+    if (!leavesOnly) for (u32 i : icoI[lvl]) m.idx.push_back(b0 + i);
     // ganz nah: die Krone besteht sichtbar aus einzelnen Blättern (wie gemalt),
-    // der Ballen darunter ist nur noch ein dunkler Kern (Schatten im Inneren)
+    // ohne Ballen: auch das Innere ist mit (dunkleren) Blättern gefüllt
     if (fine && t_leafy && (part == PLeaf || part == PBush)) {
-        for (u32 k = b0; k < (u32)m.v.size(); ++k) {
-            RockVertex& v = m.v[k];
-            const glm::vec3 p0(v.x, v.y, v.z);
-            const glm::vec3 q = c + (p0 - c) * 0.80f;
-            v.x = q.x; v.y = q.y; v.z = q.z;
-            // Farbe abdunkeln (Teil/Wiegen bleiben erhalten)
-            const u32 cc = v.abgr;
-            auto dk = [](u32 ch) { return (u32)std::min(255.f, (f32)ch * 0.62f); };
-            v.abgr = (cc & 0xFF000000u) | dk((cc >> 16) & 0xFF) << 16 | dk((cc >> 8) & 0xFF) << 8 | dk(cc & 0xFF);
-        }
+        (void)core;
         const bool bush = part == PBush;
         const f32 L = bush ? 0.20f : std::clamp(0.30f + 0.05f * r.x, 0.34f, 0.55f);   // halbe Blattlänge
         const f32 surf = 4.f * kPi * (r.x * r.y + r.y * r.z + r.x * r.z) / 3.f;
-        const int n = std::clamp((int)(surf / (0.84f * L * L) * 0.75f), 16, 300);
+        const int n = std::clamp((int)(surf / (0.84f * L * L) * 1.05f), 20, 420);
         for (int k = 0; k < n; ++k) {
             // gleichmäßig auf der Oberfläche, leicht nach oben gewichtet
             f32 dy = rng.f() * 2.f - 1.f;
             dy = dy < 0.f ? dy * 0.85f : dy;
             const f32 a = rng.f() * 6.2831f, rr = std::sqrt(std::max(0.f, 1.f - dy * dy));
             const glm::vec3 d(std::cos(a) * rr, dy, std::sin(a) * rr);
-            const glm::vec3 p = c + d * r * (0.86f + 0.16f * rng.f());
+            // meist außen, ein Teil füllt das Innere (dunkler, liegt im Schatten)
+            const bool inner = rng.f() < 0.3f;
+            const f32 rad = inner ? 0.35f + 0.5f * rng.f() : 0.84f + 0.18f * rng.f();
+            const glm::vec3 p = c + d * r * rad;
             // Blätter hängen schuppenartig nach außen/unten
             glm::vec3 down = glm::vec3(0, -1, 0) - d * (-d.y);
             if (glm::dot(down, down) < 0.04f) down = glm::vec3(std::cos(a + 1.3f), 0.f, std::sin(a + 1.3f));
@@ -147,7 +158,7 @@ void blob(Mesh& m, glm::vec3 c, glm::vec3 r, const glm::vec3& col, Rng& rng, boo
             glm::vec3 t1 = glm::normalize(glm::normalize(down) + (rnd - d * glm::dot(rnd, d)) * 1.4f);
             const glm::vec3 t2 = glm::normalize(glm::cross(d, t1));
             const f32 ll = L * (0.75f + 0.5f * rng.f()), ww = ll * 0.45f;
-            const f32 shade = (0.80f + 0.45f * rng.f()) * (0.80f + 0.30f * (0.5f + 0.5f * d.y));
+            const f32 shade = (0.80f + 0.45f * rng.f()) * (0.80f + 0.30f * (0.5f + 0.5f * d.y)) * (inner ? 0.68f : 1.f);
             const glm::vec3 lc = col * shade * glm::vec3(0.94f + 0.12f * rng.f(), 1.f, 0.88f + 0.18f * rng.f());
             const glm::vec3 nn = glm::normalize(d + glm::vec3(0, 0.35f, 0));
             const u32 v0 = (u32)m.v.size();
@@ -200,10 +211,10 @@ void frond(Mesh& m, glm::vec3 root, glm::vec3 dir, f32 len, f32 droop, f32 wid, 
 }
 
 // Nadelbaum-Etage: Kegel mit gezacktem Rand
-void cone(Mesh& m, glm::vec3 base, f32 r, f32 h, const glm::vec3& col, Rng& rng, int sides, f32 sway) {
+void cone(Mesh& m, glm::vec3 base, f32 r, f32 h, const glm::vec3& col, Rng& rng, int sides, f32 sway, Part part = PLeaf) {
     const u32 b0 = (u32)m.v.size();
     const glm::vec3 tip = base + glm::vec3(0, h, 0);
-    m.vert(tip, { 0, 1, 0 }, packC(col * 1.12f, PLeaf, sway));
+    m.vert(tip, { 0, 1, 0 }, packC(col * 1.12f, part, sway));
     const f32 rot = rng.f() * 6.f;
     for (int s = 0; s <= sides; ++s) {
         const f32 ang = rot + 2.f * kPi * (f32)s / (f32)sides;
@@ -211,12 +222,12 @@ void cone(Mesh& m, glm::vec3 base, f32 r, f32 h, const glm::vec3& col, Rng& rng,
         const glm::vec3 d(std::cos(ang), 0.f, std::sin(ang));
         const glm::vec3 p = base + d * rr + glm::vec3(0, (s & 1) ? 0.12f * h : -0.05f * h, 0);
         const glm::vec3 n = glm::normalize(d * h + glm::vec3(0, r, 0));
-        m.vert(p, n, packC(col * 0.72f, PLeaf, sway));
+        m.vert(p, n, packC(col * 0.72f, part, sway));
     }
     for (int s = 0; s < sides; ++s) m.idx.insert(m.idx.end(), { b0, b0 + 1 + s + 1, b0 + 1 + s });
     // Unterseite (dunkel)
     const u32 c0 = (u32)m.v.size();
-    m.vert(base + glm::vec3(0, 0.1f * h, 0), { 0, -1, 0 }, packC(col * 0.45f, PLeaf, sway));
+    m.vert(base + glm::vec3(0, 0.1f * h, 0), { 0, -1, 0 }, packC(col * 0.45f, part, sway));
     for (int s = 0; s < sides; ++s) m.idx.insert(m.idx.end(), { c0, b0 + 1 + s, b0 + 1 + s + 1 });
 }
 
@@ -306,11 +317,71 @@ f32 forestNoise(f32 x, f32 z) {
          + 0.25f * gradientNoise(x / 40.0, z / 40.0 + 3.0);
 }
 
+// Waldbestände sind meist rein: großflächig entweder Nadel- oder Laubwald
+// (Bestände ~150–500 m), nur an den Grenzen und vereinzelt gemischt.
+f32 standNeedle(f32 x, f32 z, f32 needle) {
+    if (needle <= 0.02f) return 0.f;
+    if (needle >= 0.98f) return 1.f;
+    const f32 n = std::clamp(0.5f + 0.75f * gradientNoise(x / 320.0 - 41.0, z / 320.0 + 17.0)
+                                  + 0.2f * gradientNoise(x / 90.0 + 5.0, z / 90.0 - 3.0), 0.f, 1.f);
+    return sstep(n - 0.06f, n + 0.06f, needle);
+}
+// Birkenhaine innerhalb der Laubwälder
+f32 birchStand(f32 x, f32 z) {
+    return sstep(0.25f, 0.45f, gradientNoise(x / 180.0 + 77.0, z / 180.0 - 29.0));
+}
+
+// kurze Aststümpfe am Stamm (abgebrochen, schräg nach oben)
+void stubs(Mesh& m, glm::vec3 base, glm::vec3 top, f32 r, int n, const glm::vec3& col, Part part, Rng& rng) {
+    for (int k = 0; k < n; ++k) {
+        const f32 t = 0.25f + 0.6f * rng.f();
+        const glm::vec3 p = base + (top - base) * t;
+        const f32 a = rng.f() * 6.2831f;
+        const glm::vec3 d = glm::normalize(glm::vec3(std::cos(a), 0.25f + 0.5f * rng.f(), std::sin(a)));
+        const f32 len = r * (2.0f + 3.5f * rng.f()) + 0.15f;
+        const f32 rr = r * (0.22f + 0.15f * rng.f());
+        tube(m, p - d * r * 0.5f, p + d * len, rr, rr * 0.55f, 5, 1, { 0, -0.03f, 0 }, col * 0.92f, part, 0.f, 0.05f);
+    }
+}
+
+// Ast mit Verzweigungen (krumm, verjüngt); Spitzen werden gesammelt
+void limb(Mesh& m, glm::vec3 p, glm::vec3 dir, f32 len, f32 r, int depth, const glm::vec3& col, Part part, Rng& rng,
+          f32 sway, std::vector<glm::vec3>* tips, bool twisted) {
+    const glm::vec3 bend = glm::vec3(rng.f() - 0.5f, (rng.f() - 0.6f) * 0.6f, rng.f() - 0.5f) * len * (twisted ? 0.35f : 0.18f);
+    const glm::vec3 e = p + dir * len;
+    tube(m, p, e, r, r * (depth == 0 ? 0.25f : 0.62f), 5, 3, bend, col, part, sway, sway + 0.25f, twisted ? 0.9f : 0.5f);
+    const glm::vec3 eb = e;   // Ende (Biegung ist an den Enden 0)
+    if (depth == 0) { if (tips) tips->push_back(eb); return; }
+    const int n = 2 + (int)(rng.f() * (twisted ? 2.2f : 1.8f));
+    for (int k = 0; k < n; ++k) {
+        glm::vec3 nd = dir + glm::vec3(rng.f() - 0.5f, (rng.f() - 0.2f) * 0.7f, rng.f() - 0.5f) * (twisted ? 1.6f : 1.1f);
+        nd = glm::normalize(nd + glm::vec3(0, twisted ? 0.15f : 0.3f, 0));
+        limb(m, eb, nd, len * (0.55f + 0.2f * rng.f()), r * 0.6f, depth - 1, col, part, rng, sway + 0.25f, tips, twisted);
+    }
+}
+
+// Stammfuß: leicht verbreitert, ein paar Wurzelansätze laufen schräg in den Boden
+void roots(Mesh& m, glm::vec3 base, f32 r, const glm::vec3& col, Part part, Rng& rng) {
+    // Fuß-Verbreiterung (geht weich in den Stamm über)
+    tube(m, base - glm::vec3(0, 0.35f, 0), base + glm::vec3(0, r * 2.0f + 0.1f, 0), r * 1.35f, r * 0.98f, 8, 2,
+         { 0, 0, 0 }, col * 0.95f, part, 0.f, 0.f);
+    const int n = 4 + (int)(rng.f() * 3.f);
+    const f32 a0 = rng.f() * 6.2831f;
+    for (int k = 0; k < n; ++k) {
+        const f32 a = a0 + 6.2831f * ((f32)k + 0.35f * (rng.f() - 0.5f)) / (f32)n;
+        const glm::vec3 d(std::cos(a), 0.f, std::sin(a));
+        const f32 len = r * (0.8f + 0.9f * rng.f()) + 0.05f;
+        const glm::vec3 p0 = base + d * r * 0.5f + glm::vec3(0, r * (1.3f + 0.8f * rng.f()), 0);
+        const glm::vec3 p1 = base + d * (r + len) - glm::vec3(0, 0.08f + 0.05f * rng.f(), 0);   // taucht in den Boden
+        tube(m, p0, p1, r * (0.45f + 0.12f * rng.f()), r * 0.14f, 6, 3, glm::vec3(0, r * 0.25f, 0), col * 0.9f, part, 0.f, 0.f);
+    }
+}
+
 } // namespace
 
 f32 forestFloorAt(const WorldData& world, f64 lat, f64 lon, f32 x, f32 z, f32* needle) {
     const Spot sp = spotAt(world, lat, lon);
-    if (needle) *needle = sp.needle;
+    if (needle) *needle = standNeedle(x, z, sp.needle);
     if (sp.cover < 0.05f) return 0.f;
     const f32 cover = std::clamp(sp.cover * 1.35f - (1.f - forestNoise(x, z)) * 0.55f, 0.f, 1.f);
     return sstep(0.25f, 0.6f, cover);
@@ -369,7 +440,7 @@ TreeField::Chunk TreeField::build(i32 cx, i32 cz, bool far, bool leafy, WorldDat
                 const f32 cover = std::clamp(sp.cover * 1.35f - (1.f - forestN) * 0.55f, 0.f, 1.f);
                 const f32 grove = sstep(0.62f, 0.85f, forestN) * sp.lone * 6.f;     // Haine
                 f32 p = (cover * 0.95f + sp.lone + grove * 0.3f) * density * (slot ? 0.55f : 1.f);
-                const bool isBush = !slot && rng.f() < sp.bush * 3.f * density && pick > p;
+                const bool isBush = !slot && rng.f() < std::min(0.9f, sp.bush * 18.f * density) && pick > p;
                 if (pick > p && !isBush) continue;
                 if (far && isBush) continue;   // Sträucher nur nah
                 const f32 y = groundAt(x, z);
@@ -381,6 +452,7 @@ TreeField::Chunk TreeField::build(i32 cx, i32 cz, bool far, bool leafy, WorldDat
                 if (std::sqrt(sx * sx + sz * sz) * 0.25f > 0.9f) continue; // nicht an Felswänden
                 if (meadowBareAt(x, z) > 0.5f) continue;                   // nicht auf kahlen Flächen
                 m.base = { x, y, z };
+                const size_t vStart = m.v.size(), tStart = ch.trunks.size();
                 const f32 nearTop = sstep(tree - 500.f, tree, hm);         // zur Baumgrenze: Nadelbäume, kleiner
                 const f32 needle = std::clamp(sp.needle + nearTop, 0.f, 1.f);
                 const f32 sc = (0.75f + 0.5f * rng.f()) * (1.f - 0.4f * nearTop);
@@ -398,6 +470,16 @@ TreeField::Chunk TreeField::build(i32 cx, i32 cz, bool far, bool leafy, WorldDat
                     }
                     continue;
                 }
+                if (!far && !sp.savanna && cover > 0.25f && rng.f() < 0.035f) {
+                    // alter Baumstumpf mit Wurzelansätzen, bemoost
+                    const f32 sr = (0.32f + 0.22f * rng.f()) * 2.6f, sh = (0.45f + 0.6f * rng.f()) * 1.8f;
+                    const glm::vec3 bc(0.40f, 0.36f, 0.27f);
+                    roots(m, { x, y, z }, sr, bc, PTrunk, rng);
+                    tube(m, { x, y - 0.3f, z }, { x, y + sh, z }, sr * 1.05f, sr * 0.95f, 9, 2, { 0, 0, 0 }, bc, PTrunk, 0.f, 0.f);
+                    cone(m, { x, y + sh - 0.02f, z }, sr * 0.97f, 0.06f, glm::vec3(0.72f, 0.60f, 0.42f) * 0.8f, rng, 12, 0.f, PTrunk);
+                    ch.trunks.push_back({ x, z, sr + 0.05f });
+                    continue;
+                }
                 if (!far && !sp.savanna && rng.f() < 0.07f) {
                     // junges Bäumchen (wie frisch gepflanzt): dünner Stamm, ein paar kleine Blattbüschel
                     const f32 H = 1.4f + 1.3f * rng.f();
@@ -413,40 +495,48 @@ TreeField::Chunk TreeField::build(i32 cx, i32 cz, bool far, bool leafy, WorldDat
                     }
                     continue;
                 }
-                if (rng.f() < needle) {
-                    // Nadelbaum: schlicht, gestufte Kegel
-                    const f32 H = (9.f + 9.f * rng.f()) * sc, R = H * (0.20f + 0.06f * rng.f());
-                    const glm::vec3 green = glm::vec3(0.22f, 0.45f, 0.27f) * tint;
-                    tube(m, { x, y - 0.3f, z }, { x, y + H * 0.35f, z }, 0.18f * sc + 0.1f, 0.12f * sc, far ? 4 : 6, 1,
-                         { 0, 0, 0 }, { 0.36f, 0.25f, 0.18f }, PTrunk, 0.f, 0.f);
+                const f32 stand = std::clamp(standNeedle(x, z, sp.needle) + nearTop, 0.f, 1.f);
+                if (rng.f() < stand * 0.96f + (1.f - stand) * 0.03f * needle) {
+                    // Nadelbaum (wie in BotW): hoher, kahler, leicht krummer Stamm; schmale Krone
+                    // aus vielen flachen, unregelmäßigen Zweiglagen mit Lücken dazwischen
+                    const f32 H = (13.f + 11.f * rng.f()) * sc, R = H * (0.16f + 0.05f * rng.f());
+                    const glm::vec3 green = glm::vec3(0.25f, 0.45f, 0.28f) * tint;
+                    const glm::vec3 bark(0.44f, 0.28f, 0.19f);
+                    const f32 trR = 0.16f * sc + 0.12f;
+                    const f32 crown0 = 0.38f + 0.14f * rng.f();   // ab hier Zweige
+                    tube(m, { x, y - 0.3f, z }, { x, y + H * 0.97f, z }, trR, trR * 0.25f, far ? 4 : 8, far ? 1 : 12,
+                         { 0, 0, 0 }, bark, PTrunk, 0.f, 0.5f, far ? 0.f : 1.f);
+                    if (!far) roots(m, { x, y, z }, trR, bark, PTrunk, rng);
+                    if (!far) stubs(m, { x, y + 1.f, z }, { x, y + H * crown0, z }, trR * 0.8f, 2 + (int)(rng.f() * 4.f), bark, PTrunk, rng);
                     if (far) {
-                        for (int t = 0; t < 2; ++t) {
-                            const f32 f = (f32)t / 2.f;
-                            cone(m, { x, y + H * (0.18f + 0.62f * f), z }, R * (1.f - 0.72f * f), H * (0.42f - 0.1f * f),
+                        for (int t = 0; t < 3; ++t) {
+                            const f32 f = (f32)t / 3.f;
+                            const f32 yb = y + H * (crown0 + (1.f - crown0) * f * 0.95f);
+                            cone(m, { x, yb, z }, R * (1.f - 0.75f * f), H * (1.f - crown0) * 0.38f,
                                  green * (0.85f + 0.3f * f), rng, 8, 0.25f + 0.6f * f);
                         }
                     } else {
-                        // gestufte Lagen aus hängenden Zweigen: unten dunkel, oben hell
-                        const int tiers = 5 + (int)(rng.f() * 3.f);
+                        const int tiers = 7 + (int)(rng.f() * 4.f);
                         for (int t = 0; t < tiers; ++t) {
                             const f32 f = (f32)t / (f32)(tiers - 1);
-                            const f32 yT = y + H * (0.30f + 0.62f * f);
-                            const f32 Rt = R * (1.12f - 0.82f * f), ht = H * (0.20f - 0.06f * f);
-                            const glm::vec3 gc = green * (0.72f + 0.55f * f);
-                            // dunkler Kern, damit man nicht hindurchsieht
-                            cone(m, { x, yT - ht * 0.85f, z }, Rt * 0.55f, ht * 1.1f, gc * 0.55f, rng, 7, 0.25f + 0.6f * f);
-                            const int nf = std::clamp((int)(Rt * 3.2f), 7, 14);
+                            const f32 yT = y + H * (crown0 + (0.94f - crown0) * f) + (rng.f() - 0.5f) * 0.4f;
+                            // Lagen unten breit, oben schmal; nicht jede Lage gleich groß
+                            const f32 Rt = R * (1.05f - 0.85f * f) * (0.8f + 0.4f * rng.f()), ht = Rt * 0.30f;
+                            const glm::vec3 gc = green * (0.80f + 0.45f * f);
+                            const int nf = 4 + (int)(rng.f() * 3.f) + (int)(Rt * 1.2f);
                             const f32 a0 = rng.f() * 6.2831f;
                             for (int k = 0; k < nf; ++k) {
-                                const f32 a = a0 + 6.2831f * ((f32)k + 0.3f * (rng.f() - 0.5f)) / (f32)nf;
-                                const glm::vec3 dir(std::cos(a), 0.f, std::sin(a));
-                                const f32 len = Rt * (0.85f + 0.25f * rng.f());
-                                frond(m, glm::vec3(x, yT + ht * 0.15f, z) + dir * 0.1f, dir, len, ht * (0.65f + 0.3f * rng.f()),
-                                      len * (0.44f + 0.10f * rng.f()), gc * (0.92f + 0.16f * rng.f()), 0.25f + 0.6f * f, rng);
+                                if (rng.f() < 0.18f) continue;   // Lücken: Zweige fehlen hier und da
+                                const f32 a = a0 + 6.2831f * ((f32)k + 0.45f * (rng.f() - 0.5f)) / (f32)nf;
+                                const glm::vec3 dir(std::cos(a), (rng.f() - 0.3f) * 0.15f, std::sin(a));
+                                const f32 len = Rt * (0.7f + 0.5f * rng.f());
+                                frond(m, glm::vec3(x, yT, z) + glm::normalize(dir) * trR * 0.5f, glm::normalize(dir), len,
+                                      ht * (0.5f + 0.5f * rng.f()), len * (0.55f + 0.15f * rng.f()),
+                                      gc * (0.9f + 0.2f * rng.f()), 0.3f + 0.6f * f, rng);
                             }
                         }
                         // Spitze
-                        cone(m, { x, y + H * 0.90f, z }, R * 0.16f, H * 0.16f, green * 1.25f, rng, 7, 0.9f);
+                        cone(m, { x, y + H * 0.93f, z }, R * 0.14f, H * 0.12f, green * 1.2f, rng, 7, 0.9f);
                     }
                     ch.trunks.push_back({ x, z, 0.25f * sc + 0.1f });
                 } else if (sp.savanna) {
@@ -463,14 +553,15 @@ TreeField::Chunk TreeField::build(i32 cx, i32 cz, bool far, bool leafy, WorldDat
                 } else {
                     // Laubbaum: dick (rund), dünn (hoch), Birke
                     const f32 kind = rng.f();
-                    const bool birch = !sp.tropical && kind < (std::abs(lat) > 45.0 ? 0.28f : 0.08f);
+                    const bool birch = !sp.tropical && kind < (std::abs(lat) > 45.0 ? 0.04f + 0.85f * birchStand(x, z) : 0.04f);
                     const bool thin = !birch && kind < 0.55f;
                     const f32 H = (birch ? 10.f : thin ? 11.f : 7.f) * sc * (1.f + 0.3f * rng.f()) * (sp.tropical ? 1.3f : 1.f);
                     const f32 tr = (birch ? 0.16f : thin ? 0.2f : 0.42f) * sc + 0.06f;
                     const glm::vec3 lean((rng.f() - 0.5f) * 0.8f, 0.f, (rng.f() - 0.5f) * 0.8f);
                     const glm::vec3 top = glm::vec3(x, y + H * (thin || birch ? 0.75f : 0.55f), z) + lean;
-                    tube(m, { x, y - 0.4f, z }, top, tr, tr * 0.55f, far ? 4 : 7, far ? 1 : 3, lean * 0.4f,
-                         birch ? glm::vec3(0.86f, 0.84f, 0.78f) : glm::vec3(0.38f, 0.35f, 0.31f), birch ? PBirch : PTrunk, 0.f, 0.15f);
+                    tube(m, { x, y - 0.4f, z }, top, tr, tr * 0.55f, far ? 4 : 8, far ? 1 : 9, lean * 0.4f,
+                         birch ? glm::vec3(0.86f, 0.84f, 0.78f) : glm::vec3(0.38f, 0.35f, 0.31f), birch ? PBirch : PTrunk, 0.f, 0.15f,
+                         far ? 0.f : 0.8f);
                     glm::vec3 leaf = sp.tropical ? glm::vec3(0.16f, 0.38f, 0.16f) : birch ? glm::vec3(0.46f, 0.62f, 0.24f)
                                                                                          : glm::vec3(0.30f, 0.52f, 0.20f);
                     leaf *= tint;
@@ -485,19 +576,52 @@ TreeField::Chunk TreeField::build(i32 cx, i32 cz, bool far, bool leafy, WorldDat
                                  birch ? glm::vec3(0.8f, 0.78f, 0.72f) : glm::vec3(0.36f, 0.33f, 0.29f), birch ? PBirch : PTrunk, 0.1f, 0.4f);
                         }
                     }
-                    // Krone aus weichen Ballen
+                    if (!far) roots(m, { x, y, z }, tr, birch ? glm::vec3(0.82f, 0.80f, 0.74f) : glm::vec3(0.38f, 0.35f, 0.31f),
+                                    birch ? PBirch : PTrunk, rng);
+                    if (!far && rng.f() < 0.75f)
+                        stubs(m, { x, y, z }, glm::vec3(x, y, z) + (top - glm::vec3(x, y, z)) * 0.8f, tr * 0.8f, 1 + (int)(rng.f() * 3.f),
+                              birch ? glm::vec3(0.8f, 0.78f, 0.72f) : glm::vec3(0.36f, 0.33f, 0.29f), birch ? PBirch : PTrunk, rng);
+                    // Belaubung wechselt: meist voll, manche licht (Äste sichtbar, Blattbüschel
+                    // an den Zweigenden), einzelne ganz kahl und knorrig (abgestorben)
+                    const f32 fk = rng.f();
+                    const bool dead = !sp.tropical && fk < 0.07f;
+                    const bool sparse = !dead && fk < 0.36f;
                     const f32 cr = (thin || birch ? 2.2f : 3.6f) * sc * (sp.tropical ? 1.2f : 1.f);
-                    const int nb = far ? 2 : (thin || birch ? 4 : 6) + (int)(rng.f() * 2.f);
-                    for (int k = 0; k < nb; ++k) {
-                        const f32 a = rng.f() * 6.28f, d = (k == 0 ? 0.f : 0.55f + 0.35f * rng.f()) * cr;
-                        const f32 up = (k == 0 ? 0.5f : (rng.f() - 0.35f)) * cr;
-                        const f32 rs = (k == 0 ? 1.f : 0.65f + 0.3f * rng.f()) * cr * (far ? 1.25f : 1.f);
-                        blob(m, top + glm::vec3(std::cos(a) * d, up + cr * 0.4f, std::sin(a) * d),
-                             glm::vec3(rs, rs * (thin || birch ? 1.15f : 0.85f), rs), leaf * (0.9f + 0.2f * rng.f()), rng, !far,
-                             PLeaf, 0.7f);
+                    const glm::vec3 barkC = birch ? glm::vec3(0.8f, 0.78f, 0.72f) : glm::vec3(0.36f, 0.33f, 0.29f);
+                    if (dead || sparse) {
+                        std::vector<glm::vec3> tips;
+                        const int nl = 3 + (int)(rng.f() * 2.f);
+                        for (int k = 0; k < nl; ++k) {
+                            const f32 a = rng.f() * 6.28f;
+                            const glm::vec3 d = glm::normalize(glm::vec3(std::cos(a), 0.8f + 0.6f * rng.f(), std::sin(a)));
+                            limb(m, top - glm::vec3(0, 0.3f, 0), d, cr * (dead ? 0.85f : 0.7f), tr * 0.55f, far ? 0 : (dead ? 2 : 1),
+                                 dead ? glm::vec3(0.46f, 0.43f, 0.39f) : barkC, birch ? PBirch : PTrunk, rng, 0.15f, &tips, dead);
+                        }
+                        if (sparse)
+                            for (const glm::vec3& t : tips) {
+                                const f32 rs = cr * (0.32f + 0.18f * rng.f()) * (far ? 1.4f : 1.f);
+                                blob(m, t + glm::vec3(0, rs * 0.3f, 0), glm::vec3(rs, rs * 0.75f, rs), leaf * (0.9f + 0.25f * rng.f()),
+                                     rng, !far, PLeaf, 0.7f, 0.18f, 0.35f);
+                            }
+                    } else {
+                        const int nb = far ? 2 : (thin || birch ? 4 : 6) + (int)(rng.f() * 2.f);
+                        for (int k = 0; k < nb; ++k) {
+                            const f32 a = rng.f() * 6.28f, d = (k == 0 ? 0.f : 0.55f + 0.35f * rng.f()) * cr;
+                            const f32 up = (k == 0 ? 0.5f : (rng.f() - 0.35f)) * cr;
+                            const f32 rs = (k == 0 ? 1.f : 0.65f + 0.3f * rng.f()) * cr * (far ? 1.25f : 1.f);
+                            blob(m, top + glm::vec3(std::cos(a) * d, up + cr * 0.4f, std::sin(a) * d),
+                                 glm::vec3(rs, rs * (thin || birch ? 1.15f : 0.85f), rs), leaf * (0.9f + 0.2f * rng.f()), rng, !far,
+                                 PLeaf, 0.7f);
+                        }
                     }
                     ch.trunks.push_back({ x, z, tr + 0.1f });
                 }
+                // große Bäume: ganzes Modell um den Fußpunkt vergrößern (Blätter wachsen mit)
+                for (size_t i = vStart; i < m.v.size(); ++i) {
+                    RockVertex& v = m.v[i];
+                    v.x = x + (v.x - x) * kTreeScale; v.y = y + (v.y - y) * kTreeScale; v.z = z + (v.z - z) * kTreeScale;
+                }
+                for (size_t i = tStart; i < ch.trunks.size(); ++i) ch.trunks[i].r *= kTreeScale;
             }
         }
 
@@ -517,8 +641,9 @@ TreeField::Chunk TreeField::build(i32 cx, i32 cz, bool far, bool leafy, WorldDat
                 const bool spire = rng.f() < 0.35f;
                 const f32 r = spire ? 14.f + 12.f * rng.f() : 45.f + 70.f * rng.f();
                 const f32 hgt = spire ? 40.f + 50.f * rng.f() : 30.f + 60.f * rng.f();
-                butte(m, { x, y, z }, r, hgt, rng, !far);
-                ch.trunks.push_back({ x, z, r * 0.95f });
+                if (far) butte(m, { x, y, z }, r, hgt, rng, true);   // sichtbar nur in der fernen Stufe (keine Überblendung)
+                else { m.base = { x, y, z }; (void)hgt; }
+                ch.trunks.push_back({ x, z, r * 0.95f });           // fest: nahe Stufe
             }
     }
 
@@ -577,6 +702,7 @@ void TreeField::draw(bgfx::ViewId view, bgfx::ProgramHandle program, bool far, b
         bgfx::setState(BGFX_STATE_WRITE_RGB | BGFX_STATE_WRITE_A | BGFX_STATE_WRITE_Z
                        | BGFX_STATE_DEPTH_TEST_LESS | BGFX_STATE_MSAA | BGFX_STATE_CULL_CW);
         bindShadowMap();
+        bindCanyon();
         bgfx::submit(view, program);
     }
 }
@@ -594,8 +720,8 @@ void TreeField::drawShadow(bgfx::ViewId view, bgfx::ProgramHandle program, const
 
 bool TreeField::blocked(f32 x, f32 z, f32 pad, glm::vec2* push) const {
     const i32 cx = (i32)std::floor(x / kNearChunk), cz = (i32)std::floor(z / kNearChunk);
-    for (i32 dz = -3; dz <= 3; ++dz)
-        for (i32 dx = -3; dx <= 3; ++dx) {
+    for (i32 dz = -1; dz <= 1; ++dz)
+        for (i32 dx = -1; dx <= 1; ++dx) {
             auto it = m_near.find(key(cx + dx, cz + dz));
             if (it == m_near.end()) continue;
             for (const Trunk& t : it->second.trunks) {

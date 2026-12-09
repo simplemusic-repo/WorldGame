@@ -310,6 +310,9 @@ int main(int /*argc*/, char** /*argv*/) {
     auto s_forestTex = bgfx::createUniform("s_forestTex", bgfx::UniformType::Sampler);
     bgfx::TextureHandle forestTex = wg::loadTextureMipmapped(assets + "/textures/forest_floor.jpg");
     wg::setForestFloorTexture(s_forestTex, forestTex);
+    auto s_canyonTex = bgfx::createUniform("s_canyonTex", bgfx::UniformType::Sampler);
+    bgfx::TextureHandle canyonTex = wg::loadTextureMipmapped(assets + "/textures/canyon.jpg");
+    wg::setCanyonTexture(s_canyonTex, canyonTex);
     auto s_waterTex = bgfx::createUniform("s_waterTex", bgfx::UniformType::Sampler);
     bgfx::TextureHandle waterTex = wg::loadTextureMipmapped(assets + "/textures/water.jpg");
     wg::setWaterTexture(s_waterTex, waterTex);

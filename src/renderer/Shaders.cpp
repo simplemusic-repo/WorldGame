@@ -92,6 +92,12 @@ void setForestFloorTexture(bgfx::UniformHandle sampler, bgfx::TextureHandle tex)
 void bindForestFloor() {
     if (bgfx::isValid(g_forestSampler) && bgfx::isValid(g_forestTex)) bgfx::setTexture(12, g_forestSampler, g_forestTex);
 }
+bgfx::UniformHandle g_canyonSampler = BGFX_INVALID_HANDLE;
+bgfx::TextureHandle g_canyonTex = BGFX_INVALID_HANDLE;
+void setCanyonTexture(bgfx::UniformHandle sampler, bgfx::TextureHandle tex) { g_canyonSampler = sampler; g_canyonTex = tex; }
+void bindCanyon() {
+    if (bgfx::isValid(g_canyonSampler) && bgfx::isValid(g_canyonTex)) bgfx::setTexture(6, g_canyonSampler, g_canyonTex);
+}
 void bindShadowMap() {
     bindWaterTexture();
     if (g_stageInit)

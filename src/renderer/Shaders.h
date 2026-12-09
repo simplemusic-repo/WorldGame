@@ -26,6 +26,9 @@ void setMacroTexture(bgfx::UniformHandle sampler, bgfx::TextureHandle tex);
 void setScreeTexture(bgfx::UniformHandle sampler, bgfx::TextureHandle tex);
 // weitere Textur auf einer festen Stufe (Berge: 9 = Felsplatten, 10 = Kies), mit bindShadowMap() gebunden
 // Waldboden (Nadelstreu) auf Stufe 12 – nur für das feine Bodennetz (dort keine Rinde)
+// Sandstein der Tafelberge auf Stufe 6 – nur für Bäume/Tafelberge
+void setCanyonTexture(bgfx::UniformHandle sampler, bgfx::TextureHandle tex);
+void bindCanyon();
 void setForestFloorTexture(bgfx::UniformHandle sampler, bgfx::TextureHandle tex);
 void bindForestFloor();
 void setStageTexture(uint8_t stage, bgfx::UniformHandle sampler, bgfx::TextureHandle tex);

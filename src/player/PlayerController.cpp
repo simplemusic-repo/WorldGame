@@ -42,7 +42,7 @@ void PlayerController::update(Window& win, f32 dt, WorldData& world, const World
     win.mouseRelMotion(mdx, mdy);
     if (lmb || rmb) {
         m_camYaw   -= (f32)mdx * mouseSens;
-        m_camPitch  = std::clamp(m_camPitch + (f32)mdy * mouseSens, -0.25f, 1.45f);
+        m_camPitch  = std::clamp(m_camPitch + (f32)mdy * mouseSens, -0.95f, 1.45f);
     }
     if (rmb) m_heading = m_camYaw;   // Figur schaut dahin, wohin die Kamera schaut
 
@@ -168,9 +168,15 @@ void PlayerController::applyCamera(Camera& cam, WorldData& world, const WorldOri
     // Test (WG_CAMSIDE=1): Kamera seitlich, um Animationen zu prüfen
     static const f32 side = std::getenv("WG_CAMSIDE") ? 1.5708f : 0.f;
     const f32 yaw = m_camYaw + side;
-    const glm::vec3 look(std::sin(yaw) * std::cos(m_camPitch),
-                         -std::sin(m_camPitch),
-                         std::cos(yaw) * std::cos(m_camPitch));
+    // weiter nach oben schauen: die Kamera bleibt dann unten hinter der Figur
+    // und neigt nur den Blick (hohe Bäume und Berge ganz ansehen)
+    const f32 posPitch = std::max(m_camPitch, -0.25f);
+    const glm::vec3 look(std::sin(yaw) * std::cos(posPitch),
+                         -std::sin(posPitch),
+                         std::cos(yaw) * std::cos(posPitch));
+    const glm::vec3 lookView(std::sin(yaw) * std::cos(m_camPitch),
+                             -std::sin(m_camPitch),
+                             std::cos(yaw) * std::cos(m_camPitch));
     // Kamera nie durch den Berg: entlang der Sichtlinie prüfen und bei
     // Bedarf näher an die Figur heranrücken
     f32 dist = m_camDist;
@@ -184,7 +190,7 @@ void PlayerController::applyCamera(Camera& cam, WorldData& world, const WorldOri
     }
     glm::vec3 eye = target - look * dist;
     eye.y = std::max(eye.y, groundY(world, origin, eye, ground) + 0.3f);   // nicht in den Boden
-    cam.lookAt(eye, target);
+    cam.lookAt(eye, m_camPitch < posPitch ? eye + lookView * std::max(dist, 1.f) : target);
 }
 
 glm::mat4 PlayerController::worldMatrix() const {
