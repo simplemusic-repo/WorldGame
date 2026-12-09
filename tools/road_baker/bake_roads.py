@@ -7,14 +7,14 @@ Inhalt (weltweit, eine Datei roads.bin):
   Ortsstraßen, Zufahrten und Feldwege erzeugt das Spiel selbst (spart ~90 % der Daten).
 
 Dateiformat roads.bin:
-  "WGRD" u32 version=2 | u32 tileCount | f32 tileDeg (1°) | index[tileCount] (i32 tx, i32 ty, u64 offset, u32 size)
+  "WGRD" u32 version=2 | u32 tileCount | f32 tileDeg (1°) | f32 unitsPerDeg | index[tileCount] (i32 tx, i32 ty, u64 offset, u32 size)
   Kacheln zstd-gepackt (einzeln ladbar). Eine Kachel (entpackt):
     varint gruppen
     je Gruppe: u8 typ (Bits 0-4 Klasse, Bit 5 Brücke, Bit 6 Tunnel, Bit 7 Auffahrt)
                varint linien, je Linie varint punkte
     danach zwei Ströme über alle Gruppen: alle x-Werte, dann alle y-Werte, je Punkt als Zickzack-Varint
     in Einheiten von 1e-5°. Erster Punkt einer Linie: Differenz zum letzten Punkt der vorigen Linie
-    (ganz am Anfang zur Kachelecke). Weitere Punkte: Abweichung von der Vorhersage
+    (ganz am Anfang zur Kachelecke); Einheit steht in roads_info.json (Standard 2e-5°). Weitere Punkte: Abweichung von der Vorhersage
     „gleiche Schrittweite wie zuvor“ (gerade Strecken kosten fast nichts).
 
 Klassen (Straße und Schiene sind getrennte Netze – ein Zug fährt nie auf der Autobahn):
@@ -35,8 +35,8 @@ RAIL = {"standard_gauge": 16, "narrow_gauge": 17, "light_rail": 18, "tram": 19,
 NAMES = {0: "Autobahn", 1: "Schnellstrasse", 2: "Bundesstrasse", 3: "Landstrasse", 4: "Kreisstrasse",
          16: "Eisenbahn", 17: "Schmalspur", 18: "Stadtbahn", 19: "Strassenbahn", 20: "U-Bahn", 21: "sonst. Bahn"}
 TILE = 1.0          # Kachelgröße in Grad
-TOL_M = 3.0         # Vereinfachung in Metern (in der Blockwelt nicht sichtbar)
-Q = 1e5             # 1e-5° je Einheit (≈ 1,1 m)
+TOL_M = float(os.environ.get("WG_TOL", "5.0"))   # Vereinfachung in Metern (in der Blockwelt nicht sichtbar)
+Q = float(os.environ.get("WG_Q", "5e4"))          # Einheiten je Grad (5e4 → 2e-5° ≈ 2,2 m)
 
 
 def latest_release():
@@ -275,7 +275,7 @@ def do_merge(d, out, rel):
             raw += r
             p += n
     tiles.sort(key=lambda r: (r[1], r[0]))
-    head = b"WGRD" + struct.pack("<IIf", 2, len(tiles), TILE)
+    head = b"WGRD" + struct.pack("<IIff", 2, len(tiles), TILE, Q)
     off = len(head) + 20 * len(tiles)
     with open(f"{out}/roads.bin", "wb") as f:
         f.write(head)
@@ -285,7 +285,7 @@ def do_merge(d, out, rel):
         for _, _, blob in tiles:
             f.write(blob)
     with open(f"{out}/roads_info.json", "w") as f:
-        json.dump({"overture": rel, "tileDeg": TILE, "toleranceM": TOL_M, "tiles": len(tiles), "bytes": off,
+        json.dump({"overture": rel, "tileDeg": TILE, "unitsPerDeg": Q, "toleranceM": TOL_M, "tiles": len(tiles), "bytes": off,
                    "attribution": "© OpenStreetMap-Mitwirkende (ODbL), Overture Maps Foundation"}, f, indent=1)
     print(f"roads.bin: {len(tiles)} Kacheln, roh {raw / 1e6:.1f} MB, Datei {off / 1e6:.1f} MB")
 

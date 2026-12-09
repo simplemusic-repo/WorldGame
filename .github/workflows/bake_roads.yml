@@ -33,7 +33,11 @@ jobs:
         run: |
           ARGS=""
           for r in ${{ inputs.regions }}; do ARGS="$ARGS --measure $r"; done
-          python tools/road_baker/bake_roads.py --out out $ARGS
+          for v in "3 1e5" "5 5e4" "8 5e4"; do
+            set -- $v
+            echo "### Toleranz $1 m, Einheiten je Grad $2"
+            WG_TOL=$1 WG_Q=$2 python tools/road_baker/bake_roads.py --out out $ARGS
+          done
 
   band:
     if: inputs.mode == 'world'
