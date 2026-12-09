@@ -959,6 +959,9 @@ VoxelWorld::Built VoxelWorld::build(const Job& job) const {
                             c.sub = BGravel; c.subN = 2;
                             c.wtop = INT_MIN;
                             if (halfStep && !rail) c.slab = mat == BAsphaltCracked ? BAsphaltCrackedSlab : BAsphaltSlab;
+                            // Autobahn: Leitplanke auf dem Mittelstreifen und am Rand (nicht in Kreuzungen/Auffahrten)
+                            if (L == 0 && cls == RMotorway && !(bt & kRoadLink) && !crossing
+                                && (std::abs(blat) < 0.5f || bd > inner - 0.6f)) c.rail = BGuardRail;
                         }
                         if (rail && L == 0 && bd <= 0.7f && roadClass(bt) != RTram) {
                             // Kachel nach Richtung: gerade (N-S / O-W) oder schräg (beide Diagonalen)

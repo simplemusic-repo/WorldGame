@@ -35,6 +35,7 @@ enum Block : u8 {
     BFenceLattice, BFenceRail,
     // Halbblöcke für sanfte Steigungen der Fahrbahn
     BAsphaltSlab, BAsphaltCrackedSlab,
+    BGuardRail,   // Leitplanke (Autobahn)
     BCount
 };
 
@@ -45,6 +46,7 @@ enum Layer : u8 {
     LPlanks, LPlaster, LStoneBrick, LRoofRed, LRoofSlate, LWindow, LDoorBottom, LDoorTop, LNeedles, LCanyon, LAsphalt, LSteel,
     // Kacheln aus den Tilesets des Spielers (assets/textures/tiles, tools/cut_tilesets.py)
     TStoneMoss, TStoneMoss2, TBrickCracked, TBrickBroken, TStonebrickLight, TStonebrickGrey, TGearBrass, TGearBroken, TGearRune, TCopper, TCopperPatina, TCopperPatina2, TSteelFrame, TSteelPlate, TCopperPipe, TCopperPipe2, TCrate, TPlanksH, TCrateX, TTimberPlaster, TPlanksFloor, TPlanksV, TShingleOrange, TShingleRed, TShingleBlue, TShingleGreen, TSlateMixed, TShingleWood, TWindowGear, TWindowBars, TPorthole, TFurnace, TGauge, TIvyStone, TIvyStone2, TMossStone, TMossBrick, TPipeWall, TGrate, TPlaster, TPlasterBroken, TSandstoneBrick, TLogBark, TLogEnd, TRoofTileOrange, TThatch, TCobble, TFlagstone, TGravelPath, TDirtPath, TSteppingStones, TRailStraight, TRailStraightEw, TRailCurve, TRailDiag, TRailDiagEw, TFencePicket, TFenceLattice, TFenceRail, TAsphaltCracked, TRoadDash, TRoadDashEw, TRoadYellow, TRoadYellowEw, TCliff, TCliff2, TCliff3, TCliffMoss, TRubble, TBikeRed, TConcrete, TGravelDirt,
+    LGuardRail,
     LCount
 };
 inline constexpr const char* kBlockLayerFiles[LCount] = {
@@ -68,7 +70,8 @@ inline constexpr const char* kBlockLayerFiles[LCount] = {
     "tiles/rail_diag_ew.png", "tiles/fence_picket.png", "tiles/fence_lattice.png", "tiles/fence_rail.png", "tiles/asphalt_cracked.png",
     "tiles/road_dash.png", "tiles/road_dash_ew.png", "tiles/road_yellow.png", "tiles/road_yellow_ew.png", "tiles/cliff.png",
     "tiles/cliff2.png", "tiles/cliff3.png", "tiles/cliff_moss.png", "tiles/rubble.png", "tiles/bike_red.png",
-    "tiles/concrete.png", "tiles/gravel_dirt.png"
+    "tiles/concrete.png", "tiles/gravel_dirt.png",
+    "guardrail.png"   // Platzhalter (selbst gemalt), austauschbar
 };
 
 // Eigenschaften für den Shader (Bits im Ecken-Format)
@@ -198,6 +201,7 @@ inline constexpr BlockInfo kBlocks[BCount] = {
     /* FenceR */ { TFenceRail, TFenceRail, TFenceRail, FBlockUV | FCutout, FBlockUV | FCutout, true, "Holzgeländer", false, SPanel },
     /* AsphSl */ { LAsphalt, LGravel, LGravel, 0, 0, true, "Asphalt (halb)", false, SSlab },
     /* AsCrSl */ { TAsphaltCracked, LGravel, LGravel, 0, 0, true, "Asphalt (halb)", false, SSlab },
+    /* Guard  */ { LGuardRail, LGuardRail, LGuardRail, FBlockUV | FCutout, FBlockUV | FCutout, true, "Leitplanke", false, SPanel },
 };
 
 inline bool isSolid(u8 b) { return b < BCount && kBlocks[b].solid; }
