@@ -31,6 +31,7 @@ public:
 
     void open();
     void close();
+    void setThemes(const std::vector<std::string>& names);   // Auswahl „Thema“ im Grafikmenü
     void openGraphics();   // direkt die Grafik-Seite (Test: WG_MENUTEST)
     void openCharacters(); // direkt die Figurenauswahl (Test: WG_MENUTEST=chars)
     [[nodiscard]] bool isOpen() const { return m_open; }

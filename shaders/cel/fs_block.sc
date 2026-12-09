@@ -99,7 +99,7 @@ void main()
     float lit = smoothstep(0.0, 0.06, ndl) * sh;
     vec4  lc  = u_lightColor;
     vec3  sky = vec3_splat(lc.a) * mix(vec3(0.26, 0.28, 0.24), vec3(0.40, 0.43, 0.48), n.y * 0.5 + 0.5);
-    vec3  shadowC = lc.rgb * 0.34 * vec3(0.82, 0.88, 1.06) + sky * vec3(0.86, 0.94, 1.08);
+    vec3  shadowC = lc.rgb * 0.46 * vec3(0.88, 0.92, 1.02) + sky * vec3(0.92, 0.96, 1.04);
     vec3  lightC  = lc.rgb * 1.02 + sky;
     // Minecraft-Seitenhelligkeit: oben hell, Seiten etwas, unten deutlich dunkler
     float faceK = n.y > 0.5 ? 1.0 : (n.y < -0.5 ? 0.62 : (abs(n.z) > 0.5 ? 0.90 : 0.82));
@@ -115,8 +115,8 @@ void main()
     float strong = max(max(ln.x * eb.x, ln.y * eb.y), max(ln.z * eb.z, ln.w * eb.w));
     float soft   = max(max(ln.x, ln.y), max(ln.z, ln.w)) * (1.0 - leaf) * 0.16;
     float dist   = length(p - u_camPos.xyz);
-    float lineFade = 1.0 - smoothstep(60.0 * S, 140.0 * S, dist);
-    c = mix(c, c * 0.22, max(strong * 0.85, soft) * lineFade);
+    float lineFade = 1.0 - smoothstep(35.0 * S, 100.0 * S, dist);
+    c = mix(c, c * 0.28, max(strong * 0.62, soft) * lineFade);
 
     // markierter Block (unter dem Mauszeiger): heller Rand, leicht aufgehellt
     if (u_hl.w > 0.5 && S < 1.5)

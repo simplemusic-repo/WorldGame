@@ -22,12 +22,12 @@ enum Block : u8 {
 // Texturebenen (Reihenfolge = Dateien in kBlockLayerFiles)
 enum Layer : u8 {
     LGrass = 0, LForest, LDirt, LStone, LSand, LSnow, LGravel, LScree, LSlabs,
-    LBarkBrown, LBarkLight, LBarkGrey, LBarkMoss, LCracked, LWater, LCount
+    LBarkBrown, LBarkLight, LBarkGrey, LBarkMoss, LCracked, LWater, LLeaves, LCount
 };
 inline constexpr const char* kBlockLayerFiles[LCount] = {
     "grass.jpg", "forest_floor.jpg", "mountain.jpg", "rock.jpg", "sand.jpg", "snow.jpg", "gravel.jpg",
     "scree.jpg", "slabs.jpg", "bark_brown.jpg", "bark_light.jpg", "bark_grey.jpg", "bark_moss.jpg",
-    "cracked.jpg", "water.jpg"
+    "cracked.jpg", "water.jpg", "leaves.jpg"   // leaves.jpg ist freiwillig (fehlt sie: Gras)
 };
 
 // Eigenschaften für den Shader (Bits im Ecken-Format)
@@ -63,11 +63,11 @@ inline constexpr BlockInfo kBlocks[BCount] = {
     /* LogBir */ { LBarkLight, LBarkLight, LBarkLight, FLogTop, 0, true, "Birkenstamm" },
     /* LogSpr */ { LBarkGrey, LBarkGrey, LBarkGrey, FLogTop, 0, true, "Fichtenstamm" },
     /* LogMos */ { LBarkMoss, LBarkMoss, LBarkMoss, FLogTop, 0, true, "Moosstamm" },
-    /* LeafOk */ { LGrass, LGrass, LGrass, FLeaf | FTint, FLeaf | FTint, true, "Eichenlaub" },
-    /* LeafBi */ { LGrass, LGrass, LGrass, FLeaf | FTint, FLeaf | FTint, true, "Birkenlaub" },
-    /* LeafSp */ { LGrass, LGrass, LGrass, FLeaf | FTint, FLeaf | FTint, true, "Fichtennadeln" },
-    /* LeafAu */ { LGrass, LGrass, LGrass, FLeaf | FTint, FLeaf | FTint, true, "Herbstlaub" },
-    /* LeafJu */ { LGrass, LGrass, LGrass, FLeaf | FTint, FLeaf | FTint, true, "Dschungellaub" },
+    /* LeafOk */ { LLeaves, LLeaves, LLeaves, FLeaf | FTint, FLeaf | FTint, true, "Eichenlaub" },
+    /* LeafBi */ { LLeaves, LLeaves, LLeaves, FLeaf | FTint, FLeaf | FTint, true, "Birkenlaub" },
+    /* LeafSp */ { LLeaves, LLeaves, LLeaves, FLeaf | FTint, FLeaf | FTint, true, "Fichtennadeln" },
+    /* LeafAu */ { LLeaves, LLeaves, LLeaves, FLeaf | FTint, FLeaf | FTint, true, "Herbstlaub" },
+    /* LeafJu */ { LLeaves, LLeaves, LLeaves, FLeaf | FTint, FLeaf | FTint, true, "Dschungellaub" },
     /* DryEar */ { LCracked, LDirt, LDirt, 0, 0, true, "Trockene Erde" },
     /* Ice    */ { LWater, LWater, LWater, FIce, FIce, true, "Eis" },
     /* Path   */ { LDirt, LDirt, LDirt, 0, 0, true, "Pfad" },

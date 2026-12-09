@@ -82,9 +82,16 @@ std::string GraphicsSettings::path() {
 bool GraphicsSettings::load() {
     FILE* f = std::fopen(path().c_str(), "r");
     if (!f) return false;
-    char key[64];
+    char key[64], line[256];
     int val, ver = 1;
-    while (std::fscanf(f, "%63s %d", key, &val) == 2) {
+    while (std::fgets(line, sizeof(line), f)) {
+        if (!std::strncmp(line, "theme ", 6)) {   // Name bis Zeilenende (darf Leerzeichen enthalten)
+            std::string n(line + 6);
+            while (!n.empty() && (n.back() == '\n' || n.back() == '\r' || n.back() == ' ')) n.pop_back();
+            if (!n.empty()) themeName = n;
+            continue;
+        }
+        if (std::sscanf(line, "%63s %d", key, &val) != 2) continue;
         if      (!std::strcmp(key, "preset"))     preset = val;
         else if (!std::strcmp(key, "shadows"))    shadows = val;
         else if (!std::strcmp(key, "grass"))      grass = val;
@@ -113,6 +120,7 @@ void GraphicsSettings::save() const {
     if (!f) return;
     std::fprintf(f, "cfgver 3\npreset %d\nshadows %d\ngrass %d\ngrassRange %d\nterrain %d\nwater %d\nview %d\nclouds %d\naa %d\nvsync %d\nscale %d\nlook %d\n",
                  preset, shadows, grass, grassRange, terrain, water, view, clouds, aa, vsync, scale, look);
+    std::fprintf(f, "theme %s\n", themeName.c_str());
     std::fclose(f);
 }
 

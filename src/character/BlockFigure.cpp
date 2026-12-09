@@ -1,5 +1,6 @@
 #include "character/BlockFigure.h"
 #include "renderer/Texture.h"
+#include "renderer/Shaders.h"
 
 #include <glm/gtc/matrix_transform.hpp>
 #include <algorithm>
@@ -102,11 +103,12 @@ void BlockFigure::release() {
     m_skin = -1;
 }
 
-bool BlockFigure::load(const std::string& assetsDir, int skin) {
+bool BlockFigure::load(const std::string& skinFile, int skin, bool reloadTexture) {
+    if (reloadTexture && bgfx::isValid(m_tex)) { bgfx::destroy(m_tex); m_tex = BGFX_INVALID_HANDLE; }
     if (skin == m_skin && valid()) return true;
     for (auto& vb : m_vb) { if (bgfx::isValid(vb)) bgfx::destroy(vb); vb = BGFX_INVALID_HANDLE; }
     if (!bgfx::isValid(m_tex))
-        m_tex = loadTextureMipmapped(assetsDir + "/skins/gnome_skins.jpg", BGFX_SAMPLER_U_CLAMP | BGFX_SAMPLER_V_CLAMP);
+        m_tex = loadTextureMipmapped(skinFile, BGFX_SAMPLER_U_CLAMP | BGFX_SAMPLER_V_CLAMP);
     if (!bgfx::isValid(m_sampler)) m_sampler = bgfx::createUniform("s_skin", bgfx::UniformType::Sampler);
     const f32 xoff = skin == 1 ? 512.f : 0.f;
     for (int p = 0; p < Count; ++p) {
@@ -189,6 +191,7 @@ void BlockFigure::submit(bgfx::ViewId view, bgfx::ProgramHandle prog, const glm:
         bgfx::setVertexBuffer(0, m_vb[p]);
         bgfx::setIndexBuffer(m_ib);
         bgfx::setTexture(0, m_sampler, m_tex);
+        bindShadowTexture();   // Schatten der Umgebung auf der Figur
         bgfx::setState(state);
         bgfx::submit(view, prog);
     }

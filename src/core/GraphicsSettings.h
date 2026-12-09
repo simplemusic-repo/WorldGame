@@ -27,6 +27,8 @@ struct GraphicsSettings {
     int look       = 1;   // Farbstimmung (Kontrast, Glanz, Tiefenwirkung): 0 aus, 1 an
     int scale      = 0;   // Auflösung: 0 auto, 1 50 %, 2 67 %, 3 75 %, 4 85 %, 5 100 %
     int vsync      = 1;   // 0 aus, 1 an
+    int theme      = 0;   // Theme (Index in Theme::names())
+    std::string themeName = "Standard";
 
     // eine Stufe übernehmen (setzt alle Einzelwerte)
     void applyPreset(int p);

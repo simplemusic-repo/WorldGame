@@ -260,7 +260,7 @@ void PlayerController::applyCamera(Camera& cam, WorldData& world, const WorldOri
     }
     const glm::vec3 target = visualPos() + glm::vec3(0.f, voxels ? 1.15f : 0.75f, 0.f);
     // Test (WG_CAMSIDE=1): Kamera seitlich, um Animationen zu prüfen
-    static const f32 side = std::getenv("WG_CAMSIDE") ? 1.5708f : 0.f;
+    static const f32 side = std::getenv("WG_CAMSIDE") ? (std::atoi(std::getenv("WG_CAMSIDE")) == 2 ? 3.1416f : 1.5708f) : 0.f;
     const f32 yaw = m_camYaw + side;
     // weiter nach oben schauen: die Kamera bleibt dann unten hinter der Figur
     // und neigt nur den Blick (hohe Bäume und Berge ganz ansehen)

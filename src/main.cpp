@@ -20,6 +20,7 @@
 #include "sky/Clouds.h"
 #include "sky/DayNight.h"
 #include "voxel/VoxelWorld.h"
+#include "core/Theme.h"
 #include "world/WorldData.h"
 #include "world/WorldDownloader.h"
 
@@ -127,6 +128,10 @@ int main(int /*argc*/, char** /*argv*/) {
 
     std::string assets = "assets";
     if (char* base = SDL_GetBasePath()) { assets = (fs::path(base) / "assets").string(); SDL_free(base); }
+    // Themes: eigene Texturen/Skins/Schriften der Spieler (fehlende Dateien aus dem Standard)
+    wg::Theme::init(assets);
+    wg::Theme::select(gfx.themeName);
+    gfx.theme = wg::Theme::currentIndex();
 
     // ── Blockwelt, Blockfigur ──
     wg::BlockVertex::initLayout();
@@ -142,10 +147,7 @@ int main(int /*argc*/, char** /*argv*/) {
     bgfx::ProgramHandle shadowBlockProgram = wg::createShadowBlockProgram();
     bgfx::ProgramHandle figureProgram      = wg::createFigureProgram();
     bgfx::ProgramHandle shadowFigureProgram= wg::createShadowFigureProgram();
-    std::vector<std::string> layerFiles;
-    for (const char* f : wg::kBlockLayerFiles) layerFiles.push_back(assets + "/textures/" + f);
     bgfx::TextureHandle blockTex = BGFX_INVALID_HANDLE;
-    if (!std::getenv("WG_NOARR")) blockTex = wg::loadTextureArray(layerFiles);
     auto s_blocks = bgfx::createUniform("s_blocks", bgfx::UniformType::Sampler);
     auto u_hl     = bgfx::createUniform("u_hl", bgfx::UniformType::Vec4);   // markierter Block
     voxels.bind = [&] {
@@ -155,23 +157,50 @@ int main(int /*argc*/, char** /*argv*/) {
     };
     // Symbole für den Schnellwahl-Balken (gleiche Tilesets)
     bgfx::TextureHandle hotIcon[9];
-    for (int i = 0; i < 9; ++i) {
-        const wg::BlockInfo& bi = wg::kBlocks[wg::kHotbar[i]];
-        hotIcon[i] = wg::loadTextureMipmapped(assets + "/textures/" + wg::kBlockLayerFiles[bi.side == wg::LDirt && bi.top == wg::LGrass ? wg::LGrass : bi.side]);
-    }
+    for (auto& t : hotIcon) t = BGFX_INVALID_HANDLE;
     int hotSel = 0;
 
     // Figuren: Gnom und Gnomin aus Blöcken (Haut-Tileset)
     struct Hero { int skin; const char* name; };
     const Hero heroes[] = { { 0, "Gnom Tüftler" }, { 1, "Gnomin Funke" } };
     wg::BlockFigure figure;
-    figure.load(assets, 0);
+    int heroSkin = 0;
     std::vector<std::unique_ptr<wg::BlockFigure>> previews;
-    for (const Hero& h : heroes) { previews.push_back(std::make_unique<wg::BlockFigure>()); previews.back()->load(assets, h.skin); }
+    for (size_t i = 0; i < sizeof(heroes) / sizeof(heroes[0]); ++i) previews.push_back(std::make_unique<wg::BlockFigure>());
+    bgfx::TextureHandle moonTex = BGFX_INVALID_HANDLE, starTex = BGFX_INVALID_HANDLE;
+    // alle Texturen aus dem gewählten Theme laden (beim Start und beim Wechsel im Menü)
+    auto loadThemeTextures = [&] {
+        if (bgfx::isValid(blockTex)) bgfx::destroy(blockTex);
+        std::vector<std::string> layerFiles;
+        for (const char* f : wg::kBlockLayerFiles) {
+            std::string p = wg::Theme::file(std::string("textures/") + f);
+            std::error_code ec;
+            if (!fs::exists(p, ec)) p = wg::Theme::file("textures/grass.jpg");   // freiwillige Ebenen (Laub)
+            layerFiles.push_back(p);
+        }
+        blockTex = wg::loadTextureArray(layerFiles);
+        for (int i = 0; i < 9; ++i) {
+            if (bgfx::isValid(hotIcon[i])) bgfx::destroy(hotIcon[i]);
+            const wg::BlockInfo& bi = wg::kBlocks[wg::kHotbar[i]];
+            std::string ip = wg::Theme::file(std::string("textures/") + wg::kBlockLayerFiles[bi.top == wg::LGrass ? wg::LGrass : bi.side]);
+            std::error_code ec;
+            if (!fs::exists(ip, ec)) ip = wg::Theme::file("textures/grass.jpg");
+            hotIcon[i] = wg::loadTextureMipmapped(ip);
+        }
+        const std::string skins = wg::Theme::file("skins/gnome_skins.jpg");
+        figure.load(skins, heroSkin, true);
+        for (size_t i = 0; i < previews.size(); ++i) previews[i]->load(skins, heroes[i].skin, true);
+        if (bgfx::isValid(moonTex)) bgfx::destroy(moonTex);
+        if (bgfx::isValid(starTex)) bgfx::destroy(starTex);
+        moonTex = wg::loadTextureMipmapped(wg::Theme::file("textures/moon.jpg"), BGFX_SAMPLER_U_CLAMP | BGFX_SAMPLER_V_CLAMP);
+        starTex = wg::loadTextureMipmapped(wg::Theme::file("textures/stars.png"), BGFX_SAMPLER_V_CLAMP);
+    };
+    loadThemeTextures();
 
     wg::GameMenu menu;
     menu.init(assets);
     menu.graphics = &gfx;
+    menu.setThemes(wg::Theme::names());
     if (const char* mt = std::getenv("WG_MENUTEST"))
         std::strcmp(mt, "chars") == 0 ? menu.openCharacters() : menu.openGraphics();
     {
@@ -224,8 +253,6 @@ int main(int /*argc*/, char** /*argv*/) {
     skyLayout.begin().add(bgfx::Attrib::Position, 3, bgfx::AttribType::Float).end();
     const float skyTri[9] = { -1.f, -1.f, 0.f, 3.f, -1.f, 0.f, -1.f, 3.f, 0.f };
     bgfx::VertexBufferHandle skyVb = bgfx::createVertexBuffer(bgfx::copy(skyTri, sizeof(skyTri)), skyLayout);
-    bgfx::TextureHandle moonTex = wg::loadTextureMipmapped(assets + "/textures/moon.jpg", BGFX_SAMPLER_U_CLAMP | BGFX_SAMPLER_V_CLAMP);
-    bgfx::TextureHandle starTex = wg::loadTextureMipmapped(assets + "/textures/stars.png", BGFX_SAMPLER_V_CLAMP);
 
     u16 kShadowSize = 2048;
     f32 kShadowHalf = 40.f;
@@ -381,13 +408,20 @@ int main(int /*argc*/, char** /*argv*/) {
                 if (worldReady) { double la, lo; origin.toLatLon(player.position(), la, lo); worldMap.setOpen(true, la, lo); }
                 break;
             case wg::GameMenu::Action::SelectCharacter:
-                figure.load(assets, heroes[std::clamp(menu.selectedCharacter, 0, 1)].skin);
+                heroSkin = heroes[std::clamp(menu.selectedCharacter, 0, 1)].skin;
+                figure.load(wg::Theme::file("skins/gnome_skins.jpg"), heroSkin);
                 menu.close();
                 break;
             case wg::GameMenu::Action::GraphicsChanged:
                 renderer.setResetFlags(gfx.resetFlags());
                 if (gfx.shadowMapSize() != (shadowsOk ? kShadowSize : 0)) makeShadowMap(gfx.shadowMapSize());
                 applyView();
+                if (gfx.theme != wg::Theme::currentIndex()) {   // anderes Theme: Texturen sofort tauschen
+                    const auto& tn = wg::Theme::names();
+                    gfx.themeName = tn[(size_t)std::clamp(gfx.theme, 0, (int)tn.size() - 1)];
+                    wg::Theme::select(gfx.themeName);
+                    loadThemeTextures();
+                }
                 gfx.save();
                 break;
             case wg::GameMenu::Action::ToggleDisplayMode:
@@ -599,6 +633,7 @@ int main(int /*argc*/, char** /*argv*/) {
 
         // Schattenkarte: Figur und Blöcke um die Figur aus Sicht des Lichts
         const f32 shadowAmount = shadowsOk && worldReady && !flying ? dayNight.shadowStrength : 0.f;
+        glm::mat4 shadowMtxKeep(1.f);
         {
             const glm::vec3 pp = player.position();
             const glm::vec3 L = dayNight.lightDir;
@@ -618,6 +653,7 @@ int main(int /*argc*/, char** /*argv*/) {
             crop[0][0] = 0.5f; crop[1][1] = sy; crop[2][2] = sz;
             crop[3][0] = 0.5f; crop[3][1] = 0.5f; crop[3][2] = tz;
             const glm::mat4 shadowMtx = crop * lp * lv;
+            shadowMtxKeep = shadowMtx;
             bgfx::setUniform(u_shadowMtx, &shadowMtx[0][0]);
             const float spar[4] = { shadowAmount, 1.f / kShadowSize, pp.x, pp.z };
             const float srng[4] = { kShadowHalf * 0.7f, kShadowHalf * 0.95f, gfx.shadows <= 1 ? 0.f : gfx.shadows >= 4 ? 2.f : 1.f, 0.f };
@@ -651,6 +687,14 @@ int main(int /*argc*/, char** /*argv*/) {
             bgfx::setUniform(u_fogParams, fogP);
             { const glm::vec4 wr = footpaths.rect(); bgfx::setUniform(u_wearRect, &wr[0]); }
             bgfx::setUniform(u_hl, hl);
+            {   // Schattenwerte direkt vor den Blöcken (gelten sicher für alle folgenden Zeichnungen)
+                const glm::vec3 pp = player.position();
+                const float spar[4] = { shadowAmount, 1.f / kShadowSize, pp.x, pp.z };
+                const float srng[4] = { kShadowHalf * 0.7f, kShadowHalf * 0.95f, gfx.shadows <= 1 ? 0.f : gfx.shadows >= 4 ? 2.f : 1.f, 0.f };
+                bgfx::setUniform(u_shadowParams, spar);
+                bgfx::setUniform(u_shadowRange, srng);
+                bgfx::setUniform(u_shadowMtx, &shadowMtxKeep[0][0]);
+            }
             const float tm[4] = { timeSec, 0, 0, 0 };
             bgfx::setUniform(u_time, tm);
 

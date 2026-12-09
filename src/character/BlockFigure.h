@@ -30,7 +30,8 @@ public:
     ~BlockFigure();
     void release();
     // skin: 0 = Gnom, 1 = Gnomin
-    bool load(const std::string& assetsDir, int skin);
+    // skinFile = Haut-Tileset (Theme), skin: 0 = Gnom (linke Hälfte), 1 = Gnomin (rechte Hälfte)
+    bool load(const std::string& skinFile, int skin, bool reloadTexture = false);
     [[nodiscard]] bool valid() const { return bgfx::isValid(m_tex) && bgfx::isValid(m_vb[0]); }
 
     // fwd/side: Geschwindigkeit (m/s) relativ zur Körperrichtung

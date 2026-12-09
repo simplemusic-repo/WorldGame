@@ -111,7 +111,7 @@ struct Gen {
             c.surf = BGrass;
         }
         // Biomfarbe für Gras und Laub
-        glm::vec3 t(1.f);
+        glm::vec3 t(0.86f, 0.90f, 0.80f);   // gemäßigt: etwas ruhiger als das Tileset
         if (b.tropical)                 t = { 0.82f, 1.04f, 0.78f };
         else if (b.savanna || b.desert) t = { 1.22f, 1.02f, 0.56f };
         else if (c.needle > 0.6f)       t = { 0.86f, 0.96f, 0.84f };

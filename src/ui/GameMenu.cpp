@@ -1,4 +1,5 @@
 #include "GameMenu.h"
+#include "core/Theme.h"
 #include "UiRenderer.h"
 #include "core/Window.h"
 #include "core/GraphicsSettings.h"
@@ -211,8 +212,9 @@ bgfx::TextureHandle makeVignette() {
 GameMenu::~GameMenu() { shutdown(); }
 
 void GameMenu::init(const std::string& assets) {
-    m_title.load(assets + "/fonts/CinzelDecorative-Bold.ttf", 56.f);
-    m_text.load(assets + "/fonts/Sniglet-ExtraBold.ttf", 56.f);
+    (void)assets;   // Schriften aus dem gewählten Theme (sonst Standard)
+    m_title.load(Theme::file("fonts/CinzelDecorative-Bold.ttf"), 56.f);
+    m_text.load(Theme::file("fonts/Sniglet-ExtraBold.ttf"), 56.f);
     m_panel = makePanel();
     m_button = makeButton();
     m_plaque = makePlaque();
@@ -295,13 +297,17 @@ constexpr f32 kBtnH = 58.f, kBtnGap = 12.f, kGroupGap = 20.f, kTopPad = 78.f, kB
 
 // Seite „Grafik“: Einzelwerte (Name, Auswahl, Zeiger auf den Wert)
 struct GRow { const char* name; std::vector<const char*> opts; int GraphicsSettings::* val; };
+std::vector<std::string> g_themeNames = { "Standard" };
 const std::vector<GRow>& gRows() {
-    static const std::vector<GRow> rows = {
+    static std::vector<GRow> rows;
+    static size_t builtFor = 0;
+    if (!rows.empty() && builtFor == g_themeNames.size()) return rows;
+    std::vector<const char*> themes;
+    for (const std::string& n : g_themeNames) themes.push_back(n.c_str());
+    builtFor = g_themeNames.size();
+    rows = {
+        { "Thema",         themes,                                              &GraphicsSettings::theme },
         { "Schatten",      { "Aus", "Niedrig", "Mittel", "Hoch", "Sehr hoch" }, &GraphicsSettings::shadows },
-        { "Gras",          { "Aus", "Licht", "Mittel", "Dicht", "Sehr dicht" }, &GraphicsSettings::grass },
-        { "Gras-Reichweite", { "Nah", "Mittel", "Weit" },                        &GraphicsSettings::grassRange },
-        { "Bodendetails",  { "Niedrig", "Mittel", "Hoch" },                     &GraphicsSettings::terrain },
-        { "Wasser",        { "Einfach", "Mittel", "Hoch" },                     &GraphicsSettings::water },
         { "Sichtweite",    { "Nah", "Mittel", "Weit", "Sehr weit" },            &GraphicsSettings::view },
         { "Wolken",        { "Aus", "An" },                                     &GraphicsSettings::clouds },
         { "Kantenglättung", { "Aus", "Weich", "Weich + 2x", "Weich + 4x" },     &GraphicsSettings::aa },
@@ -590,7 +596,7 @@ GameMenu::Action GameMenu::graphicsInput(Window& win, f32 mx, f32 my, f32 px, f3
         int& v = g.*(row.val);
         const int n = (int)row.opts.size();
         const int nv = std::clamp(v + step, 0, n - 1);
-        if (nv != v) { v = nv; g.preset = 0; return Action::GraphicsChanged; }
+        if (nv != v) { v = nv; if (row.val != &GraphicsSettings::theme) g.preset = 0; return Action::GraphicsChanged; }
     }
     return Action::None;
 }
@@ -664,5 +670,7 @@ std::vector<glm::vec4> GameMenu::characterCards(u32 sw, u32 sh, f32& alpha) cons
     }
     return out;
 }
+
+void GameMenu::setThemes(const std::vector<std::string>& names) { g_themeNames = names.empty() ? std::vector<std::string>{ "Standard" } : names; }
 
 } // namespace wg

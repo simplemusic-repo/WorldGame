@@ -1,0 +1,57 @@
+WorldGame – eigene Themes
+=========================
+
+Ein Theme ersetzt Bilder und Schriften des Spiels – ganz oder nur teilweise.
+Alles, was ein Theme nicht enthält, kommt aus dem Standard.
+
+WO ABLEGEN
+----------
+Jedes Theme ist ein Ordner. Der Ordnername ist der Name im Spiel.
+
+  macOS:    ~/Library/Application Support/WorldGame/WorldGame/themes/<Name>/
+  Windows:  %APPDATA%\WorldGame\WorldGame\themes\<Name>\
+  Linux:    ~/.local/share/WorldGame/WorldGame/themes/<Name>/
+  oder neben dem Spiel:  themes/<Name>/
+
+Auswahl im Spiel: ESC → Einstellungen → Grafik → „Thema“.
+Der Wechsel wirkt sofort (Schriften des Menüs nach einem Neustart).
+
+AUFBAU (gleiche Namen wie im Ordner „assets“ des Spiels)
+--------------------------------------------------------
+textures/                 Blöcke (quadratisch, am besten alle gleich groß, z. B. 512 × 512;
+                          nahtlos kachelbar – ein Bild bedeckt 2 × 2 Blöcke)
+  grass.jpg               Gras (Oberseite, auch Grasrand an den Seiten)
+  leaves.jpg              Laub (freiwillig – fehlt die Datei, wird grass.jpg genommen)
+  forest_floor.jpg        Waldboden (Oberseite)
+  mountain.jpg            Erde (Seiten von Gras/Waldboden, Erdblöcke, Trampelpfade)
+  rock.jpg                Stein
+  sand.jpg                Sand
+  snow.jpg                Schnee
+  gravel.jpg              Kies
+  scree.jpg               Geröll
+  slabs.jpg               Steinplatten
+  bark_brown.jpg          Eichenstamm
+  bark_light.jpg          Birken- und Palmenstamm
+  bark_grey.jpg           Fichtenstamm
+  bark_moss.jpg           Moos- und Dschungelstamm
+  cracked.jpg             trockene Erde
+  water.jpg               Wasser und Eis
+  moon.jpg, stars.png     Mond und Sternenhimmel
+
+skins/
+  gnome_skins.jpg         Haut der Blockfiguren, 1024 × 1024 Pixel:
+                          linke Hälfte = Gnom, rechte Hälfte = Gnomin.
+                          Jedes Körperteil als ausgeklappter Würfel (Vorlage:
+                          assets/skins/gnome_skins.jpg des Spiels – genau diese
+                          Felder übermalen, Lage und Größe nicht verändern):
+                            Kopf   (oben):  Felder 115 px, Kreuz mit oben/links/vorn/rechts/hinten/unten
+                            Rumpf  (Mitte): vorn 116 × 140 px, Seiten 52 px breit
+                            Arme   (Mitte unten): je 4 Seiten 51 × 126 px, oben die Schulter
+                            Beine  (unten): links Vorderansicht beider Beine, rechts Rückansicht
+
+fonts/
+  CinzelDecorative-Bold.ttf   Überschriften im Menü
+  Sniglet-ExtraBold.ttf       Text im Menü
+
+Tipp: Ein leeres Theme mit nur einer Datei (z. B. textures/grass.jpg) reicht, um
+nur das Gras zu ändern. Nur eigene oder frei nutzbare Bilder verwenden.
