@@ -21,6 +21,18 @@ enum Block : u8 {
     BPlanks, BPlaster, BStoneBrick, BRoofRed, BRoofSlate, BWindow, BDoorBottom, BDoorTop, BFence, BSandstone,
     // Straßen und Gleise
     BAsphalt, BRailNS, BRailEW, BSteel,
+    // aus den Tilesets des Spielers
+    BStoneMoss, BStoneMoss2, BBrickCracked, BBrickBroken, BStonebrickLight, BGearBrass,
+    BGearBroken, BGearRune, BCopper, BCopperPatina, BCopperPatina2, BSteelFrame,
+    BSteelPlate, BCopperPipe, BCopperPipe2, BCrate, BCrateX, BTimberPlaster,
+    BPlanksFloor, BPlanksV, BIvyStone, BIvyStone2, BMossStone, BMossBrick,
+    BPipeWall, BGrate, BPlasterBroken, BSandstoneBrick, BShingleOrange, BShingleBlue,
+    BShingleGreen, BShingleWood, BRoofTileOrange, BThatch, BRubble, BConcrete,
+    BLog, BFurnace, BGauge, BWindowGear, BWindowBars, BPorthole,
+    BCobbleTile, BFlagstone, BGravelPath, BDirtPath, BSteppingStones, BGravelDirt,
+    BRoadDash, BRoadDashEw, BRoadYellow, BRoadYellowEw, BBikeRed, BAsphaltCracked,
+    BRailStraight, BRailStraightEw, BRailDiag, BRailDiagEw, BRailCurve, BFencePicket,
+    BFenceLattice, BFenceRail,
     BCount
 };
 
@@ -28,15 +40,33 @@ enum Block : u8 {
 enum Layer : u8 {
     LGrass = 0, LForest, LDirt, LStone, LSand, LSnow, LGravel, LScree, LSlabs,
     LBarkBrown, LBarkLight, LBarkGrey, LBarkMoss, LCracked, LWater, LLeaves,
-    LPlanks, LPlaster, LStoneBrick, LRoofRed, LRoofSlate, LWindow, LDoorBottom, LDoorTop, LNeedles, LCanyon, LAsphalt, LSteel, LCount
+    LPlanks, LPlaster, LStoneBrick, LRoofRed, LRoofSlate, LWindow, LDoorBottom, LDoorTop, LNeedles, LCanyon, LAsphalt, LSteel,
+    // Kacheln aus den Tilesets des Spielers (assets/textures/tiles, tools/cut_tilesets.py)
+    TStoneMoss, TStoneMoss2, TBrickCracked, TBrickBroken, TStonebrickLight, TStonebrickGrey, TGearBrass, TGearBroken, TGearRune, TCopper, TCopperPatina, TCopperPatina2, TSteelFrame, TSteelPlate, TCopperPipe, TCopperPipe2, TCrate, TPlanksH, TCrateX, TTimberPlaster, TPlanksFloor, TPlanksV, TShingleOrange, TShingleRed, TShingleBlue, TShingleGreen, TSlateMixed, TShingleWood, TWindowGear, TWindowBars, TPorthole, TFurnace, TGauge, TIvyStone, TIvyStone2, TMossStone, TMossBrick, TPipeWall, TGrate, TPlaster, TPlasterBroken, TSandstoneBrick, TLogBark, TLogEnd, TRoofTileOrange, TThatch, TCobble, TFlagstone, TGravelPath, TDirtPath, TSteppingStones, TRailStraight, TRailStraightEw, TRailCurve, TRailDiag, TRailDiagEw, TFencePicket, TFenceLattice, TFenceRail, TAsphaltCracked, TRoadDash, TRoadDashEw, TRoadYellow, TRoadYellowEw, TCliff, TCliff2, TCliff3, TCliffMoss, TRubble, TBikeRed, TConcrete, TGravelDirt,
+    LCount
 };
 inline constexpr const char* kBlockLayerFiles[LCount] = {
     "grass.jpg", "forest_floor.jpg", "mountain.jpg", "rock.jpg", "sand.jpg", "snow.jpg", "gravel.jpg",
     "scree.jpg", "slabs.jpg", "bark_brown.jpg", "bark_light.jpg", "bark_grey.jpg", "bark_moss.jpg",
     "cracked.jpg", "water.jpg", "leaves.png",   // Laub: einzelne Blätter (Alpha = Blatt/Lücke)
-    "planks.jpg", "plaster.jpg", "stonebrick.jpg", "roof_red.jpg", "roof_slate.jpg",
-    "window.png", "door_bottom.png", "door_top.png", "needles.png", "canyon.jpg",
-    "asphalt.jpg", "steel.jpg"
+    "tiles/planks_h.png", "tiles/plaster.png", "tiles/stonebrick_grey.png", "tiles/shingle_red.png", "tiles/slate_mixed.png",
+    "tiles/window_wood.png", "tiles/door_planks_bottom.png", "tiles/door_planks_top.png", "needles.png", "canyon.jpg",
+    "tiles/asphalt.png", "steel.jpg",
+    "tiles/stone_moss.png", "tiles/stone_moss2.png", "tiles/brick_cracked.png", "tiles/brick_broken.png", "tiles/stonebrick_light.png",
+    "tiles/stonebrick_grey.png", "tiles/gear_brass.png", "tiles/gear_broken.png", "tiles/gear_rune.png", "tiles/copper.png",
+    "tiles/copper_patina.png", "tiles/copper_patina2.png", "tiles/steel_frame.png", "tiles/steel_plate.png", "tiles/copper_pipe.png",
+    "tiles/copper_pipe2.png", "tiles/crate.png", "tiles/planks_h.png", "tiles/crate_x.png", "tiles/timber_plaster.png",
+    "tiles/planks_floor.png", "tiles/planks_v.png", "tiles/shingle_orange.png", "tiles/shingle_red.png", "tiles/shingle_blue.png",
+    "tiles/shingle_green.png", "tiles/slate_mixed.png", "tiles/shingle_wood.png", "tiles/window_gear.png", "tiles/window_bars.png",
+    "tiles/porthole.png", "tiles/furnace.png", "tiles/gauge.png", "tiles/ivy_stone.png", "tiles/ivy_stone2.png",
+    "tiles/moss_stone.png", "tiles/moss_brick.png", "tiles/pipe_wall.png", "tiles/grate.png", "tiles/plaster.png",
+    "tiles/plaster_broken.png", "tiles/sandstone_brick.png", "tiles/log_bark.png", "tiles/log_end.png", "tiles/roof_tile_orange.png",
+    "tiles/thatch.png", "tiles/cobble.png", "tiles/flagstone.png", "tiles/gravel_path.png", "tiles/dirt_path.png",
+    "tiles/stepping_stones.png", "tiles/rail_straight.png", "tiles/rail_straight_ew.png", "tiles/rail_curve.png", "tiles/rail_diag.png",
+    "tiles/rail_diag_ew.png", "tiles/fence_picket.png", "tiles/fence_lattice.png", "tiles/fence_rail.png", "tiles/asphalt_cracked.png",
+    "tiles/road_dash.png", "tiles/road_dash_ew.png", "tiles/road_yellow.png", "tiles/road_yellow_ew.png", "tiles/cliff.png",
+    "tiles/cliff2.png", "tiles/cliff3.png", "tiles/cliff_moss.png", "tiles/rubble.png", "tiles/bike_red.png",
+    "tiles/concrete.png", "tiles/gravel_dirt.png"
 };
 
 // Eigenschaften für den Shader (Bits im Ecken-Format)
@@ -46,13 +76,13 @@ enum BlockFlag : u8 {
     FLogTop    = 4,   // Stamm-Stirnseite: Jahresringe
     FTint      = 8,   // Farbe aus dem Biom (Gras, Laub)
     FPath      = 16,  // Trampelpfad-Karte anwenden
-    FIce       = 32,
+    FCutout    = 32,  // durchsichtige Stellen der Textur (Zaun, Gleis) ausschneiden
     FBlockUV   = 64,  // Textur je Block (Fenster, Tür) statt über 2 × 2 Blöcke
     FGlow      = 128, // leuchtet nachts warm (Fenster)
 };
 
 // Form: 0 Würfel, 1 Zaun (dünner Pfosten mit Latten), 2 Tür (dünne Platte, begehbar)
-enum BlockShape : u8 { SCube = 0, SFence = 1, SDoor = 2, SRail = 3 };
+enum BlockShape : u8 { SCube = 0, SFence = 1, SDoor = 2, SRail = 3, SPanel = 4 };   // SPanel: Zaunfeld (dünne Platte)
 
 struct BlockInfo {
     u8 top, side, bottom;
@@ -85,7 +115,7 @@ inline constexpr BlockInfo kBlocks[BCount] = {
     /* LeafAu */ { LLeaves, LLeaves, LLeaves, FLeaf | FTint, FLeaf | FTint, true, "Herbstlaub" },
     /* LeafJu */ { LLeaves, LLeaves, LLeaves, FLeaf | FTint, FLeaf | FTint, true, "Dschungellaub" },
     /* DryEar */ { LCracked, LDirt, LDirt, 0, 0, true, "Trockene Erde" },
-    /* Ice    */ { LWater, LWater, LWater, FIce, FIce, true, "Eis" },
+    /* Ice    */ { LWater, LWater, LWater, 0, 0, true, "Eis" },
     /* Path   */ { LDirt, LDirt, LDirt, 0, 0, true, "Pfad" },
     /* Water  */ { LWater, LWater, LWater, 0, 0, false, "Wasser" },
     /* Planks */ { LPlanks, LPlanks, LPlanks, 0, 0, true, "Holzbretter" },
@@ -102,6 +132,68 @@ inline constexpr BlockInfo kBlocks[BCount] = {
     /* RailNS */ { LSteel, LSteel, LSteel, 0, 0, false, "Gleis", false, SRail },   // Gleis in z-Richtung
     /* RailEW */ { LSteel, LSteel, LSteel, 0, 0, false, "Gleis", false, SRail },   // Gleis in x-Richtung
     /* Steel  */ { LSteel, LSteel, LSteel, 0, 0, true, "Stahl" },
+    /* StoneM */ { TStoneMoss, TStoneMoss, TStoneMoss, FBlockUV, FBlockUV, true, "Bemooster Stein" },
+    /* StoneM */ { TStoneMoss2, TStoneMoss2, TStoneMoss2, FBlockUV, FBlockUV, true, "Bemooster Stein" },
+    /* BrickC */ { TBrickCracked, TBrickCracked, TBrickCracked, FBlockUV, FBlockUV, true, "Rissiges Mauerwerk" },
+    /* BrickB */ { TBrickBroken, TBrickBroken, TBrickBroken, FBlockUV, FBlockUV, true, "Bröckelndes Mauerwerk" },
+    /* Stoneb */ { TStonebrickLight, TStonebrickLight, TStonebrickLight, FBlockUV, FBlockUV, true, "Heller Mauerstein" },
+    /* GearBr */ { TGearBrass, TGearBrass, TGearBrass, FBlockUV, FBlockUV, true, "Zahnradplatte" },
+    /* GearBr */ { TGearBroken, TGearBroken, TGearBroken, FBlockUV, FBlockUV, true, "Zerbrochenes Zahnrad" },
+    /* GearRu */ { TGearRune, TGearRune, TGearRune, FBlockUV, FBlockUV, true, "Runenzahnrad" },
+    /* Copper */ { TCopper, TCopper, TCopper, FBlockUV, FBlockUV, true, "Kupferblech" },
+    /* Copper */ { TCopperPatina, TCopperPatina, TCopperPatina, FBlockUV, FBlockUV, true, "Kupfer mit Patina" },
+    /* Copper */ { TCopperPatina2, TCopperPatina2, TCopperPatina2, FBlockUV, FBlockUV, true, "Kupfer mit Patina" },
+    /* SteelF */ { TSteelFrame, TSteelFrame, TSteelFrame, FBlockUV, FBlockUV, true, "Stahlrahmen" },
+    /* SteelP */ { TSteelPlate, TSteelPlate, TSteelPlate, FBlockUV, FBlockUV, true, "Stahlplatte" },
+    /* Copper */ { TCopperPipe, TCopperPipe, TCopperPipe, FBlockUV, FBlockUV, true, "Kupferrohr" },
+    /* Copper */ { TCopperPipe2, TCopperPipe2, TCopperPipe2, FBlockUV, FBlockUV, true, "Kupferrohr" },
+    /* Crate  */ { TCrate, TCrate, TCrate, FBlockUV, FBlockUV, true, "Kiste" },
+    /* CrateX */ { TCrateX, TCrateX, TCrateX, FBlockUV, FBlockUV, true, "Kiste" },
+    /* Timber */ { TTimberPlaster, TTimberPlaster, TTimberPlaster, FBlockUV, FBlockUV, true, "Fachwerk" },
+    /* Planks */ { TPlanksFloor, TPlanksFloor, TPlanksFloor, FBlockUV, FBlockUV, true, "Dielen" },
+    /* Planks */ { TPlanksV, TPlanksV, TPlanksV, FBlockUV, FBlockUV, true, "Bretter" },
+    /* IvySto */ { TIvyStone, TIvyStone, TIvyStone, FBlockUV, FBlockUV, true, "Stein mit Efeu" },
+    /* IvySto */ { TIvyStone2, TIvyStone2, TIvyStone2, FBlockUV, FBlockUV, true, "Stein mit Efeu" },
+    /* MossSt */ { TMossStone, TMossStone, TMossStone, FBlockUV, FBlockUV, true, "Moosstein" },
+    /* MossBr */ { TMossBrick, TMossBrick, TMossBrick, FBlockUV, FBlockUV, true, "Moosmauer" },
+    /* PipeWa */ { TPipeWall, TPipeWall, TPipeWall, FBlockUV, FBlockUV, true, "Mauer mit Rohren" },
+    /* Grate  */ { TGrate, TGrate, TGrate, FBlockUV, FBlockUV, true, "Gitter" },
+    /* Plaste */ { TPlasterBroken, TPlasterBroken, TPlasterBroken, FBlockUV, FBlockUV, true, "Bröckelnder Putz" },
+    /* Sandst */ { TSandstoneBrick, TSandstoneBrick, TSandstoneBrick, FBlockUV, FBlockUV, true, "Sandsteinmauer" },
+    /* Shingl */ { TShingleOrange, TShingleOrange, TShingleOrange, FBlockUV, FBlockUV, true, "Schindeln" },
+    /* Shingl */ { TShingleBlue, TShingleBlue, TShingleBlue, FBlockUV, FBlockUV, true, "Schindeln" },
+    /* Shingl */ { TShingleGreen, TShingleGreen, TShingleGreen, FBlockUV, FBlockUV, true, "Schindeln" },
+    /* Shingl */ { TShingleWood, TShingleWood, TShingleWood, FBlockUV, FBlockUV, true, "Holzschindeln" },
+    /* RoofTi */ { TRoofTileOrange, TRoofTileOrange, TRoofTileOrange, FBlockUV, FBlockUV, true, "Dachziegel" },
+    /* Thatch */ { TThatch, TThatch, TThatch, FBlockUV, FBlockUV, true, "Stroh" },
+    /* Rubble */ { TRubble, TRubble, TRubble, FBlockUV, FBlockUV, true, "Geröll" },
+    /* Concre */ { TConcrete, TConcrete, TConcrete, FBlockUV, FBlockUV, true, "Beton" },
+    /* Log    */ { TLogEnd, TLogBark, TLogEnd, FBlockUV, FBlockUV, true, "Balken" },
+    /* Furnac */ { TStonebrickGrey, TFurnace, TStonebrickGrey, FBlockUV, FBlockUV | FGlow, true, "Ofen" },
+    /* Gauge  */ { TCopper, TGauge, TCopper, FBlockUV, FBlockUV, true, "Druckmesser" },
+    /* Window */ { TCopper, TWindowGear, TCopper, FBlockUV, FBlockUV | FGlow, true, "Zahnradfenster" },
+    /* Window */ { TPlanksH, TWindowBars, TPlanksH, FBlockUV, FBlockUV | FGlow, true, "Gitterfenster" },
+    /* Portho */ { TCopper, TPorthole, TCopper, FBlockUV, FBlockUV | FGlow, true, "Bullauge" },
+    /* Cobble */ { TCobble, LDirt, LDirt, FBlockUV, 0, true, "Kopfsteinpflaster" },
+    /* Flagst */ { TFlagstone, LDirt, LDirt, FBlockUV, 0, true, "Steinplatten" },
+    /* Gravel */ { TGravelPath, LDirt, LDirt, FBlockUV, 0, true, "Kiesweg" },
+    /* DirtPa */ { TDirtPath, LDirt, LDirt, FBlockUV, 0, true, "Erdweg" },
+    /* Steppi */ { TSteppingStones, LDirt, LDirt, FBlockUV, 0, true, "Trittsteine" },
+    /* Gravel */ { TGravelDirt, LDirt, LDirt, FBlockUV, 0, true, "Schotterweg" },
+    /* RoadDa */ { TRoadDash, LGravel, LGravel, FBlockUV, 0, true, "Mittellinie" },
+    /* RoadDa */ { TRoadDashEw, LGravel, LGravel, FBlockUV, 0, true, "Mittellinie" },
+    /* RoadYe */ { TRoadYellow, LGravel, LGravel, FBlockUV, 0, true, "Gelbe Linie" },
+    /* RoadYe */ { TRoadYellowEw, LGravel, LGravel, FBlockUV, 0, true, "Gelbe Linie" },
+    /* BikeRe */ { TBikeRed, LGravel, LGravel, 0, 0, true, "Radweg" },
+    /* Asphal */ { TAsphaltCracked, LGravel, LGravel, 0, 0, true, "Asphalt" },
+    /* RailSt */ { TRailStraight, TRailStraight, TRailStraight, FBlockUV | FCutout, FBlockUV | FCutout, false, "Gleis", false, SRail },
+    /* RailSt */ { TRailStraightEw, TRailStraightEw, TRailStraightEw, FBlockUV | FCutout, FBlockUV | FCutout, false, "Gleis", false, SRail },
+    /* RailDi */ { TRailDiag, TRailDiag, TRailDiag, FBlockUV | FCutout, FBlockUV | FCutout, false, "Gleis", false, SRail },
+    /* RailDi */ { TRailDiagEw, TRailDiagEw, TRailDiagEw, FBlockUV | FCutout, FBlockUV | FCutout, false, "Gleis", false, SRail },
+    /* RailCu */ { TRailCurve, TRailCurve, TRailCurve, FBlockUV | FCutout, FBlockUV | FCutout, false, "Gleis", false, SRail },
+    /* FenceP */ { TFencePicket, TFencePicket, TFencePicket, FBlockUV | FCutout, FBlockUV | FCutout, true, "Lattenzaun", false, SPanel },
+    /* FenceL */ { TFenceLattice, TFenceLattice, TFenceLattice, FBlockUV | FCutout, FBlockUV | FCutout, true, "Gitterzaun", false, SPanel },
+    /* FenceR */ { TFenceRail, TFenceRail, TFenceRail, FBlockUV | FCutout, FBlockUV | FCutout, true, "Holzgeländer", false, SPanel },
 };
 
 inline bool isSolid(u8 b) { return b < BCount && kBlocks[b].solid; }

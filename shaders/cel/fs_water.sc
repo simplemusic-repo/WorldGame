@@ -21,6 +21,7 @@ uniform vec4 u_fogParams;
 uniform vec4 u_holeRect;
 uniform vec4 u_time;
 uniform vec4 u_skyZenith;
+uniform vec4 u_uw;          // Kamera unter Wasser: x = an, y = Tiefe der Kamera, z = Höhe des Spiegels
 uniform vec4 u_player;      // xyz = Figur (Schaumringe beim Schwimmen)
 SAMPLER2D(s_waterTex, 5);   // gemalte Wasseroberfläche
 SAMPLER2D(s_depthTex, 6);
@@ -223,5 +224,16 @@ void main()
     float fog  = (1.0 - exp(-3.0 * ft)) / (1.0 - exp(-3.0)) * u_fogParams.z;
     col = mix(col, u_fogColor.rgb, fog);
 
+    // Kamera unter Wasser: Flächen (auch ferne Wasserspiegel von unten) im selben Trüb wie die Blöcke
+    if (u_uw.x > 0.001)
+    {
+        float camDepth  = u_uw.y;
+        float fragDepth = max(u_uw.z - v_worldPos.y, 0.0);
+        float dark = exp(-(camDepth + fragDepth) * 0.045);
+        vec3  murk = vec3(0.10, 0.32, 0.34) * (0.25 + 0.75 * dark) * (u_lightColor.rgb * 0.7 + 0.3);
+        float fogA = 1.0 - exp(-dist / mix(9.0, 22.0, dark));
+        col   = mix(col * mix(0.35, 1.0, dark), murk, fogA * u_uw.x);
+        alpha = mix(alpha, 1.0, fogA * u_uw.x);
+    }
     gl_FragColor = vec4(clamp(col, 0.0, 1.0), alpha);
 }

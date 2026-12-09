@@ -14,7 +14,7 @@ SAMPLER2D(s_scene, 0);
 SAMPLER2D(s_blur, 1);  // stark weichgezeichnetes Bild (¼ Größe): Glanz und Tiefenwirkung
 uniform vec4 u_post;   // xy = Größe eines Szenen-Pixels (uv), z = Kantenglättung an, w = Nachschärfen
 uniform vec4 u_grade;  // x = Farbstimmung an (0/1), y = Glanz, z = Tiefenwirkung (lokaler Kontrast), w = Vignette
-uniform vec4 u_water;  // x = Kamera unter Wasser (0…1), y = Zeit (s)
+uniform vec4 u_water;  // x = Kamera unter Wasser (0…1), y = Zeit (s), z = Tiefe der Kamera unter der Oberfläche (m)
 
 float lumaOf(vec3 c) { return dot(c, vec3(0.299, 0.587, 0.114)); }
 vec3  tap(vec2 uv)   { return texture2DLod(s_scene, uv, 0.0).rgb; }
@@ -147,6 +147,9 @@ void main()
         vec3  w = mix(vec3_splat(l), col, 0.55) * vec3(0.62, 0.92, 0.88) + vec3(0.02, 0.07, 0.08);
         float vg = 1.0 - 0.35 * dot(uv - 0.5, uv - 0.5) * 2.0;
         col = mix(col, w * vg, 0.75 * uw);
+        // je tiefer, desto dunkler – rundum, auch die Oberfläche darüber verschwindet langsam
+        float deep = 1.0 - exp(-max(u_water.z - 1.5, 0.0) / 22.0);
+        col = mix(col, col * vec3(0.10, 0.20, 0.26) + vec3(0.003, 0.012, 0.02), deep * 0.94 * uw);
     }
     gl_FragColor = vec4(clamp(col, 0.0, 1.0), 1.0);
 }

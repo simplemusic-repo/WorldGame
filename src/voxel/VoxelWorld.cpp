@@ -297,7 +297,13 @@ void placeTree(const TreeSpec& t, SetFn&& set) {
             const f32 u = (f32)k / (f32)h;
             log(x + (i32)std::lround(ox * u * u), y + k, z + (i32)std::lround(oz * u * u), BLogOak);
         }
-        blobAt((f32)(x + ox) + 0.5f, (f32)(y + h), (f32)(z + oz) + 0.5f, 3.2f + r.f(), 0.9f, 0.3f);
+        {   // Schirmkrone: breite untere Lage, darüber eine kleinere gewölbte (nicht nur eine Blockschicht)
+            const f32 R = 3.2f + r.f();
+            const f32 cx = (f32)(x + ox) + 0.5f, cz = (f32)(z + oz) + 0.5f;
+            blobAt(cx, (f32)(y + h), cz, R, 0.9f, 0.3f);
+            blobAt(cx + (r.f() - 0.5f), (f32)(y + h + 1), cz + (r.f() - 0.5f), R * 0.72f, 0.9f, 0.25f);
+            if (R > 3.6f) blobAt(cx, (f32)(y + h + 2), cz, R * 0.38f, 0.9f, 0.2f);
+        }
         break;
     }
     case TPalm: {
@@ -864,7 +870,7 @@ VoxelWorld::Built VoxelWorld::build(const Job& job) const {
                     Col& c = cols[(size_t)(lz + 1) * CP + (lx + 1)];
                     const glm::vec2 p(((f32)(bx0 + lx) + 0.5f) * fS0, ((f32)(bz0 + lz) + 0.5f) * fS0);
                     // nächstgelegenes Stück, gemessen am Rand der Fahrbahn; Straße vor Gleis
-                    f32 best = 1e9f, bd = 0.f, bh = 0.f; u8 bt = 0; glm::vec2 bdir(1.f, 0.f); f32 along = 0.f;
+                    f32 best = 1e9f, bd = 0.f, bh = 0.f, blat = 0.f; u8 bt = 0; glm::vec2 bdir(1.f, 0.f); f32 along = 0.f;
                     for (const RoadSeg& r : rs) {
                         const glm::vec2 ab = r.b - r.a;
                         const f32 l2 = glm::dot(ab, ab);
@@ -875,6 +881,8 @@ VoxelWorld::Built VoxelWorld::build(const Job& job) const {
                             best = e; bd = d; bh = r.ha + (r.hb - r.ha) * t; bt = r.type;
                             bdir = l2 > 1e-6f ? ab / std::sqrt(l2) : glm::vec2(1.f, 0.f);
                             along = glm::dot(p, bdir);
+                            const glm::vec2 off = p - (r.a + ab * t);
+                            blat = bdir.x * off.y - bdir.y * off.x;   // seitlich, mit Vorzeichen (links/rechts der Mitte)
                         }
                     }
                     if (best > 30.f) continue;
@@ -888,7 +896,19 @@ VoxelWorld::Built VoxelWorld::build(const Job& job) const {
                     if (bd <= inner) {
                         c.noTree = true;
                         c.canopyH = 0;
-                        const u8 mat = rail ? BGravel : BAsphalt;
+                        // Belag: Schotter fürs Gleis, Asphalt; Kreisstraßen rissiger Asphalt; Markierungen als Blöcke
+                        const u8 cls = roadClass(bt);
+                        const bool nsDir = std::abs(bdir.y) >= std::abs(bdir.x);
+                        const bool dashOn = std::fmod(std::abs(along), 6.f) < 3.f;
+                        u8 mat = rail ? BGravelDirt : (cls == RTertiary ? BAsphaltCracked : BAsphalt);
+                        if (!rail && L == 0 && !(bt & kRoadLink)) {
+                            if (cls == RMotorway || cls == RTrunk) {
+                                if (std::abs(blat) < 0.75f) mat = BConcrete;                                     // Mittelstreifen
+                                else if (std::abs(std::abs(blat) - 4.1f) < 0.5f && dashOn) mat = nsDir ? BRoadDash : BRoadDashEw;   // Spuren
+                            } else if (cls == RPrimary || cls == RSecondary) {
+                                if (std::abs(blat) < 0.5f && dashOn) mat = nsDir ? BRoadDash : BRoadDashEw;   // Mittellinie
+                            }
+                        }
                         if (water || roadTop - c.top > 4) {
                             // Brücke: Platte auf Fahrbahnhöhe, Pfeiler alle 16 m in der Mitte
                             c.deck = std::max(roadTop, c.wtop);
@@ -900,8 +920,13 @@ VoxelWorld::Built VoxelWorld::build(const Job& job) const {
                             c.sub = BGravel; c.subN = 2;
                             c.wtop = INT_MIN;
                         }
-                        if (rail && L == 0 && bd <= 0.7f && roadClass(bt) != RTram)
-                            c.rail = std::abs(bdir.x) > std::abs(bdir.y) ? BRailEW : BRailNS;
+                        if (rail && L == 0 && bd <= 0.7f && roadClass(bt) != RTram) {
+                            // Kachel nach Richtung: gerade (N-S / O-W) oder schräg (beide Diagonalen)
+                            const f32 ax = std::abs(bdir.x), az = std::abs(bdir.y);
+                            if (ax > az * 2.4f) c.rail = BRailStraightEw;
+                            else if (az > ax * 2.4f) c.rail = BRailStraight;
+                            else c.rail = bdir.x * bdir.y < 0.f ? BRailDiag : BRailDiagEw;
+                        }
                     } else if (!water) {
                         // Böschung: vom Fahrbahnrand Stufe für Stufe zum Gelände (1:1), Bankett aus Kies
                         const f32 e = (bd - inner) / fS0;
@@ -911,7 +936,7 @@ VoxelWorld::Built VoxelWorld::build(const Job& job) const {
                             const i32 nt = std::max(c.top, roadTop - (i32)std::floor(e));
                             if (nt > c.top) { c.top = nt; c.sub = BDirt; c.subN = 3; }
                         }
-                        if (e < 1.f && L == 0) c.surf = rail ? BGravel : BGravel;
+                        if (e < 1.f && L == 0) c.surf = rail ? BGravelDirt : BGravelPath;   // Bankett
                         if (e < 3.f) { c.noTree = true; c.canopyH = 0; }
                     }
                 }
@@ -1021,7 +1046,7 @@ VoxelWorld::Built VoxelWorld::build(const Job& job) const {
         const BlockInfo& bi = kBlocks[b];
         const bool top = f == 2, bottom = f == 3;
         const u8 layer = top ? bi.top : bottom ? bi.bottom : bi.side;
-        u8 flags = top ? bi.flags : bottom ? (u8)(bi.flags & (FLeaf | FIce | FLogTop)) : bi.sideFlags;
+        u8 flags = top ? bi.flags : bottom ? (u8)(bi.flags & (FLeaf | FCutout | FLogTop | FBlockUV)) : bi.sideFlags;
         if (bottom && (b == BGrass || b == BForest)) flags = 0;
         const Col& col = cols[(size_t)(lz + 1) * CP + (lx + 1)];
         glm::vec3 tint = isLeaf(b) ? leafTint(b) * (0.6f + 0.4f * col.tint) : col.tint;
@@ -1115,16 +1140,14 @@ VoxelWorld::Built VoxelWorld::build(const Job& job) const {
                 if (joins(0,  1)) emitBox(lx, y, lz, { 0.44f, ry, 0.62f }, { 0.56f, ry + 0.14f, 1.f }, b);
             }
         } else if (shape == SRail) {
-            // Gleis: Holzschwellen quer, zwei Stahlschienen längs (Spur ~0,72 m im 1-m-Block)
-            const bool ew = b == BRailEW;
-            for (const f32 s0 : { 0.08f, 0.58f }) {
-                if (ew) emitBox(lx, y, lz, { s0, 0.f, 0.02f }, { s0 + 0.34f, 0.10f, 0.98f }, BPlanks);
-                else    emitBox(lx, y, lz, { 0.02f, 0.f, s0 }, { 0.98f, 0.10f, s0 + 0.34f }, BPlanks);
-            }
-            for (const f32 r0 : { 0.14f, 0.78f }) {
-                if (ew) emitBox(lx, y, lz, { 0.f, 0.10f, r0 }, { 1.f, 0.22f, r0 + 0.08f }, BSteel);
-                else    emitBox(lx, y, lz, { r0, 0.10f, 0.f }, { r0 + 0.08f, 0.22f, 1.f }, BSteel);
-            }
+            // Gleis: flache Platte mit der Schienen-Kachel (Schwellen und Schienen im Bild, Rest durchsichtig)
+            emitBox(lx, y, lz, { 0.f, 0.f, 0.f }, { 1.f, 0.05f, 1.f }, b);
+        } else if (shape == SPanel) {
+            // Zaunfeld: dünne Platte in Richtung der Nachbarn (Zaun oder Wand)
+            auto fenceAt = [&](i32 dx, i32 dz) { const u8 n = V.get(lx + dx, y, lz + dz); return kBlocks[n].shape == SPanel || kBlocks[n].shape == SFence || isOpaque(n); };
+            const bool alongZ = (fenceAt(0, -1) || fenceAt(0, 1)) && !(fenceAt(-1, 0) || fenceAt(1, 0));
+            if (alongZ) emitBox(lx, y, lz, { 0.46f, 0.f, 0.f }, { 0.54f, 1.f, 1.f }, b);
+            else        emitBox(lx, y, lz, { 0.f, 0.f, 0.46f }, { 1.f, 1.f, 0.54f }, b);
         } else if (shape == SDoor) {
             // Platte in der Wandebene (Wand links/rechts entlang x → Tür quer in x)
             const bool alongX = isOpaque(V.get(lx - 1, y, lz)) || isOpaque(V.get(lx + 1, y, lz));

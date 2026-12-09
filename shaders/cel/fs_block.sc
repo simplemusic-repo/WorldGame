@@ -54,7 +54,7 @@ void main()
     float logTop    = bitOf(flags, 4.0) * step(0.5, abs(n.y));
     float tinted    = bitOf(flags, 8.0);
     float pathF     = bitOf(flags, 16.0);
-    float iceF      = bitOf(flags, 32.0);
+    float cutF      = bitOf(flags, 32.0);
 
     if (grassSide > 0.5)
     {
@@ -78,8 +78,11 @@ void main()
         vec3  bc = floor(p / S - n * 0.5);
         float ph = dot(bc.xz, vec2(0.37, 0.29)) * S + bc.y * 0.21 * S;
         float tt = u_cloudSh.z;
-        vec2  sway = vec2(sin(tt * 1.7 + ph), cos(tt * 1.3 + ph * 1.3)) * mix(0.035, 0.02, needle)
-                   + vec2(sin(tt * 3.1 + ph * 2.0 + tuv.y * 6.0), 0.0) * 0.008;
+        // nur verzerren, nicht verschieben: an den Kanten der Fläche ist die Bewegung 0, so passen
+        // benachbarte Blöcke immer genau aneinander; in der Mitte wogen die Blätter
+        float edgeW = sin(3.14159 * buv.x) * sin(3.14159 * buv.y);
+        vec2  sway = vec2(sin(tt * 1.7 + ph + buv.y * 3.0), cos(tt * 1.3 + ph * 1.3 + buv.x * 3.0))
+                   * mix(0.045, 0.025, needle) * edgeW;
         vec4  lt = texture2DArray(s_blocks, vec3(tuv * 1.4 + sway, layer));
         col = mix(lt.rgb * 0.42, lt.rgb, lt.a) * tint;
         float e  = mod(floor(v_flow.x + 0.5), 16.0);
@@ -96,8 +99,10 @@ void main()
         vec3  wood = vec3(0.82, 0.66, 0.46) * (0.86 + 0.14 * sin(r * 44.0 + wg_noise(buv * 6.0) * 2.0));
         col = mix(wood, tex, smoothstep(0.40, 0.44, r));
     }
-    if (iceF > 0.5)
-        col = mix(tex, vec3(0.86, 0.94, 1.0), 0.62);
+    if (cutF > 0.5)   // Zaun, Gleis: durchsichtige Stellen der Kachel ausschneiden
+    {
+        if (texture2DArray(s_blocks, vec3(tuv, layer)).a < 0.5) discard;
+    }
 
     // Trampelpfade: oft begangenes Gras wird zu Erde
     if (pathF > 0.5 && n.y > 0.5 && u_wearRect.w > 0.5)

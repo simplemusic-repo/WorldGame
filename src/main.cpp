@@ -296,7 +296,7 @@ int main(int /*argc*/, char** /*argv*/) {
             if (!fs::exists(p, ec)) p = wg::Theme::file("textures/grass.jpg");   // freiwillige Ebenen (Laub)
             layerFiles.push_back(p);
         }
-        blockTex = wg::loadTextureArray(layerFiles);
+        blockTex = wg::loadTextureArray(layerFiles, 0, 256);   // 256 px je Ebene (eine Geländetextur deckt 2 m)
         for (int i = 0; i < wg::LCount; ++i) {
             if (bgfx::isValid(layerIcon[i])) bgfx::destroy(layerIcon[i]);
             layerIcon[i] = wg::loadTextureMipmapped(layerFiles[(size_t)i]);
@@ -474,6 +474,12 @@ int main(int /*argc*/, char** /*argv*/) {
         // nicht in einem Baum stehen: nach oben, bis frei
         for (int k = 0; k < 40 && (voxels.solidAt((i32)std::floor(x), (i32)std::floor(y), (i32)std::floor(z))
                                    || voxels.solidAt((i32)std::floor(x), (i32)std::floor(y + 1.f), (i32)std::floor(z))); ++k) y += 1.f;
+        // im Wasser gelandet (Meer, See): an die Oberfläche, schwimmend statt am Grund
+        if (voxels.blockAt((i32)std::floor(x), (i32)std::floor(y), (i32)std::floor(z)) == wg::BWater) {
+            i32 wy = (i32)std::floor(y);
+            for (int k = 0; k < 600 && voxels.blockAt((i32)std::floor(x), wy + 1, (i32)std::floor(z)) == wg::BWater; ++k) ++wy;
+            y = (f32)(wy + 1) - 0.10f - 0.95f;   // Spiegel 10 % unter der Blockkante, Brust auf Höhe des Spiegels
+        }
         player.place({ x, y, z }, heading);
     };
     auto applyView = [&] { f32 a, b; voxelView(gfx, a, b); voxels.setView(a, b); };
@@ -552,9 +558,6 @@ int main(int /*argc*/, char** /*argv*/) {
             default: break;
             }
         }
-        // Matrix der Figur: in der Auswahl mit den Knöpfen ◀ ▶ drehbar
-        glm::mat4 figMat = player.worldMatrix();
-        if (fe) figMat = glm::rotate(glm::translate(glm::mat4(1.f), player.visualPos()), player.heading() + front.turn, glm::vec3(0, 1, 0));
         auto saveCharPos = [&] {
             wg::CharInfo* c = chars.current();
             if (!c || !worldReady || front.active()) return;
@@ -830,6 +833,10 @@ int main(int /*argc*/, char** /*argv*/) {
         }
 
         // Schattenkarte: Figur und Blöcke um die Figur aus Sicht des Lichts
+        // Matrix der Figur erst jetzt (nach Bewegung und Kamera) – sonst hinkt sie ein Bild hinterher und zittert
+        // (in der Charakterauswahl mit ◀ ▶ drehbar)
+        glm::mat4 figMat = player.worldMatrix();
+        if (fe) figMat = glm::rotate(glm::translate(glm::mat4(1.f), player.visualPos()), player.heading() + front.turn, glm::vec3(0, 1, 0));
         const f32 shadowAmount = shadowsOk && worldReady && !flying ? dayNight.shadowStrength : 0.f;
         glm::mat4 shadowMtxKeep(1.f);
         {
@@ -969,8 +976,18 @@ int main(int /*argc*/, char** /*argv*/) {
                 {   // Kamera im Wasser? weich ein- und ausblenden
                     const glm::vec3 c = camera.position();
                     const bool inW = worldReady && voxels.blockAt((i32)std::floor(c.x), (i32)std::floor(c.y + 0.15f), (i32)std::floor(c.z)) == wg::BWater;
-                    underwater += ((inW ? 1.f : 0.f) - underwater) * (1.f - std::exp(-dt * 8.f));
-                    const float uw[4] = { underwater, timeSec, 0.f, 0.f };
+                    underwater += ((inW ? 1.f : 0.f) - underwater) * (1.f - std::exp(-dt * 25.f));
+                    // Tiefe unter der Oberfläche: nach oben zählen, bis kein Wasser mehr kommt
+                    f32 camDepth = 0.f;
+                    if (inW) {
+                        i32 y = (i32)std::floor(c.y + 0.15f);
+                        const i32 bx = (i32)std::floor(c.x), bz = (i32)std::floor(c.z);
+                        int k = 0;
+                        while (k < 400 && voxels.blockAt(bx, y + 1, bz) == wg::BWater) { ++y; ++k; }
+                        camDepth = (f32)(y + 1) - 0.10f - c.y;
+                        if (k >= 400) camDepth = 400.f;
+                    }
+                    const float uw[4] = { underwater, timeSec, camDepth, 0.f };   // sofort, ohne Nachlauf (sonst kurz heller Grund)
                     bgfx::setUniform(u_water, uw);
                 }
                 bgfx::setTexture(0, s_scene, sceneColor);

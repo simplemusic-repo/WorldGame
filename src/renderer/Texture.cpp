@@ -66,10 +66,10 @@ std::vector<u8> readFile(const std::string& path) {
 }
 } // namespace
 
-bgfx::TextureHandle loadTextureArray(const std::vector<std::string>& paths, u64 samplerFlags) {
+bgfx::TextureHandle loadTextureArray(const std::vector<std::string>& paths, u64 samplerFlags, int size) {
     if (paths.empty()) return BGFX_INVALID_HANDLE;
 
-    int W = 0, H = 0;
+    int W = size, H = size;
     std::vector<u8> all;
     for (const std::string& path : paths) {
         const std::vector<u8> file = readFile(path);
