@@ -1,0 +1,63 @@
+#pragma once
+#include "core/Types.h"
+
+#include <bgfx/bgfx.h>
+#include <glm/glm.hpp>
+#include <string>
+
+// ─────────────────────────────────────────────────────────────
+//  BlockFigure.h  –  Spielfigur aus Blöcken (wie in Minecraft)
+//
+//  Kopf, Rumpf, zwei Arme, zwei Beine – jeder Teil ein Quader,
+//  bemalt mit dem Haut-Tileset des Spielers (assets/skins/
+//  gnome_skins.jpg: links Gnom, rechts Gnomin, als ausgeklappte
+//  Würfel). Die Teile drehen sich um Hüfte, Schulter und Hals:
+//  Stehen (atmen), Gehen, Rennen, Springen, Schwimmen, Abbauen.
+// ─────────────────────────────────────────────────────────────
+
+namespace wg {
+
+struct FigVertex {
+    f32 x, y, z;
+    f32 nx, ny, nz;
+    f32 u, v;
+    static bgfx::VertexLayout layout;
+    static void initLayout();
+};
+
+class BlockFigure {
+public:
+    ~BlockFigure();
+    void release();
+    // skin: 0 = Gnom, 1 = Gnomin
+    bool load(const std::string& assetsDir, int skin);
+    [[nodiscard]] bool valid() const { return bgfx::isValid(m_tex) && bgfx::isValid(m_vb[0]); }
+
+    // fwd/side: Geschwindigkeit (m/s) relativ zur Körperrichtung
+    void update(f32 dt, f32 fwd, f32 side, f32 runSpeed, bool airborne, bool swimming);
+    void swing() { m_swingT = 0.f; }   // Arm schwingen (Abbauen / Setzen)
+
+    void draw(bgfx::ViewId view, bgfx::ProgramHandle prog, const glm::mat4& world) const;
+    void drawDepth(bgfx::ViewId view, bgfx::ProgramHandle prog, const glm::mat4& world) const;
+
+    static constexpr f32 kHeight = 1.30f;   // Größe der Figur (m)
+
+private:
+    enum Part { Head, Body, ArmR, ArmL, LegR, LegL, Count };
+    void submit(bgfx::ViewId view, bgfx::ProgramHandle prog, const glm::mat4& world, u64 state) const;
+    [[nodiscard]] glm::mat4 partMatrix(int p) const;
+
+    bgfx::VertexBufferHandle m_vb[Count] = { BGFX_INVALID_HANDLE, BGFX_INVALID_HANDLE, BGFX_INVALID_HANDLE,
+                                             BGFX_INVALID_HANDLE, BGFX_INVALID_HANDLE, BGFX_INVALID_HANDLE };
+    bgfx::IndexBufferHandle  m_ib = BGFX_INVALID_HANDLE;
+    bgfx::TextureHandle      m_tex = BGFX_INVALID_HANDLE;
+    bgfx::UniformHandle      m_sampler = BGFX_INVALID_HANDLE;
+    int m_skin = -1;
+
+    // Animation
+    f32 m_phase = 0.f, m_amp = 0.f, m_time = 0.f, m_run = 0.f;
+    f32 m_air = 0.f, m_swim = 0.f;
+    f32 m_swingT = 10.f;
+};
+
+} // namespace wg

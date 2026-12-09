@@ -62,4 +62,12 @@ bgfx::ProgramHandle createPlantProgram();   // gemalte Blumen/Kräuter (Tileset)
 bgfx::ProgramHandle createShadowTreeProgram();  // Schattenkarte: Bäume
 bgfx::ProgramHandle createShadowRockProgram();  // Schattenkarte: Steine    // Schrift (Abstandsfeld)    // Figur mit Skelett und Textur
 
+// Blockwelt und Blockfigur
+bgfx::ProgramHandle createBlockProgram();
+bgfx::ProgramHandle createBlockWaterProgram();
+bgfx::ProgramHandle createShadowBlockProgram();
+bgfx::ProgramHandle createFigureProgram();
+bgfx::ProgramHandle createShadowFigureProgram();
+void bindShadowTexture();   // nur die Schattenkarte (Stufe 4)
+
 } // namespace wg

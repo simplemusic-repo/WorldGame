@@ -28,6 +28,11 @@ class WorldData;
 // Waldboden an einem Ort (0 … 1), passend zu den Bäumen; needle = Nadelanteil
 void forestStats(const WorldData& world);   // WG_FORESTSTAT: Waldanteil prüfen
 f32 forestFloorAt(const WorldData& world, f64 lat, f64 lon, f32 x, f32 z, f32* needle = nullptr);
+// Biom an einem Ort (für die Blockwelt): Waldbedeckung, Nadelanteil, Savanne/Tropen/Wüste, Schneegrenze (m)
+struct BiomeSpot { f32 cover = 0.f, needle = 0.f, lone = 0.f, bush = 0.f; bool savanna = false, tropical = false, desert = false; f32 snowM = 3000.f; };
+BiomeSpot biomeAt(const WorldData& world, f64 lat, f64 lon);
+f32 forestCoverAt(f32 cover, f32 x, f32 z);     // Wald (0…1) mit Lichtungen und Hainen
+f32 standNeedleAt(f32 x, f32 z, f32 needle);    // Bestand: eher Nadel- oder Laubwald
 
 class TreeField {
 public:

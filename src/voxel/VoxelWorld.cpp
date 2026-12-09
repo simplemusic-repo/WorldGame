@@ -1,0 +1,970 @@
+#include "voxel/VoxelWorld.h"
+#include "core/Log.h"
+#include "renderer/Frustum.h"
+#include "terrain/DetailPatch.h"
+#include "vegetation/Trees.h"
+#include "world/WorldData.h"
+
+#include <SDL.h>
+#include <algorithm>
+#include <climits>
+#include <cmath>
+#include <cstdio>
+#include <cstring>
+
+namespace wg {
+
+bgfx::VertexLayout BlockVertex::layout;
+void BlockVertex::initLayout() {
+    layout.begin()
+        .add(bgfx::Attrib::Position,  3, bgfx::AttribType::Float)
+        .add(bgfx::Attrib::Color0,    4, bgfx::AttribType::Uint8, true)
+        .add(bgfx::Attrib::TexCoord3, 4, bgfx::AttribType::Uint8, true)   // normiert (überall unterstützt), im Shader ×255
+        .end();
+}
+
+namespace {
+
+constexpr i32 C  = VoxelWorld::kChunk;
+constexpr i32 CP = VoxelWorld::kChunk + 2;   // mit Rand
+
+inline u32 hash3(i32 x, i32 y, u32 s) {
+    u32 h = (u32)x * 0x8da6b343u ^ (u32)y * 0xd8163841u ^ s * 0xcb1ab31fu;
+    h ^= h >> 13; h *= 0x5bd1e995u; h ^= h >> 15;
+    return h;
+}
+inline f32 u01(u32 h) { return (f32)(h & 0xFFFFFF) / (f32)0x1000000; }
+
+struct Rng {
+    u32 s;
+    explicit Rng(u32 seed) : s(seed ? seed : 1u) {}
+    u32 next() { s ^= s << 13; s ^= s >> 17; s ^= s << 5; return s; }
+    f32 f() { return u01(next()); }
+    i32 i(i32 lo, i32 hi) { return lo + (i32)(f() * (f32)(hi - lo + 1)); }
+};
+
+inline u32 packTint(const glm::vec3& c, f32 ao) {
+    auto b = [](f32 v) { return (u32)std::clamp((i32)std::lround(v * 255.f), 0, 255); };
+    return b(c.r * 0.5f) | (b(c.g * 0.5f) << 8) | (b(c.b * 0.5f) << 16) | (b(ao) << 24);
+}
+
+// ── Säulen: Höhe, Wasser, Material, Biomfarbe ──────────────
+struct Col {
+    i32 top = 0;            // oberster fester Block
+    i32 wtop = INT_MIN;     // Wasser füllt top+1 … wtop-1
+    u8  surf = BGrass, sub = BDirt, subN = 3;
+    u8  canopyLeaf = 0;     // ferne Stufen: Laub als Waldmasse
+    i16 canopyH = 0;        // Blöcke Laub über dem Boden (ferne Stufen)
+    glm::vec3 tint{ 1.f };
+    f32 fc = 0.f, needle = 0.f, hm = 0.f, treeLine = 0.f;
+    bool desert = false, savanna = false, tropical = false;
+    f32 lone = 0.f, bush = 0.f, level = kNoWater;
+};
+
+struct Gen {
+    WorldData* W;
+    WorldOrigin o;
+
+    Col column(i32 bx, i32 bz, i32 S, i32 L) const {
+        const f32 x = ((f32)bx + 0.5f) * (f32)S, z = ((f32)bz + 0.5f) * (f32)S;
+        bool wf = false;
+        const f32 h = detailedHeight(*W, o, x, z, 1.f, &wf);
+        f64 lat, lon;
+        o.toLatLon({ x, 0.f, z }, lat, lon);
+        Col c;
+        c.top = (i32)std::floor(h / (f32)S);
+        const f32 lv = waterLevelAt(*W, lat, lon);
+        c.level = lv == kNoWater ? kNoWater : lv * o.heightScale;
+        f32 wl = wf ? c.level : kNoWater;
+        Pond pd;
+        if (S <= 2 && pondAt(*W, o, x, z, &pd)) wl = std::max(wl, pd.waterY);
+        if (wl != kNoWater && wl > h + 0.2f * (f32)S)
+            c.wtop = std::max((i32)std::floor(wl / (f32)S + 0.5f), c.top + 2);
+
+        const BiomeSpot b = biomeAt(*W, lat, lon);
+        c.desert = b.desert; c.savanna = b.savanna; c.tropical = b.tropical; c.lone = b.lone; c.bush = b.bush;
+        c.hm = WorldData::realHeight(h / o.heightScale);
+        c.treeLine = b.snowM - 900.f;
+        c.fc = b.cover > 0.05f ? forestCoverAt(b.cover, x, z) : 0.f;
+        c.needle = std::clamp(standNeedleAt(x, z, b.needle) + std::clamp((c.hm - (c.treeLine - 500.f)) / 500.f, 0.f, 1.f), 0.f, 1.f);
+        const f32 n1 = gradientNoise(x / 37.0 + 3.0, z / 37.0 - 5.0);
+        const f32 n2 = gradientNoise(x / 23.0 - 11.0, z / 23.0 + 2.0);
+        const bool under = c.wtop > c.top + 1;
+
+        if (under) {
+            c.surf = (wl - h < 3.f) ? BSand : (n1 > 0.f ? BGravel : BDirt);
+            c.sub = c.surf == BSand ? BSand : BDirt;
+        } else if (c.hm > b.snowM + n1 * 260.f) {
+            c.surf = BSnow; c.sub = BStone; c.subN = 1;
+        } else if (c.hm > c.treeLine + 150.f + n1 * 200.f) {
+            c.surf = n2 > 0.22f ? BScree : (n2 < -0.28f ? BGravel : (n1 > 0.2f ? BGrass : BStone));
+            c.sub = BStone; c.subN = 1;
+        } else if (b.desert) {
+            c.surf = n1 > 0.32f ? BDryEarth : BSand; c.sub = BSand; c.subN = 4;
+        } else if (c.level != kNoWater && h < c.level + 1.8f && !under) {
+            c.surf = BSand; c.sub = BSand; c.subN = 3;   // Strand
+        } else if (c.fc > 0.45f) {
+            c.surf = BForest;
+        } else if (b.savanna && n1 > 0.35f) {
+            c.surf = BDryEarth;
+        } else {
+            c.surf = BGrass;
+        }
+        // Biomfarbe für Gras und Laub
+        glm::vec3 t(1.f);
+        if (b.tropical)                 t = { 0.82f, 1.04f, 0.78f };
+        else if (b.savanna || b.desert) t = { 1.22f, 1.02f, 0.56f };
+        else if (c.needle > 0.6f)       t = { 0.86f, 0.96f, 0.84f };
+        if (c.hm > c.treeLine - 300.f && !b.tropical) t *= glm::vec3(1.02f, 0.94f, 0.72f);   // Almwiese
+        c.tint = t * (1.f + 0.08f * n1);
+
+        // ferne Stufen: Wald als blockige Laubmasse
+        if (L >= 1 && L <= 4 && !under && c.fc > 0.3f && (c.surf == BForest || c.surf == BGrass)) {
+            const u32 hh = hash3(bx, bz, 0x77u + (u32)L);
+            if (u01(hh) < 0.35f + 0.6f * c.fc) {
+                const f32 hM = (c.needle > 0.5f ? 12.f : 9.f) + 6.f * u01(hh >> 3);
+                c.canopyH = (i16)std::max(1, (i32)std::lround(hM / (f32)S));
+                c.canopyLeaf = b.tropical ? BLeafJungle : (c.needle > 0.5f ? BLeafSpruce : BLeafOak);
+            }
+        }
+        return c;
+    }
+};
+
+// ── Bäume (nur 1-m-Stufe) ──────────────────────────────────
+enum TreeType : u8 { TOak, TBirch, TSpruce, TFir, TPine, TJungle, TAcacia, TPalm, TBush, TDead };
+struct TreeSpec { i32 x, y, z; u8 type, leaf; u32 seed; };
+
+template <class SetFn>
+void placeTree(const TreeSpec& t, SetFn&& set) {
+    Rng r(t.seed);
+    auto log = [&](i32 x, i32 y, i32 z, u8 b) { set(x, y, z, b, true); };
+    auto leaf = [&](i32 x, i32 y, i32 z) { set(x, y, z, t.leaf, false); };
+    auto blobAt = [&](f32 cx, f32 cy, f32 cz, f32 rx, f32 ry, f32 holes) {
+        const i32 ix = (i32)std::ceil(rx), iy = (i32)std::ceil(ry);
+        for (i32 dy = -iy; dy <= iy; ++dy)
+            for (i32 dz = -ix; dz <= ix; ++dz)
+                for (i32 dx = -ix; dx <= ix; ++dx) {
+                    const f32 fx = (f32)dx + 0.5f - (cx - std::floor(cx)), fz = (f32)dz + 0.5f - (cz - std::floor(cz));
+                    const f32 fy = (f32)dy;
+                    const f32 d = (fx * fx + fz * fz) / (rx * rx) + fy * fy / (ry * ry);
+                    if (d > 1.f) continue;
+                    if (d > 0.55f && r.f() < holes) continue;   // ausgefranster Rand
+                    leaf((i32)std::floor(cx) + dx, (i32)std::floor(cy) + dy, (i32)std::floor(cz) + dz);
+                }
+    };
+    const i32 x = t.x, y = t.y, z = t.z;
+    switch (t.type) {
+    case TOak: {
+        const i32 h = r.i(4, 7);
+        const f32 rr = 2.2f + 1.2f * r.f();
+        blobAt((f32)x + 0.5f, (f32)(y + h), (f32)z + 0.5f, rr, rr * (0.75f + 0.2f * r.f()), 0.4f);
+        // 1–3 Äste mit eigenem kleinen Laubballen
+        const i32 nb = r.i(1, 3);
+        for (i32 k = 0; k < nb; ++k) {
+            const f32 a = r.f() * 6.2832f;
+            const i32 dx = (i32)std::lround(std::cos(a) * 2.f), dz = (i32)std::lround(std::sin(a) * 2.f);
+            const i32 by = y + h - 2 - r.i(0, 1);
+            log(x + dx / 2, by, z + dz / 2, BLogOak);
+            log(x + dx, by + 1, z + dz, BLogOak);
+            blobAt((f32)(x + dx) + 0.5f, (f32)(by + 2), (f32)(z + dz) + 0.5f, 1.6f, 1.2f, 0.45f);
+        }
+        for (i32 k = 0; k < h; ++k) log(x, y + k, z, r.f() < 0.12f ? BLogMoss : BLogOak);
+        break;
+    }
+    case TBirch: {
+        const i32 h = r.i(5, 8);
+        blobAt((f32)x + 0.5f, (f32)(y + h - 1), (f32)z + 0.5f, 1.8f + 0.5f * r.f(), 2.4f, 0.35f);
+        for (i32 k = 0; k < h; ++k) log(x, y + k, z, BLogBirch);
+        break;
+    }
+    case TSpruce: case TFir: {
+        const i32 h = t.type == TSpruce ? r.i(8, 14) : r.i(7, 11);
+        const i32 start = r.i(2, 3);
+        const f32 wide = t.type == TFir ? 0.55f : 0.42f;
+        for (i32 k = start; k <= h; ++k) {
+            const f32 u = (f32)(h - k) / (f32)(h - start + 1);
+            f32 rr = 0.6f + u * (2.2f + 2.2f * wide) * ((k - start) % 2 == 0 ? 1.f : 0.72f);
+            const i32 ir = (i32)std::ceil(rr);
+            for (i32 dz = -ir; dz <= ir; ++dz)
+                for (i32 dx = -ir; dx <= ir; ++dx) {
+                    const f32 d = std::sqrt((f32)(dx * dx + dz * dz));
+                    if (d > rr) continue;
+                    if (d > rr - 0.8f && r.f() < 0.3f) continue;
+                    leaf(x + dx, y + k, z + dz);
+                }
+        }
+        leaf(x, y + h + 1, z);
+        leaf(x, y + h + 2, z);
+        for (i32 k = 0; k < h; ++k) log(x, y + k, z, BLogSpruce);
+        break;
+    }
+    case TPine: {
+        const i32 h = r.i(9, 13);
+        blobAt((f32)x + 0.5f, (f32)(y + h), (f32)z + 0.5f, 2.4f + r.f(), 1.3f, 0.35f);
+        if (r.f() < 0.6f) blobAt((f32)x + 0.5f + (r.f() - 0.5f) * 2.f, (f32)(y + h - 3), (f32)z + 0.5f + (r.f() - 0.5f) * 2.f, 1.6f, 0.9f, 0.4f);
+        for (i32 k = 0; k < h; ++k) log(x, y + k, z, BLogOak);
+        break;
+    }
+    case TJungle: {
+        const i32 h = r.i(10, 16);
+        const bool thick = r.f() < 0.4f;
+        blobAt((f32)x + (thick ? 1.f : 0.5f), (f32)(y + h), (f32)z + (thick ? 1.f : 0.5f), 3.2f + r.f(), 1.8f, 0.35f);
+        blobAt((f32)x + 0.5f + 2.f, (f32)(y + h - 4), (f32)z + 0.5f, 1.8f, 1.0f, 0.4f);
+        for (i32 k = 0; k < h; ++k) {
+            log(x, y + k, z, BLogMoss);
+            if (thick) { log(x + 1, y + k, z, BLogMoss); log(x, y + k, z + 1, BLogMoss); log(x + 1, y + k, z + 1, BLogMoss); }
+        }
+        log(x + 1, y + h - 4, z, BLogMoss);
+        break;
+    }
+    case TAcacia: {
+        const i32 h = r.i(4, 6);
+        const f32 a = r.f() * 6.2832f;
+        const i32 ox = (i32)std::lround(std::cos(a) * 2.f), oz = (i32)std::lround(std::sin(a) * 2.f);
+        for (i32 k = 0; k < h; ++k) {
+            const f32 u = (f32)k / (f32)h;
+            log(x + (i32)std::lround(ox * u * u), y + k, z + (i32)std::lround(oz * u * u), BLogOak);
+        }
+        blobAt((f32)(x + ox) + 0.5f, (f32)(y + h), (f32)(z + oz) + 0.5f, 3.2f + r.f(), 0.9f, 0.3f);
+        break;
+    }
+    case TPalm: {
+        const i32 h = r.i(5, 8);
+        const f32 a = r.f() * 6.2832f;
+        const f32 lx = std::cos(a), lz = std::sin(a);
+        i32 tx = x, tz = z;
+        for (i32 k = 0; k < h; ++k) {
+            tx = x + (i32)std::lround(lx * 1.5f * (f32)k * k / (f32)(h * h));
+            tz = z + (i32)std::lround(lz * 1.5f * (f32)k * k / (f32)(h * h));
+            log(tx, y + k, tz, BLogBirch);
+        }
+        const i32 ty = y + h;
+        leaf(tx, ty, tz);
+        for (i32 d = 0; d < 4; ++d) {
+            const i32 dx = d == 0 ? 1 : d == 1 ? -1 : 0, dz = d == 2 ? 1 : d == 3 ? -1 : 0;
+            for (i32 k = 1; k <= 3; ++k) leaf(tx + dx * k, ty - (k == 3 ? 1 : 0), tz + dz * k);
+        }
+        break;
+    }
+    case TBush:
+        blobAt((f32)x + 0.5f, (f32)y, (f32)z + 0.5f, 1.2f + 0.6f * r.f(), 1.0f, 0.3f);
+        break;
+    case TDead: {
+        const i32 h = r.i(3, 6);
+        for (i32 k = 0; k < h; ++k) log(x, y + k, z, BLogSpruce);
+        log(x + 1, y + h - 1, z, BLogSpruce);
+        log(x - 1, y + h - 2, z + 1, BLogSpruce);
+        break;
+    }
+    }
+}
+
+constexpr i32 kTreeCell = 5;    // ein möglicher Baum je 5 × 5 m
+constexpr i32 kTreeReach = 5;   // Kronen ragen höchstens so weit über die Säule hinaus
+constexpr i32 kTreeTall = 24;
+
+void collectTrees(const Gen& g, i32 bx0, i32 bz0, std::vector<TreeSpec>& out) {
+    const i32 x0 = bx0 - 1 - kTreeReach, z0 = bz0 - 1 - kTreeReach;
+    const i32 x1 = bx0 + C + kTreeReach, z1 = bz0 + C + kTreeReach;
+    for (i32 gz = (i32)std::floor((f32)z0 / kTreeCell); gz <= (i32)std::floor((f32)z1 / kTreeCell); ++gz)
+        for (i32 gx = (i32)std::floor((f32)x0 / kTreeCell); gx <= (i32)std::floor((f32)x1 / kTreeCell); ++gx) {
+            const u32 h = hash3(gx, gz, 0x7ee5u);
+            const i32 tx = gx * kTreeCell + (i32)(u01(h >> 4) * kTreeCell), tz = gz * kTreeCell + (i32)(u01(h >> 9) * kTreeCell);
+            if (tx < x0 || tx > x1 || tz < z0 || tz > z1) continue;
+            const f32 r0 = u01(h);
+            if (r0 > 0.92f) continue;   // schnell: die meisten Zellen fallen weg
+            const Col c = g.column(tx, tz, 1, 0);
+            if (c.wtop > c.top + 1) continue;
+            if (c.surf != BGrass && c.surf != BForest && c.surf != BDirt && c.surf != BDryEarth && c.surf != BSand) continue;
+            if (c.hm > c.treeLine + 120.f) continue;
+            const f32 pTree = c.fc > 0.3f ? 0.22f + 0.6f * c.fc : c.lone * 7.f;
+            const f32 pBush = c.bush * 6.f + (c.fc > 0.3f ? 0.05f : 0.f);
+            TreeSpec t{ tx, c.top + 1, tz, TOak, BLeafOak, hash3(tx, tz, 0x51u) };
+            const u32 h2 = hash3(tx, tz, 0x9au);
+            if (r0 < pTree) {
+                if (c.surf == BSand && !c.desert) continue;
+                if (c.tropical) { t.type = TJungle; t.leaf = BLeafJungle; }
+                else if (c.savanna) { t.type = TAcacia; t.leaf = BLeafOak; }
+                else if (c.desert) {
+                    if (c.level == kNoWater) continue;
+                    t.type = TPalm; t.leaf = BLeafJungle;
+                } else if (u01(h2) < c.needle) {
+                    const f32 f = gradientNoise(tx / 210.0 + 4.0, tz / 210.0 - 9.0);
+                    t.type = f > 0.18f ? TPine : (f < -0.2f ? TFir : TSpruce);
+                    t.leaf = BLeafSpruce;
+                } else {
+                    t.type = u01(h2 >> 7) < 0.22f ? TBirch : TOak;
+                    t.leaf = t.type == TBirch ? BLeafBirch : BLeafOak;
+                    const f32 au = gradientNoise(tx / 300.0 - 71.0, tz / 300.0 + 13.0) * 0.5f + 0.5f;
+                    if (au > 0.80f || u01(h2 >> 3) < 0.01f) t.leaf = BLeafAutumn;
+                }
+                if (u01(h2 >> 12) < 0.015f) t.type = TDead;
+            } else if (r0 < pTree + pBush) {
+                if (c.surf == BSand) continue;
+                t.type = TBush;
+                t.leaf = c.tropical ? BLeafJungle : BLeafOak;
+            } else continue;
+            out.push_back(t);
+        }
+}
+
+// Laubfarben je Blockart (×2 im Shader)
+glm::vec3 leafTint(u8 b) {
+    switch (b) {
+    case BLeafBirch:  return { 1.02f, 1.10f, 0.58f };
+    case BLeafSpruce: return { 0.58f, 0.80f, 0.68f };
+    case BLeafAutumn: return { 1.70f, 0.94f, 0.30f };
+    case BLeafJungle: return { 0.66f, 0.96f, 0.50f };
+    default:          return { 0.78f, 0.92f, 0.58f };
+    }
+}
+
+} // namespace
+
+// ─────────────────────────────────────────────────────────────
+VoxelWorld::~VoxelWorld() { shutdown(); }
+
+void VoxelWorld::start(WorldData* world, const WorldOrigin& origin) {
+    shutdown();
+    m_world = world;
+    m_origin = origin;
+    m_stop = false;
+    m_lastFocus = glm::vec2(1e30f);
+    m_forceDesired = true;
+    loadEdits();
+    const u32 hw = std::max(2u, std::thread::hardware_concurrency());
+    const u32 n = std::clamp(hw - 1u, 2u, 6u);
+    for (u32 i = 0; i < n; ++i) m_threads.emplace_back([this] { worker(); });
+}
+
+void VoxelWorld::shutdown() {
+    m_stop = true;
+    m_jobCv.notify_all();
+    for (auto& t : m_threads) if (t.joinable()) t.join();
+    m_threads.clear();
+    {
+        std::lock_guard<std::mutex> lk(m_jobMutex);
+        m_jobs.clear();
+    }
+    {
+        std::lock_guard<std::mutex> lk(m_resMutex);
+        m_results.clear();
+    }
+    if (m_editsDirty) saveEdits();
+    for (auto& [k, c] : m_chunks) destroyMesh(c.mesh);
+    m_chunks.clear();
+    m_vol.clear();
+    m_desired.clear();
+    m_drawList.clear();
+    m_pendingJobs = 0;
+}
+
+void VoxelWorld::destroyMesh(Mesh& m) {
+    if (bgfx::isValid(m.vb)) bgfx::destroy(m.vb);
+    if (bgfx::isValid(m.ib)) bgfx::destroy(m.ib);
+    if (bgfx::isValid(m.wvb)) bgfx::destroy(m.wvb);
+    if (bgfx::isValid(m.wib)) bgfx::destroy(m.wib);
+    m = Mesh{};
+}
+
+// ── Viertelbaum: nah fein, fern grob ───────────────────────
+void VoxelWorld::refine(i32 L, i32 cx, i32 cz, const glm::vec2& f, std::vector<u64>& out) const {
+    const f32 size = (f32)(C << L);
+    const f32 x0 = (f32)cx * size, z0 = (f32)cz * size;
+    const f32 dx = std::max({ x0 - f.x, 0.f, f.x - (x0 + size) });
+    const f32 dz = std::max({ z0 - f.y, 0.f, f.y - (z0 + size) });
+    const f32 d = std::sqrt(dx * dx + dz * dz);
+    if (d > m_maxDist) return;
+    // Teilungsabstand je Stufe: Ring jeder Stufe mindestens 1,5 Chunks breit
+    f32 D = m_lod0;
+    for (i32 l = 2; l <= L; ++l) D = std::max(2.5f * (f32)(C << l), D + 1.5f * (f32)(C << l));
+    if (L > 0 && d < D) {
+        for (i32 k = 0; k < 4; ++k) refine(L - 1, cx * 2 + (k & 1), cz * 2 + (k >> 1), f, out);
+        return;
+    }
+    out.push_back(key(L, cx, cz));
+}
+
+void VoxelWorld::computeDesired(const glm::vec3& focus) {
+    const glm::vec2 f(focus.x, focus.z);
+    std::vector<u64> want;
+    const f32 top = (f32)(C << kMaxLevel);
+    const i32 r = (i32)std::ceil(m_maxDist / top) + 1;
+    const i32 fx = (i32)std::floor(f.x / top), fz = (i32)std::floor(f.y / top);
+    for (i32 z = fz - r; z <= fz + r; ++z)
+        for (i32 x = fx - r; x <= fx + r; ++x) refine(kMaxLevel, x, z, f, want);
+    m_desired = want;
+
+    // Aufträge: was fehlt, nach Entfernung (nahe und feine zuerst)
+    std::vector<Job> jobs;
+    for (u64 k : want) {
+        auto it = m_chunks.find(k);
+        if (it == m_chunks.end()) {
+            Chunk c;
+            c.L = (i32)(k >> 58);
+            c.cx = (i32)((k >> 29) & 0x1FFFFFFF) - (1 << 27);
+            c.cz = (i32)(k & 0x1FFFFFFF) - (1 << 27);
+            it = m_chunks.emplace(k, c).first;
+        }
+        Chunk& c = it->second;
+        c.lastUsed = m_clock;
+        if (c.pending || (c.ready && c.meshVersion == c.version)) continue;
+        Job j{ c.L, c.cx, c.cz, c.version, 0.f, {} };
+        const f32 size = (f32)(C << c.L);
+        const f32 mx = ((f32)c.cx + 0.5f) * size, mz = ((f32)c.cz + 0.5f) * size;
+        j.prio = std::sqrt((mx - f.x) * (mx - f.x) + (mz - f.y) * (mz - f.y)) / (1.f + 0.15f * (f32)c.L) - (c.ready ? 0.f : 0.f);
+        if (c.L == 0) j.edits = editsAround(c.cx, c.cz);
+        c.pending = true;
+        jobs.push_back(std::move(j));
+    }
+    std::sort(jobs.begin(), jobs.end(), [](const Job& a, const Job& b) { return a.prio < b.prio; });
+    if (!jobs.empty()) {
+        std::lock_guard<std::mutex> lk(m_jobMutex);
+        // alte, nicht mehr gewollte Aufträge verwerfen (sie werden bei Bedarf neu gestellt)
+        for (Job& old : m_jobs) {
+            auto it = m_chunks.find(key(old.L, old.cx, old.cz));
+            if (it != m_chunks.end()) it->second.pending = false;
+        }
+        m_jobs.clear();
+        for (auto& j : jobs) { m_chunks[key(j.L, j.cx, j.cz)].pending = true; m_jobs.push_back(std::move(j)); }
+        m_pendingJobs = (i32)m_jobs.size();
+    } else {
+        std::lock_guard<std::mutex> lk(m_jobMutex);
+        for (Job& old : m_jobs) {
+            auto it = m_chunks.find(key(old.L, old.cx, old.cz));
+            if (it != m_chunks.end()) it->second.pending = false;
+        }
+        m_jobs.clear();
+        m_pendingJobs = 0;
+    }
+    m_jobCv.notify_all();
+    rebuildDrawList();
+}
+
+void VoxelWorld::rebuildDrawList() {
+    m_drawList.clear();
+    std::unordered_map<u64, bool> used;
+    u64 tris = 0;
+    for (u64 k : m_desired) {
+        auto it = m_chunks.find(k);
+        if (it != m_chunks.end() && it->second.ready) {
+            if (!used[k]) { used[k] = true; m_drawList.push_back(k); tris += it->second.mesh.tris; }
+            continue;
+        }
+        // noch nicht fertig: gröberen Vorfahren zeigen, falls vorhanden (kein Loch)
+        i32 L = (i32)(k >> 58);
+        i32 cx = (i32)((k >> 29) & 0x1FFFFFFF) - (1 << 27), cz = (i32)(k & 0x1FFFFFFF) - (1 << 27);
+        bool found = false;
+        while (L < kMaxLevel && !found) {
+            ++L; cx = fdiv(cx, 2); cz = fdiv(cz, 2);
+            const u64 pk = key(L, cx, cz);
+            auto pit = m_chunks.find(pk);
+            if (pit != m_chunks.end() && pit->second.ready) {
+                pit->second.lastUsed = m_clock;
+                if (!used[pk]) { used[pk] = true; m_drawList.push_back(pk); tris += pit->second.mesh.tris; }
+                found = true;
+            }
+        }
+        if (!found) {   // sonst feinere Kinder, die schon da sind
+            const i32 L0 = (i32)(k >> 58);
+            if (L0 > 0) {
+                const i32 ccx = (i32)((k >> 29) & 0x1FFFFFFF) - (1 << 27), ccz = (i32)(k & 0x1FFFFFFF) - (1 << 27);
+                for (i32 q = 0; q < 4; ++q) {
+                    const u64 ck = key(L0 - 1, ccx * 2 + (q & 1), ccz * 2 + (q >> 1));
+                    auto cit = m_chunks.find(ck);
+                    if (cit != m_chunks.end() && cit->second.ready && !used[ck]) {
+                        cit->second.lastUsed = m_clock;
+                        used[ck] = true; m_drawList.push_back(ck); tris += cit->second.mesh.tris;
+                    }
+                }
+            }
+        }
+    }
+    m_tris = tris;
+}
+
+void VoxelWorld::update(const glm::vec3& focus) {
+    m_clock += 1.0 / 60.0;
+    const glm::vec2 f(focus.x, focus.z);
+    bool uploaded = false;
+    {   // fertige Netze hochladen (begrenzt je Bild)
+        std::vector<Built> res;
+        {
+            std::lock_guard<std::mutex> lk(m_resMutex);
+            res.swap(m_results);
+        }
+        const u64 t0 = SDL_GetPerformanceCounter();
+        const u64 budget = SDL_GetPerformanceFrequency() / 250;   // 4 ms
+        size_t i = 0;
+        for (; i < res.size(); ++i) {
+            upload(res[i]);
+            uploaded = true;
+            if (SDL_GetPerformanceCounter() - t0 > budget) { ++i; break; }
+        }
+        if (i < res.size()) {   // Rest im nächsten Bild
+            std::lock_guard<std::mutex> lk(m_resMutex);
+            for (; i < res.size(); ++i) m_results.push_back(std::move(res[i]));
+        }
+    }
+    if (m_forceDesired || glm::length(f - m_lastFocus) > 4.f) {
+        m_forceDesired = false;
+        m_lastFocus = f;
+        computeDesired(focus);
+        // unbenutzte Stücke nach einer Weile freigeben
+        for (auto it = m_chunks.begin(); it != m_chunks.end();) {
+            Chunk& c = it->second;
+            if (!c.pending && m_clock - c.lastUsed > 6.0) {
+                destroyMesh(c.mesh);
+                if (c.L == 0) m_vol.erase(it->first);
+                it = m_chunks.erase(it);
+            } else ++it;
+        }
+    } else if (uploaded) rebuildDrawList();
+}
+
+void VoxelWorld::upload(Built& b) {
+    const u64 k = key(b.L, b.cx, b.cz);
+    auto it = m_chunks.find(k);
+    if (it == m_chunks.end()) return;   // inzwischen verworfen
+    Chunk& c = it->second;
+    if (b.version < c.meshVersion) return;
+    if (b.version == c.version) c.pending = false;
+    destroyMesh(c.mesh);
+    if (!b.idx.empty()) {
+        c.mesh.vb = bgfx::createVertexBuffer(bgfx::copy(b.v.data(), (u32)(b.v.size() * sizeof(BlockVertex))), BlockVertex::layout);
+        c.mesh.ib = bgfx::createIndexBuffer(bgfx::copy(b.idx.data(), (u32)(b.idx.size() * sizeof(u32))), BGFX_BUFFER_INDEX32);
+    }
+    if (!b.widx.empty()) {
+        c.mesh.wvb = bgfx::createVertexBuffer(bgfx::copy(b.wv.data(), (u32)(b.wv.size() * sizeof(BlockVertex))), BlockVertex::layout);
+        c.mesh.wib = bgfx::createIndexBuffer(bgfx::copy(b.widx.data(), (u32)(b.widx.size() * sizeof(u32))), BGFX_BUFFER_INDEX32);
+    }
+    c.mesh.mn = b.mn; c.mesh.mx = b.mx;
+    c.mesh.tris = (u32)(b.idx.size() / 3);
+    c.ready = true;
+    c.meshVersion = b.version;
+    c.lastUsed = m_clock;
+    if (b.L == 0 && b.vol) m_vol[k] = b.vol;
+}
+
+void VoxelWorld::worker() {
+    while (true) {
+        Job job;
+        {
+            std::unique_lock<std::mutex> lk(m_jobMutex);
+            m_jobCv.wait(lk, [&] { return m_stop || !m_jobs.empty(); });
+            if (m_stop) return;
+            job = std::move(m_jobs.front());
+            m_jobs.pop_front();
+            m_pendingJobs = (i32)m_jobs.size();
+        }
+        Built b = build(job);
+        std::lock_guard<std::mutex> lk(m_resMutex);
+        m_results.push_back(std::move(b));
+    }
+}
+
+// ── Bauen: Säulen → Blöcke → Bäume → Änderungen → Netz ─────
+VoxelWorld::Built VoxelWorld::build(const Job& job) const {
+    Built out;
+    out.L = job.L; out.cx = job.cx; out.cz = job.cz; out.version = job.version;
+    const i32 L = job.L, S = 1 << L;
+    const Gen g{ m_world, m_origin };
+    const i32 bx0 = job.cx * C, bz0 = job.cz * C;
+
+    // Säulen mit Rand
+    std::vector<Col> cols((size_t)CP * CP);
+    i32 ymin = INT_MAX, ymax = INT_MIN;
+    for (i32 lz = -1; lz <= C; ++lz)
+        for (i32 lx = -1; lx <= C; ++lx) {
+            Col& c = cols[(size_t)(lz + 1) * CP + (lx + 1)];
+            c = g.column(bx0 + lx, bz0 + lz, S, L);
+            ymin = std::min(ymin, c.top);
+            ymax = std::max({ ymax, c.top, c.wtop > c.top ? c.wtop - 1 : c.top, c.top + (i32)c.canopyH });
+        }
+    // steile Stufen: Fels statt Gras (Schnee bleibt)
+    for (i32 lz = 0; lz < C; ++lz)
+        for (i32 lx = 0; lx < C; ++lx) {
+            Col& c = cols[(size_t)(lz + 1) * CP + (lx + 1)];
+            if (c.surf == BSnow || c.wtop > c.top + 1) continue;
+            i32 dmax = 0;
+            for (i32 k = 0; k < 4; ++k) {
+                const i32 nx = lx + (k == 0) - (k == 1), nz = lz + (k == 2) - (k == 3);
+                dmax = std::max(dmax, c.top - cols[(size_t)(nz + 1) * CP + (nx + 1)].top);
+            }
+            if (dmax >= 3) { c.surf = BStone; c.sub = BStone; c.canopyH = 0; }
+            else if (dmax >= 2 && (c.surf == BGrass || c.surf == BForest) && L == 0) c.surf = BDirt;
+        }
+    std::vector<TreeSpec> trees;
+    if (L == 0) {
+        collectTrees(g, bx0, bz0, trees);
+        if (!trees.empty()) ymax += kTreeTall;
+        for (const EditPt& e : job.edits) { ymin = std::min(ymin, e.y); ymax = std::max(ymax, e.y); }
+    }
+    ymin -= 1 + (L == 0 ? 0 : 0);
+    ymin -= 4;   // Platz für die Schürzen an den Rändern (Übergang der Stufen)
+    ymax += 1;
+
+    auto vol = std::make_shared<Volume>();
+    vol->bx0 = bx0; vol->bz0 = bz0; vol->ymin = ymin; vol->ymax = ymax; vol->H = ymax - ymin + 1;
+    vol->data.assign((size_t)CP * CP * vol->H, BAir);
+    for (i32 lz = -1; lz <= C; ++lz)
+        for (i32 lx = -1; lx <= C; ++lx) {
+            const Col& c = cols[(size_t)(lz + 1) * CP + (lx + 1)];
+            for (i32 y = ymin; y <= ymax; ++y) {
+                u8 b = BAir;
+                if (y <= c.top) b = y == c.top ? c.surf : (y > c.top - c.subN ? c.sub : BStone);
+                else if (y < c.wtop) b = BWater;
+                else if (c.canopyH > 0 && y <= c.top + c.canopyH) {
+                    b = (L == 1 && y <= c.top + std::max(1, c.canopyH / 3)) ? BLogOak : c.canopyLeaf;
+                }
+                vol->at(lx, y, lz) = b;
+            }
+        }
+    if (L == 0) {
+        for (const TreeSpec& t : trees)
+            placeTree(t, [&](i32 x, i32 y, i32 z, u8 b, bool force) {
+                const i32 lx = x - bx0, lz = z - bz0;
+                if (lx < -1 || lx > C || lz < -1 || lz > C || y < ymin || y > ymax) return;
+                u8& v = vol->at(lx, y, lz);
+                if (force ? (v == BAir || v == BWater || isLeaf(v)) : (v == BAir)) v = b;
+            });
+        for (const EditPt& e : job.edits) {
+            const i32 lx = e.x - bx0, lz = e.z - bz0;
+            if (lx < -1 || lx > C || lz < -1 || lz > C || e.y < ymin || e.y > ymax) continue;
+            vol->at(lx, e.y, lz) = e.b;
+        }
+    }
+
+    // ── Netz ──
+    const Volume& V = *vol;
+    auto solid = [&](i32 lx, i32 y, i32 lz) { return isSolid(V.get(lx, y, lz)); };
+    static const glm::ivec3 kDir[6] = { { 1, 0, 0 }, { -1, 0, 0 }, { 0, 1, 0 }, { 0, -1, 0 }, { 0, 0, 1 }, { 0, 0, -1 } };
+    // Flächenachsen U, V passend zum Shader (oben/unten: x,z; ±x: z,y; ±z: x,y)
+    static const glm::ivec3 kU[6] = { { 0, 0, 1 }, { 0, 0, 1 }, { 1, 0, 0 }, { 1, 0, 0 }, { 1, 0, 0 }, { 1, 0, 0 } };
+    static const glm::ivec3 kV[6] = { { 0, 1, 0 }, { 0, 1, 0 }, { 0, 0, 1 }, { 0, 0, 1 }, { 0, 1, 0 }, { 0, 1, 0 } };
+    const f32 fS = (f32)S;
+    glm::vec3 mn(1e30f), mx(-1e30f);
+    const u8 sizeBits = (u8)(std::min(L, 15) << 4);
+
+    auto emit = [&](std::vector<BlockVertex>& vv, std::vector<u32>& ii, i32 lx, i32 y, i32 lz, i32 f, u8 b,
+                    bool water, bool skirt, f32 yTopOff) {
+        const glm::ivec3 d = kDir[f], U = kU[f], Vv = kV[f];
+        const BlockInfo& bi = kBlocks[b];
+        const bool top = f == 2, bottom = f == 3;
+        const u8 layer = top ? bi.top : bottom ? bi.bottom : bi.side;
+        u8 flags = top ? bi.flags : bottom ? (u8)(bi.flags & (FLeaf | FIce | FLogTop)) : bi.sideFlags;
+        if (bottom && (b == BGrass || b == BForest)) flags = 0;
+        const Col& col = cols[(size_t)(lz + 1) * CP + (lx + 1)];
+        glm::vec3 tint = isLeaf(b) ? leafTint(b) * (0.6f + 0.4f * col.tint) : col.tint;
+        if (!(flags & FTint) && !(flags & FGrassSide)) tint = glm::vec3(1.f);
+        // Umgebungsverdeckung und Konturen
+        const glm::ivec3 p(lx, y, lz), q = p + d;
+        f32 ao[4] = { 1.f, 1.f, 1.f, 1.f };
+        u8 edges = 0;
+        if (!water && !skirt) {
+            const i32 su[4] = { -1, 1, 1, -1 }, sv[4] = { -1, -1, 1, 1 };
+            for (i32 k = 0; k < 4; ++k) {
+                const glm::ivec3 a = q + U * su[k], c2 = q + Vv * sv[k], cc = q + U * su[k] + Vv * sv[k];
+                const i32 s1 = solid(a.x, a.y, a.z), s2 = solid(c2.x, c2.y, c2.z), s3 = solid(cc.x, cc.y, cc.z);
+                ao[k] = (s1 && s2) ? 0.f : (f32)(3 - (s1 + s2 + s3)) / 3.f;
+            }
+            const glm::ivec3 nb[4] = { p - U, p + U, p - Vv, p + Vv };
+            for (i32 k = 0; k < 4; ++k) {
+                const glm::ivec3 n = nb[k], nd = n + d;
+                const bool same = solid(n.x, n.y, n.z) && !solid(nd.x, nd.y, nd.z);
+                if (!same) edges |= (u8)(1 << k);
+            }
+        }
+        // Ecken der Fläche
+        const glm::vec3 base((f32)(bx0 + lx), (f32)y, (f32)(bz0 + lz));
+        const glm::vec3 off = glm::vec3(std::max(d.x, 0), std::max(d.y, 0), std::max(d.z, 0));
+        const glm::vec3 uf(U), vf(Vv);
+        const f32 cu[4] = { 0.f, 1.f, 1.f, 0.f }, cv[4] = { 0.f, 0.f, 1.f, 1.f };
+        const u32 i0 = (u32)vv.size();
+        for (i32 k = 0; k < 4; ++k) {
+            glm::vec3 pw = (base + off + uf * cu[k] + vf * cv[k]) * fS;
+            if (yTopOff != 0.f && (top || cv[k] > 0.5f)) pw.y -= yTopOff * fS;
+            BlockVertex v;
+            v.x = pw.x; v.y = pw.y; v.z = pw.z;
+            v.tint = packTint(tint, ao[k]);
+            v.layer = layer; v.face = (u8)f; v.flags = flags; v.edgeSize = (u8)(edges | sizeBits);
+            vv.push_back(v);
+            mn = glm::min(mn, pw); mx = glm::max(mx, pw);
+        }
+        // Wicklung: von außen gegen den Uhrzeigersinn
+        const bool ccw = glm::dot(glm::cross(uf, vf), glm::vec3(d)) > 0.f;
+        const bool flip = ao[0] + ao[2] < ao[1] + ao[3];
+        u32 t[6];
+        if (!flip) { t[0] = 0; t[1] = 1; t[2] = 2; t[3] = 0; t[4] = 2; t[5] = 3; }
+        else       { t[0] = 1; t[1] = 2; t[2] = 3; t[3] = 1; t[4] = 3; t[5] = 0; }
+        if (!ccw) { std::swap(t[1], t[2]); std::swap(t[4], t[5]); }
+        for (u32 k : t) ii.push_back(i0 + k);
+    };
+
+    for (i32 lz = 0; lz < C; ++lz)
+        for (i32 lx = 0; lx < C; ++lx) {
+            const Col& col = cols[(size_t)(lz + 1) * CP + (lx + 1)];
+            for (i32 y = ymin; y <= ymax; ++y) {
+                const u8 b = V.get(lx, y, lz);
+                if (b == BAir) continue;
+                if (b == BWater) {
+                    if (V.get(lx, y + 1, lz) == BAir) emit(out.wv, out.widx, lx, y, lz, 2, b, true, false, 0.12f);
+                    for (i32 f = 0; f < 6; ++f) {
+                        if (f == 2 || f == 3) continue;
+                        const glm::ivec3 n = glm::ivec3(lx, y, lz) + kDir[f];
+                        if (V.get(n.x, n.y, n.z) == BAir)
+                            emit(out.wv, out.widx, lx, y, lz, f, b, true, false, V.get(lx, y + 1, lz) == BAir ? 0.12f : 0.f);
+                    }
+                    continue;
+                }
+                for (i32 f = 0; f < 6; ++f) {
+                    const glm::ivec3 n = glm::ivec3(lx, y, lz) + kDir[f];
+                    if (solid(n.x, n.y, n.z)) {
+                        // Schürze am Rand: verdeckt Lücken zu gröberen/feineren Nachbarstücken
+                        const bool border = (f == 0 && lx == C - 1) || (f == 1 && lx == 0) || (f == 4 && lz == C - 1) || (f == 5 && lz == 0);
+                        if (border && y <= col.top && y > col.top - 4) emit(out.v, out.idx, lx, y, lz, f, b, false, true, 0.f);
+                        continue;
+                    }
+                    if (f == 3 && y == ymin) continue;
+                    emit(out.v, out.idx, lx, y, lz, f, b, false, false, 0.f);
+                }
+            }
+        }
+    out.mn = mn; out.mx = mx;
+    if (L == 0) out.vol = vol;
+    return out;
+}
+
+// ── Zeichnen ───────────────────────────────────────────────
+namespace {
+bool inRange(const glm::vec3& mn, const glm::vec3& mx, const glm::vec3& cam, f32 dMin, f32 dMax) {
+    const glm::vec3 c = glm::clamp(cam, mn, mx);
+    const f32 dn = glm::length(c - cam);
+    const glm::vec3 far(cam.x < (mn.x + mx.x) * 0.5f ? mx.x : mn.x, cam.y < (mn.y + mx.y) * 0.5f ? mx.y : mn.y,
+                        cam.z < (mn.z + mx.z) * 0.5f ? mx.z : mn.z);
+    const f32 df = glm::length(far - cam);
+    return dn < dMax && df > dMin;
+}
+} // namespace
+
+void VoxelWorld::draw(bgfx::ViewId view, bgfx::ProgramHandle prog, const Frustum& fr, const glm::vec3& cam, f32 dMin, f32 dMax) const {
+    for (u64 k : m_drawList) {
+        auto it = m_chunks.find(k);
+        if (it == m_chunks.end()) continue;
+        const Mesh& m = it->second.mesh;
+        if (!bgfx::isValid(m.vb)) continue;
+        if (!inRange(m.mn, m.mx, cam, dMin, dMax) || !fr.visible(m.mn, m.mx, 2.f)) continue;
+        if (bind) bind();
+        bgfx::setVertexBuffer(0, m.vb);
+        bgfx::setIndexBuffer(m.ib);
+        bgfx::setState(BGFX_STATE_WRITE_RGB | BGFX_STATE_WRITE_A | BGFX_STATE_WRITE_Z | BGFX_STATE_DEPTH_TEST_LESS
+                       | BGFX_STATE_CULL_CW | BGFX_STATE_MSAA);
+        bgfx::submit(view, prog);
+    }
+}
+
+void VoxelWorld::drawWater(bgfx::ViewId view, bgfx::ProgramHandle prog, const Frustum& fr, const glm::vec3& cam, f32 dMin, f32 dMax) const {
+    for (u64 k : m_drawList) {
+        auto it = m_chunks.find(k);
+        if (it == m_chunks.end()) continue;
+        const Mesh& m = it->second.mesh;
+        if (!bgfx::isValid(m.wvb)) continue;
+        if (!inRange(m.mn, m.mx, cam, dMin, dMax) || !fr.visible(m.mn, m.mx, 2.f)) continue;
+        if (bind) bind();
+        bgfx::setVertexBuffer(0, m.wvb);
+        bgfx::setIndexBuffer(m.wib);
+        bgfx::setState(BGFX_STATE_WRITE_RGB | BGFX_STATE_DEPTH_TEST_LESS | BGFX_STATE_BLEND_ALPHA | BGFX_STATE_MSAA);
+        bgfx::submit(view, prog);
+    }
+}
+
+void VoxelWorld::drawShadow(bgfx::ViewId view, bgfx::ProgramHandle prog, const glm::vec3& c, f32 r) const {
+    for (u64 k : m_drawList) {
+        auto it = m_chunks.find(k);
+        if (it == m_chunks.end() || it->second.L > 1) continue;
+        const Mesh& m = it->second.mesh;
+        if (!bgfx::isValid(m.vb)) continue;
+        if (m.mx.x < c.x - r || m.mn.x > c.x + r || m.mx.z < c.z - r || m.mn.z > c.z + r) continue;
+        bgfx::setVertexBuffer(0, m.vb);
+        bgfx::setIndexBuffer(m.ib);
+        bgfx::setState(BGFX_STATE_WRITE_Z | BGFX_STATE_DEPTH_TEST_LESS);
+        bgfx::submit(view, prog);
+    }
+}
+
+// ── Abfragen ───────────────────────────────────────────────
+i32 VoxelWorld::groundTop(i32 x, i32 z) const {
+    if (!m_world) return 0;
+    const Gen g{ m_world, m_origin };
+    const Col c = g.column(x, z, 1, 0);
+    return c.top;
+}
+
+u8 VoxelWorld::blockAt(i32 x, i32 y, i32 z) const {
+    const i32 cx = fdiv(x, C), cz = fdiv(z, C);
+    const u64 ck = key(0, cx, cz);
+    if (auto ei = m_edits.find(ck); ei != m_edits.end()) {
+        if (auto b = ei->second.find(bkey(x, y, z)); b != ei->second.end()) return b->second;
+    }
+    auto it = m_vol.find(ck);
+    if (it != m_vol.end()) return it->second->get(x - cx * C, y, z - cz * C);
+    if (!m_world) return BAir;
+    const Gen g{ m_world, m_origin };
+    const Col c = g.column(x, z, 1, 0);
+    if (y <= c.top) return BStone;
+    if (y < c.wtop) return BWater;
+    return BAir;
+}
+
+f32 VoxelWorld::standY(f32 x, f32 z, f32 yFrom) const {
+    const i32 ix = (i32)std::floor(x), iz = (i32)std::floor(z);
+    for (i32 y = (i32)std::floor(yFrom); y > (i32)std::floor(yFrom) - 64; --y)
+        if (solidAt(ix, y, iz)) return (f32)(y + 1);
+    return (f32)(groundTop(ix, iz) + 1);
+}
+
+bool VoxelWorld::nearReady(const glm::vec3& p) const {
+    return m_vol.count(key(0, fdiv((i32)std::floor(p.x), C), fdiv((i32)std::floor(p.z), C))) > 0;
+}
+
+bool VoxelWorld::raycast(const glm::vec3& o, const glm::vec3& dir, f32 maxD, RayHit& hit) const {
+    glm::ivec3 b((i32)std::floor(o.x), (i32)std::floor(o.y), (i32)std::floor(o.z));
+    const glm::vec3 d = glm::normalize(dir);
+    const glm::ivec3 st(d.x > 0 ? 1 : -1, d.y > 0 ? 1 : -1, d.z > 0 ? 1 : -1);
+    glm::vec3 tMax, tDelta;
+    for (int i = 0; i < 3; ++i) {
+        const f32 di = d[i];
+        if (std::abs(di) < 1e-6f) { tMax[i] = 1e30f; tDelta[i] = 1e30f; continue; }
+        const f32 next = di > 0 ? (f32)(b[i] + 1) : (f32)b[i];
+        tMax[i] = (next - o[i]) / di;
+        tDelta[i] = std::abs(1.f / di);
+    }
+    glm::ivec3 n(0);
+    f32 t = 0.f;
+    for (int k = 0; k < 400 && t <= maxD; ++k) {
+        const u8 id = blockAt(b.x, b.y, b.z);
+        if (isSolid(id)) { hit.block = b; hit.normal = n; hit.dist = t; hit.id = id; return true; }
+        int ax = tMax.x < tMax.y ? (tMax.x < tMax.z ? 0 : 2) : (tMax.y < tMax.z ? 1 : 2);
+        t = tMax[ax];
+        tMax[ax] += tDelta[ax];
+        b[ax] += st[ax];
+        n = glm::ivec3(0); n[ax] = -st[ax];
+    }
+    return false;
+}
+
+// ── Änderungen der Spieler ─────────────────────────────────
+std::vector<VoxelWorld::EditPt> VoxelWorld::editsAround(i32 cx, i32 cz) const {
+    std::vector<EditPt> out;
+    for (i32 dz = -1; dz <= 1; ++dz)
+        for (i32 dx = -1; dx <= 1; ++dx) {
+            auto it = m_edits.find(key(0, cx + dx, cz + dz));
+            if (it == m_edits.end()) continue;
+            for (const auto& [bk, b] : it->second) {
+                const i32 x = (i32)((bk >> 40) & 0xFFFFFF) - (1 << 23);
+                const i32 z = (i32)((bk >> 16) & 0xFFFFFF) - (1 << 23);
+                const i32 y = (i32)(bk & 0xFFFF) - 32768;
+                out.push_back({ x, y, z, b });
+            }
+        }
+    return out;
+}
+
+void VoxelWorld::markDirty(i32 bx, i32 bz) {
+    const i32 cx = fdiv(bx, C), cz = fdiv(bz, C);
+    const i32 lx = bx - cx * C, lz = bz - cz * C;
+    auto dirty = [&](i32 x, i32 z) {
+        auto it = m_chunks.find(key(0, x, z));
+        if (it != m_chunks.end()) { ++it->second.version; it->second.pending = false; }
+    };
+    dirty(cx, cz);
+    if (lx == 0) dirty(cx - 1, cz);
+    if (lx == C - 1) dirty(cx + 1, cz);
+    if (lz == 0) dirty(cx, cz - 1);
+    if (lz == C - 1) dirty(cx, cz + 1);
+    if (lx == 0 && lz == 0) dirty(cx - 1, cz - 1);
+    if (lx == C - 1 && lz == 0) dirty(cx + 1, cz - 1);
+    if (lx == 0 && lz == C - 1) dirty(cx - 1, cz + 1);
+    if (lx == C - 1 && lz == C - 1) dirty(cx + 1, cz + 1);
+    m_forceDesired = true;
+}
+
+bool VoxelWorld::setBlock(i32 x, i32 y, i32 z, u8 b) {
+    if (y < -32000 || y > 32000) return false;
+    const i32 cx = fdiv(x, C), cz = fdiv(z, C);
+    const u64 bk = bkey(x, y, z);
+    m_edits[key(0, cx, cz)][bk] = b;
+    // sofort im geladenen Stück (Kollision), Netz folgt im Hintergrund
+    if (auto it = m_vol.find(key(0, cx, cz)); it != m_vol.end()) {
+        Volume& v = *it->second;
+        if (y >= v.ymin && y <= v.ymax) v.at(x - cx * C, y, z - cz * C) = b;
+    }
+    // weltfest speichern (Länge/Breite der Blockmitte)
+    f64 lat, lon;
+    m_origin.toLatLon({ (f32)x + 0.5f, 0.f, (f32)z + 0.5f }, lat, lon);
+    if (auto it = m_editIndex.find(bk); it != m_editIndex.end()) m_editList[it->second].b = b;
+    else { m_editIndex[bk] = m_editList.size(); m_editList.push_back({ lat, lon, y, b }); }
+    m_editsDirty = true;
+    markDirty(x, z);
+    return true;
+}
+
+namespace {
+std::string editFile() {
+    char* base = SDL_GetPrefPath("WorldGame", "WorldGame");
+    std::string p = base ? std::string(base) + "bloecke.bin" : std::string("bloecke.bin");
+    if (base) SDL_free(base);
+    return p;
+}
+} // namespace
+
+void VoxelWorld::loadEdits() {
+    m_edits.clear();
+    m_editIndex.clear();
+    if (m_editList.empty()) {
+        if (FILE* f = std::fopen(editFile().c_str(), "rb")) {
+            char magic[4] = {};
+            u32 n = 0;
+            if (std::fread(magic, 1, 4, f) == 4 && std::memcmp(magic, "WGB1", 4) == 0 && std::fread(&n, 4, 1, f) == 1) {
+                m_editList.resize(n);
+                for (u32 i = 0; i < n; ++i) {
+                    EditRec& e = m_editList[i];
+                    if (std::fread(&e.lat, 8, 1, f) != 1 || std::fread(&e.lon, 8, 1, f) != 1
+                        || std::fread(&e.y, 4, 1, f) != 1 || std::fread(&e.b, 1, 1, f) != 1) { m_editList.resize(i); break; }
+                }
+            }
+            std::fclose(f);
+            WG_LOG_INFO("Blockwelt: %zu Änderungen geladen", m_editList.size());
+        }
+    }
+    // in die Blockkoordinaten dieses Ursprungs übertragen (nur in der Nähe)
+    for (size_t i = 0; i < m_editList.size(); ++i) {
+        const EditRec& e = m_editList[i];
+        const glm::vec3 p = m_origin.toLocal(e.lat, e.lon, 0.0);
+        if (std::abs(p.x) > 60000.f || std::abs(p.z) > 60000.f) continue;
+        const i32 x = (i32)std::floor(p.x), z = (i32)std::floor(p.z);
+        const u64 bk = bkey(x, e.y, z);
+        m_edits[key(0, fdiv(x, C), fdiv(z, C))][bk] = e.b;
+        m_editIndex[bk] = i;
+    }
+}
+
+void VoxelWorld::saveEdits() const {
+    const std::string p = editFile(), tmp = p + ".neu";
+    FILE* f = std::fopen(tmp.c_str(), "wb");
+    if (!f) return;
+    const u32 n = (u32)m_editList.size();
+    std::fwrite("WGB1", 1, 4, f);
+    std::fwrite(&n, 4, 1, f);
+    for (const EditRec& e : m_editList) {
+        std::fwrite(&e.lat, 8, 1, f); std::fwrite(&e.lon, 8, 1, f);
+        std::fwrite(&e.y, 4, 1, f); std::fwrite(&e.b, 1, 1, f);
+    }
+    std::fclose(f);
+    std::remove(p.c_str());
+    std::rename(tmp.c_str(), p.c_str());
+    m_editsDirty = false;
+}
+
+} // namespace wg

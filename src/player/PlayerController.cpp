@@ -5,6 +5,7 @@
 #include "terrain/DetailPatch.h"
 #include "vegetation/Rocks.h"
 #include "vegetation/Trees.h"
+#include "voxel/VoxelWorld.h"
 #include <cstdlib>
 #include <cstring>
 
@@ -97,6 +98,7 @@ void PlayerController::update(Window& win, f32 dt, WorldData& world, const World
             target = std::atan2(move.x, move.z);
         m_bodyYaw = wrapAngle(m_bodyYaw + wrapAngle(target - m_bodyYaw) * std::min(dt * 10.f, 1.f));
     }
+    if (voxels) { moveVoxel(win, dt, move, speed, fwd); return; }
     const glm::vec3 before = m_pos;
     m_pos += move * speed * dt;
     // Steine sind fest: zu hohe Brocken versperren den Weg (man gleitet daran
@@ -176,6 +178,75 @@ void PlayerController::update(Window& win, f32 dt, WorldData& world, const World
     else m_grounded = false;
 }
 
+// ── Blockwelt: Quader der Figur gegen feste Blöcke ─────────
+namespace { constexpr f32 kBodyR = 0.27f, kBodyH = 1.25f; }
+
+bool PlayerController::hitsBlocks(const glm::vec3& p) const {
+    const i32 x0 = (i32)std::floor(p.x - kBodyR), x1 = (i32)std::floor(p.x + kBodyR);
+    const i32 z0 = (i32)std::floor(p.z - kBodyR), z1 = (i32)std::floor(p.z + kBodyR);
+    const i32 y0 = (i32)std::floor(p.y + 0.01f), y1 = (i32)std::floor(p.y + kBodyH);
+    for (i32 y = y0; y <= y1; ++y)
+        for (i32 z = z0; z <= z1; ++z)
+            for (i32 x = x0; x <= x1; ++x)
+                if (voxels->solidAt(x, y, z)) return true;
+    return false;
+}
+
+void PlayerController::moveVoxel(Window& win, f32 dt, const glm::vec3& move, f32 speed, const glm::vec3& fwd) {
+    const glm::vec3 before = m_pos;
+    const bool rmb = win.mouseButtonDown(SDL_BUTTON_RIGHT), lmb = win.mouseButtonDown(SDL_BUTTON_LEFT);
+    // waagerecht, Achse für Achse; eine Blockstufe steigt man von selbst hinauf
+    const glm::vec3 dv = move * speed * dt;
+    for (int ax = 0; ax < 2; ++ax) {
+        glm::vec3 np = m_pos;
+        if (ax == 0) np.x += dv.x; else np.z += dv.z;
+        if (!hitsBlocks(np)) { m_pos = np; continue; }
+        const glm::vec3 up = np + glm::vec3(0.f, 1.0f, 0.f);
+        if ((m_grounded || m_swimming) && !hitsBlocks(up) && !hitsBlocks(m_pos + glm::vec3(0.f, 1.0f, 0.f))) {
+            const f32 ny = std::floor(np.y + 0.01f) + 1.f;   // genau auf die Stufe
+            m_stepOff -= ny - m_pos.y;
+            m_pos = glm::vec3(np.x, ny, np.z);
+        }
+    }
+    // Wasser: auf Brusthöhe → schwimmen (treiben, Leertaste: hoch)
+    const glm::ivec3 chest((i32)std::floor(m_pos.x), (i32)std::floor(m_pos.y + 0.75f), (i32)std::floor(m_pos.z));
+    m_swimming = voxels->blockAt(chest.x, chest.y, chest.z) == BWater;
+    if (m_swimming) {
+        const bool head = voxels->blockAt(chest.x, (i32)std::floor(m_pos.y + 1.15f), chest.z) == BWater;
+        const f32 target = win.keyDown(SDL_SCANCODE_SPACE) ? 2.4f : (head ? 1.2f : 0.f);
+        m_vy += (target - m_vy) * (1.f - std::exp(-dt * 4.f));
+        m_vy -= (head ? 0.f : 2.5f) * dt;
+    } else {
+        if (m_grounded && win.keyPressed(SDL_SCANCODE_SPACE)) { m_vy = 7.6f; m_grounded = false; }   // gut 1,2 m hoch
+        m_vy -= 24.f * dt;
+        m_vy = std::max(m_vy, -40.f);
+    }
+    glm::vec3 np = m_pos + glm::vec3(0.f, m_vy * dt, 0.f);
+    if (hitsBlocks(np)) {
+        if (m_vy < 0.f) { np.y = std::floor(np.y + 0.01f) + 1.f; if (hitsBlocks(np)) np.y = m_pos.y; m_grounded = true; }
+        else            { np.y = m_pos.y; }
+        m_vy = 0.f;
+    } else {
+        m_grounded = hitsBlocks(np - glm::vec3(0.f, 0.06f, 0.f)) && m_vy <= 0.f;
+    }
+    m_pos = np;
+    if (m_grounded) m_groundY = m_pos.y;
+    m_stepOff *= std::exp(-dt * 14.f);
+    if (std::abs(m_stepOff) < 1e-3f) m_stepOff = 0.f;
+
+    const glm::vec3 vel = (m_pos - before) / std::max(dt, 1e-4f);
+    m_speed = glm::length(glm::vec2(vel.x, vel.z));
+    const glm::vec3 bodyFwd (std::sin(m_bodyYaw), 0.f,  std::cos(m_bodyYaw));
+    const glm::vec3 bodyLeft(std::cos(m_bodyYaw), 0.f, -std::sin(m_bodyYaw));
+    m_fwdSpeed  = glm::dot(vel, bodyFwd);
+    m_sideSpeed = glm::dot(vel, bodyLeft);
+    const bool turning = !rmb && (win.keyDown(SDL_SCANCODE_A) || win.keyDown(SDL_SCANCODE_D));
+    if ((m_speed > 0.1f || turning) && !lmb && !rmb)
+        m_camYaw += wrapAngle(m_heading - m_camYaw) * std::min(dt * 5.0f, 1.f);
+    m_camYaw = wrapAngle(m_camYaw);
+    (void)fwd;
+}
+
 void PlayerController::applyCamera(Camera& cam, WorldData& world, const WorldOrigin& origin) const {
     // Test (WG_CAMHIGH="höhe,neigung"): Kamera hoch über der Figur, um die Landschaft zu beurteilen
     static const char* camHigh = std::getenv("WG_CAMHIGH");
@@ -187,7 +258,7 @@ void PlayerController::applyCamera(Camera& cam, WorldData& world, const WorldOri
         cam.lookAt(eye, eye + glm::normalize(fw * std::cos(pt) - glm::vec3(0.f, std::sin(pt), 0.f)));
         return;
     }
-    const glm::vec3 target = m_pos + glm::vec3(0.f, 0.75f, 0.f);
+    const glm::vec3 target = visualPos() + glm::vec3(0.f, voxels ? 1.15f : 0.75f, 0.f);
     // Test (WG_CAMSIDE=1): Kamera seitlich, um Animationen zu prüfen
     static const f32 side = std::getenv("WG_CAMSIDE") ? 1.5708f : 0.f;
     const f32 yaw = m_camYaw + side;
@@ -206,18 +277,22 @@ void PlayerController::applyCamera(Camera& cam, WorldData& world, const WorldOri
     for (int k = 1; k <= 24; ++k) {
         const f32 d = m_camDist * (f32)k / 24.f;
         const glm::vec3 p = target - look * d;
+        if (voxels) {
+            if (voxels->solidAt((i32)std::floor(p.x), (i32)std::floor(p.y), (i32)std::floor(p.z))) { dist = std::max(d - m_camDist / 24.f - 0.15f, 0.5f); break; }
+            continue;
+        }
         f32 gy = groundY(world, origin, p, ground);
         f32 rt;   // auch Felsen versperren die Sicht
         if (rocks && rocks->surfaceAt(p.x, p.z, 0.f, rt)) gy = std::max(gy, rt);
         if (p.y < gy + 0.35f) { dist = std::max(d - m_camDist / 24.f, 0.6f); break; }
     }
     glm::vec3 eye = target - look * dist;
-    eye.y = std::max(eye.y, groundY(world, origin, eye, ground) + 0.3f);   // nicht in den Boden
+    if (!voxels) eye.y = std::max(eye.y, groundY(world, origin, eye, ground) + 0.3f);   // nicht in den Boden
     cam.lookAt(eye, m_camPitch < posPitch ? eye + lookView * std::max(dist, 1.f) : target);
 }
 
 glm::mat4 PlayerController::worldMatrix() const {
-    return glm::rotate(glm::translate(glm::mat4(1.f), m_pos), m_bodyYaw, glm::vec3(0, 1, 0));
+    return glm::rotate(glm::translate(glm::mat4(1.f), visualPos()), m_bodyYaw, glm::vec3(0, 1, 0));
 }
 
 } // namespace wg

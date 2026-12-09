@@ -26,13 +26,14 @@ class Camera;
 class RockField;
 class TreeField;
 class WorldData;
+class VoxelWorld;
 
 class PlayerController {
 public:
     // Figur exakt hinstellen (stehend, ohne Fallen)
     void place(const glm::vec3& pos, f32 heading) {
         m_pos = pos; m_heading = heading; m_camYaw = heading; m_bodyYaw = heading;
-        m_vy = 0.f; m_grounded = true; m_groundY = pos.y;
+        m_vy = 0.f; m_grounded = true; m_groundY = pos.y; m_stepOff = 0.f;
     }
 
     void update(Window& win, f32 dt, WorldData& world, const WorldOrigin& origin);
@@ -44,13 +45,16 @@ public:
     [[nodiscard]] f32  fwdSpeed() const { return m_fwdSpeed; }    // in Blickrichtung (m/s, − = rückwärts)
     [[nodiscard]] f32  sideSpeed() const { return m_sideSpeed; }  // seitlich (m/s, + = links)
     [[nodiscard]] f32  heading()  const { return m_heading; }
+    [[nodiscard]] f32  camYaw()   const { return m_camYaw; }
+    [[nodiscard]] glm::vec3 visualPos() const { return m_pos + glm::vec3(0.f, m_stepOff, 0.f); }
     [[nodiscard]] f32  floorY()   const { return m_groundY; }   // Boden unter der Figur
     [[nodiscard]] bool airborne() const { return !m_grounded && !m_swimming; }
     [[nodiscard]] bool swimming() const { return m_swimming; }
 
     const DetailPatch* ground = nullptr;   // feiner Boden (falls vorhanden)
     const RockField*   rocks  = nullptr;
-    const TreeField*   trees  = nullptr;   // Stämme und Tafelberge sind fest   // Steine: fest, man kann draufspringen
+    const TreeField*   trees  = nullptr;
+    const VoxelWorld*  voxels = nullptr;   // Blockwelt: Kollision mit Blöcken   // Stämme und Tafelberge sind fest   // Steine: fest, man kann draufspringen
 
     f32 runSpeed    = 6.0f;    // m/s (normales Laufen)
     f32 walkSpeed   = 2.2f;    // m/s (Gehen, mit „/“ umschalten)
@@ -78,6 +82,9 @@ private:
     bool m_swimming = false;   // im tiefen Wasser
     f32  m_swimSink = 0.74f;   // so tief liegt die Figur unter der Oberfläche
     f32  m_bobT = 0.f;
+    f32  m_stepOff = 0.f;      // Stufe hinauf: sichtbar weich nachziehen
+    void moveVoxel(Window& win, f32 dt, const glm::vec3& move, f32 speed, const glm::vec3& fwd);
+    [[nodiscard]] bool hitsBlocks(const glm::vec3& p) const;
 };
 
 } // namespace wg

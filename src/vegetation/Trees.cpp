@@ -447,6 +447,16 @@ void forestStats(const WorldData& world) {
             land, hasData, 100.0 * rawSum / std::max(land, 1), 100.0 * forest / std::max(land, 1), 100.0 * anyT / std::max(land, 1));
 }
 
+BiomeSpot biomeAt(const WorldData& world, f64 lat, f64 lon) {
+    const Spot sp = spotAt(world, lat, lon);
+    BiomeSpot b;
+    b.cover = sp.cover; b.needle = sp.needle; b.lone = sp.lone; b.bush = sp.bush;
+    b.savanna = sp.savanna; b.tropical = sp.tropical; b.desert = sp.desert; b.snowM = sp.snowM;
+    return b;
+}
+f32 forestCoverAt(f32 cover, f32 x, f32 z) { return coverAt(cover, x, z); }
+f32 standNeedleAt(f32 x, f32 z, f32 needle) { return standNeedle(x, z, needle); }
+
 f32 forestFloorAt(const WorldData& world, f64 lat, f64 lon, f32 x, f32 z, f32* needle) {
     const Spot sp = spotAt(world, lat, lon);
     if (needle) *needle = standNeedle(x, z, sp.needle);

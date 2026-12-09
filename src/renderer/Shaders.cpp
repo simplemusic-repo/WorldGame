@@ -36,6 +36,13 @@
 #include "fs_post.sc.bin.h"
 #include "fs_down.sc.bin.h"
 #include "fs_blur.sc.bin.h"
+#include "vs_block.sc.bin.h"
+#include "fs_block.sc.bin.h"
+#include "fs_bwater.sc.bin.h"
+#include "fs_shadow_block.sc.bin.h"
+#include "vs_figure.sc.bin.h"
+#include "fs_figure.sc.bin.h"
+#include "fs_shadow_figure.sc.bin.h"
 
 #if WG_MACOS
     #define WG_SHADER(name) name##_mtl
@@ -257,6 +264,32 @@ bgfx::ProgramHandle createShadowRockProgram() {
     bgfx::ShaderHandle vs = make(WG_SHADER(vs_rock), sizeof(WG_SHADER(vs_rock)), "vs_rock");
     bgfx::ShaderHandle fs = make(WG_SHADER(fs_shadow_rock), sizeof(WG_SHADER(fs_shadow_rock)), "fs_shadow_rock");
     return bgfx::createProgram(vs, fs, true);
+}
+
+// ── Blockwelt ──
+bgfx::ProgramHandle createBlockProgram() {
+    return bgfx::createProgram(make(WG_SHADER(vs_block), sizeof(WG_SHADER(vs_block)), "vs_block"),
+                               make(WG_SHADER(fs_block), sizeof(WG_SHADER(fs_block)), "fs_block"), true);
+}
+bgfx::ProgramHandle createBlockWaterProgram() {
+    return bgfx::createProgram(make(WG_SHADER(vs_block), sizeof(WG_SHADER(vs_block)), "vs_block"),
+                               make(WG_SHADER(fs_bwater), sizeof(WG_SHADER(fs_bwater)), "fs_bwater"), true);
+}
+bgfx::ProgramHandle createShadowBlockProgram() {
+    return bgfx::createProgram(make(WG_SHADER(vs_block), sizeof(WG_SHADER(vs_block)), "vs_block"),
+                               make(WG_SHADER(fs_shadow_block), sizeof(WG_SHADER(fs_shadow_block)), "fs_shadow_block"), true);
+}
+bgfx::ProgramHandle createFigureProgram() {
+    return bgfx::createProgram(make(WG_SHADER(vs_figure), sizeof(WG_SHADER(vs_figure)), "vs_figure"),
+                               make(WG_SHADER(fs_figure), sizeof(WG_SHADER(fs_figure)), "fs_figure"), true);
+}
+bgfx::ProgramHandle createShadowFigureProgram() {
+    return bgfx::createProgram(make(WG_SHADER(vs_figure), sizeof(WG_SHADER(vs_figure)), "vs_figure"),
+                               make(WG_SHADER(fs_shadow_figure), sizeof(WG_SHADER(fs_shadow_figure)), "fs_shadow_figure"), true);
+}
+void bindShadowTexture() {
+    if (g_shadowOn && bgfx::isValid(g_shadowSampler) && bgfx::isValid(g_shadowTex))
+        bgfx::setTexture(4, g_shadowSampler, g_shadowTex);
 }
 
 } // namespace wg
