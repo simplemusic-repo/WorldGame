@@ -201,11 +201,13 @@ void main()
             if (wr > 0.004)
             {
                 float edgeN = (wg_noise(q * 0.9) - 0.5) * 0.35 + (wg_noise(q * 2.7) - 0.5) * 0.15;
-                float flat_ = smoothstep(0.02, 0.35, wr);                       // plattgetreten
-                float dirt  = smoothstep(0.30, 0.95, wr + edgeN * (0.4 + 0.6 * wr));   // Erde, Rand ausgefranst
-                vec3  soilW = (tq > 0.5 ? wg_groundTex(q, 0.05, 1.0) : vec3(0.515, 0.478, 0.402)) * vec3(1.02, 0.80, 0.58);
-                col = mix(col, col * vec3(0.90, 0.88, 0.72), flat_ * 0.55 * (1.0 - dirt));
-                col = mix(col, soilW, dirt * 0.92);
+                float flat_ = smoothstep(0.02, 0.45, wr);                       // plattgetreten
+                // weicher, breiter Übergang; selbst ganz ausgetreten bleibt etwas Grün im Braun
+                float dirt  = smoothstep(0.25, 1.1, wr + edgeN * 0.5 * wr) * 0.78;
+                vec3  soilW = (tq > 0.5 ? wg_groundTex(q, 0.05, 1.0) : vec3(0.515, 0.478, 0.402)) * vec3(0.84, 0.72, 0.56);   // gedecktes, matschiges Braun
+                soilW = mix(soilW, col * vec3(0.78, 0.70, 0.55), 0.3);         // Grün schimmert durch
+                col = mix(col, col * vec3(0.88, 0.86, 0.74), flat_ * 0.45 * (1.0 - dirt));
+                col = mix(col, soilW, dirt);
                 hb  = mix(hb, dot(soilW, vec3(0.333)) * 0.8, dirt);
             }
         }

@@ -117,7 +117,7 @@ void Footpaths::update(const glm::vec3& focus, const WorldOrigin& origin, f32 dt
     // weich machen (2× 3er-Glättung): keine Treppen am 1-m-Raster
     if (!m_tiles.empty()) {
         std::vector<u8> tmp(m_texData.size());
-        for (int pass = 0; pass < 2; ++pass) {
+        for (int pass = 0; pass < 3; ++pass) {   // breiter, weicher Rand
             for (int j = 0; j < kTex; ++j)
                 for (int i = 0; i < kTex; ++i) {
                     const int a = m_texData[(size_t)j * kTex + std::max(i - 1, 0)], b = m_texData[(size_t)j * kTex + i],
