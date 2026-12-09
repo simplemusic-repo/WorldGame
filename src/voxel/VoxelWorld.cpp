@@ -94,7 +94,9 @@ struct Gen {
             const f32 surf = (f32)wt + 0.9f;                     // Wasseroberfläche (m)
             if (S == 1) {
                 if (wt > c.top) { c.wtop = wt + 1; c.wlv = surf; }
-            } else if (h < (f32)wt) {
+            } else if (h < (f32)wt + 0.5f * (f32)S) {
+                // (auch Land knapp über dem Spiegel: grob auf die Blockgröße gerundet würde es meterhoch
+                //  aus dem Wasser ragen und beim Näherkommen verschwinden – Sandbänke blitzen sonst durch)
                 // grobe Stufe: gleiche Uferlinie wie fein (Boden unter der Stufe = unter Wasser), Grund unter
                 // die Fläche drücken und die Fläche auf denselben Spiegel legen – nichts ragt fern heraus
                 c.top = std::min(c.top, (i32)std::floor(surf / (f32)S) - 1);

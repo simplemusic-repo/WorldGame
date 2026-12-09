@@ -193,8 +193,10 @@ WorldMap::Image WorldMap::paint(WorldData* world, f64 lat0, f64 lon0, f64 lat1, 
                 } else if (WorldData::realHeight(hgt[k]) > snowLine(std::abs(lat))) {
                     c = glm::vec3(240, 244, 248);
                 }
-                // Schattierung: Licht von Nordwest, weich, leicht überzeichnet
-                const f32 shade = std::clamp(1.0f + (-gx - gy) * (fine ? 2.2f : 4.0f), 0.58f, 1.32f);
+                // Schattierung: Licht von Nordwest (oben links), weich, leicht überzeichnet.
+                // gx steigt nach Osten, gy nach Süden (Zeilen laufen nach Süden): hell, wo der Hang nach
+                // Nordwesten schaut – sonst kommt das Licht von unten rechts und Täler wirken wie Berge
+                const f32 shade = std::clamp(1.0f + (gx + gy) * (fine ? 2.2f : 4.0f), 0.58f, 1.32f);
                 c *= shade;
             }
             img.px[k] = rgba(c);
