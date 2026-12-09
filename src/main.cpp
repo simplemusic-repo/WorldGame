@@ -323,7 +323,7 @@ int main(int /*argc*/, char** /*argv*/) {
     menu.graphics = &gfx;
     menu.setThemes(wg::Theme::names());
     if (const char* mt = std::getenv("WG_MENUTEST"))
-        std::strcmp(mt, "chars") == 0 ? menu.openCharacters() : menu.openGraphics();
+        !std::strcmp(mt, "chars") ? menu.openCharacters() : !std::strcmp(mt, "main") ? menu.open() : menu.openGraphics();
     {
         std::vector<std::string> names;
         for (const Hero& h : heroes) names.push_back(h.name);

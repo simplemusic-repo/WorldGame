@@ -99,58 +99,103 @@ bool rivet(glm::vec2 p, glm::vec2 c, f32 r, glm::vec3& out, f32& a) {
     return true;
 }
 
+// Kupfer (Winkel, Nieten): warmes Orange-Braun mit Glanz
+glm::vec3 copper(f32 t, f32 top) {
+    const glm::vec3 dark(0.45f, 0.20f, 0.10f), mid(0.80f, 0.42f, 0.22f), light(1.0f, 0.70f, 0.48f);
+    const f32 bevel = std::sin(t * kPi);
+    glm::vec3 c = glm::mix(dark, mid, smooth(0.f, 0.6f, bevel));
+    return glm::mix(c, light, smooth(0.7f, 1.f, bevel) * (0.4f + 0.6f * top));
+}
+
+bool copperRivet(glm::vec2 p, glm::vec2 c, f32 r, glm::vec3& out, f32& a) {
+    const f32 d = glm::length(p - c);
+    if (d > r + 1.f) return false;
+    const glm::vec2 l = (p - c) / r;
+    const f32 light = sat(0.55f + 0.6f * (-l.x * 0.4f - l.y * 0.7f));
+    out = glm::mix(glm::vec3(0.40f, 0.17f, 0.08f), glm::vec3(1.0f, 0.72f, 0.50f), light);
+    out = glm::mix(out, glm::vec3(0.25f, 0.10f, 0.05f), smooth(r - 1.5f, r, d));
+    a = sat(r + 0.5f - d);
+    return true;
+}
+
+// Panel: Rahmen aus Steinblöcken mit Moos, Kupferwinkel mit Nieten in den Ecken,
+// Fläche dunkles Schieferblau mit angedeuteten Steinfugen (wie die Vorlage des Spielers)
 bgfx::TextureHandle makePanel() {
     constexpr int N = 256;
+    constexpr f32 kFrame = 22.f;
     Img img(N, N);
     for (int y = 0; y < N; ++y)
         for (int x = 0; x < N; ++x) {
             const glm::vec2 p(x + 0.5f - N * 0.5f, y + 0.5f - N * 0.5f);
-            const f32 sd = sdRoundRect(p, glm::vec2(N * 0.5f - 3.f), 14.f);
+            const f32 sd = sdRoundRect(p, glm::vec2(N * 0.5f - 3.f), 4.f);
             const f32 alpha = sat(0.5f - sd);
             if (alpha <= 0.f) continue;
             const f32 top = 1.f - (f32)y / N;
             glm::vec3 c;
-            if (sd > -15.f) {                         // Messingrahmen
-                c = brass((-sd) / 15.f, top);
-            } else if (sd > -18.f) {                  // dunkle Fuge
-                c = glm::vec3(0.04f, 0.06f, 0.09f);
-            } else {                                  // Fläche: dunkles Schieferblau
-                const f32 grain = vnoise(x * 0.35f, y * 0.35f) * 0.6f + vnoise(x * 0.09f, y * 0.09f) * 0.4f;
-                c = glm::vec3(0.09f, 0.09f, 0.25f) * (0.86f + 0.22f * grain);   // tiefes Indigo
-                c *= 0.72f + 0.28f * smooth(-18.f, -48.f, sd);    // zum Rand dunkler
-                // Ziernaht
-                const f32 seam = 1.f - smooth(0.6f, 1.6f, std::abs(sd + 28.f));
-                c = glm::mix(c, glm::vec3(0.55f, 0.58f, 0.90f), seam * 0.65f);
+            if (sd > -kFrame) {
+                // Steinblöcke entlang des Rahmens: Fugen alle ~26 px, je Block etwas andere Helligkeit
+                const bool horiz = std::abs(p.y) > std::abs(p.x);
+                const f32 along = horiz ? (f32)x : (f32)y;
+                const f32 blk = std::floor(along / 26.f);
+                const f32 joint = std::min(std::fmod(along, 26.f), 26.f - std::fmod(along, 26.f));
+                const f32 depth = -sd / kFrame;
+                c = glm::vec3(0.56f, 0.58f, 0.60f) * (0.86f + 0.16f * hash2(blk, horiz ? 1.f : 2.f) + 0.10f * vnoise(x * 0.25f, y * 0.25f));
+                c *= 0.80f + 0.30f * std::sin(depth * kPi);                          // gewölbt
+                if (joint < 1.6f || depth < 0.08f || depth > 0.92f) c *= 0.45f;      // Fugen und Kanten
+                const f32 moss = smooth(0.62f, 0.78f, vnoise(x * 0.11f + 3.f, y * 0.11f));   // Moosflecken
+                c = glm::mix(c, glm::vec3(0.40f, 0.56f, 0.22f), moss * 0.75f);
+            } else if (sd > -kFrame - 3.f) {
+                c = glm::vec3(0.30f, 0.18f, 0.10f);                                  // Holzleiste innen
+            } else {
+                // Schieferblau mit Steinfugen (sehr dezent)
+                const f32 gx = std::fmod((f32)x + (std::fmod(std::floor(y / 30.f), 2.f) * 22.f), 44.f), gy = std::fmod((f32)y, 30.f);
+                const bool j = gx < 1.5f || gy < 1.5f;
+                c = glm::vec3(0.15f, 0.20f, 0.28f) * (0.90f + 0.12f * vnoise(x * 0.18f, y * 0.18f));
+                if (j) c *= 0.78f;
+                c *= 0.78f + 0.22f * smooth(-kFrame - 3.f, -kFrame - 30.f, sd);   // Schatten unter dem Rahmen
             }
-            glm::vec3 rc; f32 ra;
-            for (glm::vec2 rp : { glm::vec2(-N * 0.5f + 30, -N * 0.5f + 30), glm::vec2(N * 0.5f - 30, -N * 0.5f + 30),
-                                  glm::vec2(-N * 0.5f + 30, N * 0.5f - 30), glm::vec2(N * 0.5f - 30, N * 0.5f - 30) })
-                if (rivet(p, rp, 7.f, rc, ra)) c = glm::mix(c, rc, ra);
+            // Kupferwinkel in den Ecken (L-Form) mit Nieten
+            for (int q = 0; q < 4; ++q) {
+                const glm::vec2 cs((q & 1) ? 1.f : -1.f, (q & 2) ? 1.f : -1.f);
+                const glm::vec2 lp = (p * cs) - glm::vec2(N * 0.5f - 3.f);      // lokal: Ecke bei (0,0), innen negativ
+                const bool armA = lp.x > -46.f && lp.y > -16.f, armB = lp.y > -46.f && lp.x > -16.f;
+                if (lp.x <= 0.f && lp.y <= 0.f && (armA || armB)) {
+                    const f32 e = std::min(-lp.x, -lp.y);
+                    c = copper(sat(std::min({ -lp.x, -lp.y, armA && !armB ? lp.y + 16.f : 99.f, armB && !armA ? lp.x + 16.f : 99.f }) / 16.f), top);
+                    if (e < 1.2f) c *= 0.6f;
+                }
+                glm::vec3 rc; f32 ra;
+                for (glm::vec2 rp : { glm::vec2(-8.f, -8.f), glm::vec2(-36.f, -8.f), glm::vec2(-8.f, -36.f) })
+                    if (copperRivet(lp, rp, 3.8f, rc, ra)) c = glm::mix(c, rc, ra);
+            }
             img.set(x, y, c, alpha);
         }
     return img.upload();
 }
 
+// Knopf: kräftiges Ziegelrot, dunkler Rand, Kupfernieten in den vier Ecken
 bgfx::TextureHandle makeButton() {
     constexpr int W = 256, H = 96;
     Img img(W, H);
     for (int y = 0; y < H; ++y)
         for (int x = 0; x < W; ++x) {
             const glm::vec2 p(x + 0.5f - W * 0.5f, y + 0.5f - H * 0.5f);
-            const f32 sd = sdRoundRect(p, glm::vec2(W * 0.5f - 3.f, H * 0.5f - 3.f), 9.f);
+            const f32 sd = sdRoundRect(p, glm::vec2(W * 0.5f - 3.f, H * 0.5f - 3.f), 4.f);
             const f32 alpha = sat(0.5f - sd);
             if (alpha <= 0.f) continue;
-            const f32 v = (f32)y / H, top = 1.f - v;
+            const f32 v = (f32)y / H;
             glm::vec3 c;
-            if (sd > -6.f) c = brass((-sd) / 6.f, top);
+            if (sd > -5.f) c = glm::vec3(0.22f, 0.07f, 0.05f);                       // dunkler Rand
             else {
-                // kräftiges Rot (wie WoW-Knöpfe), oben hell, unten tief
-                c = glm::mix(glm::vec3(0.93f, 0.20f, 0.22f), glm::vec3(0.40f, 0.02f, 0.06f), smooth(0.05f, 0.95f, v));   // sattes Rubinrot
-                c *= 0.80f + 0.20f * smooth(-6.f, -16.f, sd);               // Schatten unter dem Rand
-                const f32 gloss = smooth(0.42f, 0.30f, v) * smooth(-8.f, -16.f, sd);
-                c = glm::mix(c, glm::vec3(1.0f, 0.82f, 0.82f), gloss * 0.28f);  // Glanz
-                c *= 0.95f + 0.08f * vnoise(x * 0.3f, y * 0.3f);
+                c = glm::mix(glm::vec3(0.80f, 0.29f, 0.20f), glm::vec3(0.55f, 0.16f, 0.11f), smooth(0.05f, 0.95f, v));
+                c *= 0.92f + 0.10f * vnoise(x * 0.08f, y * 0.9f);                     // gemalte Längsstruktur
+                c = glm::mix(c, glm::vec3(0.95f, 0.55f, 0.42f), smooth(-5.f, -9.f, sd) * (1.f - smooth(0.f, 0.2f, v)) * 0.35f);   // Lichtkante oben
+                c *= 0.82f + 0.18f * smooth(-5.f, -14.f, sd);
             }
+            glm::vec3 rc; f32 ra;
+            for (glm::vec2 rp : { glm::vec2(-W * 0.5f + 14, -H * 0.5f + 14), glm::vec2(W * 0.5f - 14, -H * 0.5f + 14),
+                                  glm::vec2(-W * 0.5f + 14, H * 0.5f - 14), glm::vec2(W * 0.5f - 14, H * 0.5f - 14) })
+                if (copperRivet(p, rp, 6.f, rc, ra)) c = glm::mix(c, rc, ra);
             img.set(x, y, c, alpha);
         }
     return img.upload();
@@ -162,19 +207,21 @@ bgfx::TextureHandle makePlaque() {
     for (int y = 0; y < H; ++y)
         for (int x = 0; x < W; ++x) {
             const glm::vec2 p(x + 0.5f - W * 0.5f, y + 0.5f - H * 0.5f);
-            const f32 sd = sdRoundRect(p, glm::vec2(W * 0.5f - 3.f, H * 0.5f - 3.f), 8.f);
+            const f32 sd = sdRoundRect(p, glm::vec2(W * 0.5f - 3.f, H * 0.5f - 3.f), 4.f);
             const f32 alpha = sat(0.5f - sd);
             if (alpha <= 0.f) continue;
             const f32 top = 1.f - (f32)y / H;
             glm::vec3 c;
-            if (sd > -4.f) c = kBrassDark * 0.7f;
+            if (sd > -7.f) c = glm::vec3(0.50f, 0.52f, 0.55f) * (0.75f + 0.3f * std::sin(-sd / 7.f * kPi));   // Steinrand
             else {
-                c = glm::mix(kBrass, kBrassLight, smooth(0.3f, 1.f, top)) * (0.9f + 0.12f * vnoise(x * 0.06f, y * 0.5f));
-                c = glm::mix(c, kBrassDark, (1.f - smooth(-4.f, -9.f, sd)) * 0.6f);
+                // Holzbrett mit Maserung
+                const f32 grain = std::sin(y * 0.55f + vnoise(x * 0.02f, y * 0.2f) * 6.f) * 0.5f + 0.5f;
+                c = glm::mix(glm::vec3(0.36f, 0.22f, 0.12f), glm::vec3(0.50f, 0.32f, 0.18f), grain) * (0.85f + 0.2f * top);
             }
             glm::vec3 rc; f32 ra;
-            for (glm::vec2 rp : { glm::vec2(-W * 0.5f + 24, 0.f), glm::vec2(W * 0.5f - 24, 0.f) })
-                if (rivet(p, rp, 7.f, rc, ra)) c = glm::mix(c, rc, ra);
+            for (glm::vec2 rp : { glm::vec2(-W * 0.5f + 18, -H * 0.5f + 18), glm::vec2(W * 0.5f - 18, -H * 0.5f + 18),
+                                  glm::vec2(-W * 0.5f + 18, H * 0.5f - 18), glm::vec2(W * 0.5f - 18, H * 0.5f - 18) })
+                if (copperRivet(p, rp, 7.f, rc, ra)) c = glm::mix(c, rc, ra);
             img.set(x, y, c, alpha);
         }
     return img.upload();
@@ -202,9 +249,9 @@ bgfx::TextureHandle makeGear() {
             const f32 alpha = sat(0.5f - d);
             if (alpha <= 0.f) continue;
             const f32 light = sat(0.6f - (p.y / N) * 0.9f - (p.x / N) * 0.3f);
-            glm::vec3 c = glm::mix(kBrassDark, kBrass, light);
-            c = glm::mix(c, kBrassLight, smooth(-6.f, -1.5f, d) * 0.6f * light);   // helle Kante
-            c = glm::mix(c, kBrassDark * 0.5f, smooth(-1.5f, 0.f, d));            // Umriss
+            glm::vec3 c = glm::mix(glm::vec3(0.42f, 0.18f, 0.09f), glm::vec3(0.86f, 0.48f, 0.26f), light);   // Kupfer
+            c = glm::mix(c, glm::vec3(1.0f, 0.74f, 0.52f), smooth(-6.f, -1.5f, d) * 0.6f * light);   // helle Kante
+            c = glm::mix(c, glm::vec3(0.22f, 0.09f, 0.04f), smooth(-1.5f, 0.f, d));            // Umriss
             const f32 ring = 1.f - smooth(1.f, 2.5f, std::abs(r - 52.f));           // Zierrille
             c *= 1.f - ring * 0.25f;
             img.set(x, y, c, alpha);
@@ -493,21 +540,26 @@ void GameMenu::draw(UiRenderer& ui, u32 sw, u32 sh) {
     // Panel
     ui.rect(px + 8 * s, py + 12 * s, pw, ph, { 0, 0, 0, 0.28f * a }, m_glow);   // weicher Schatten
     ui.nineSlice(px, py, pw, ph, m_panel, { 256, 256 }, 72.f, 72.f * s, { 1, 1, 1, a });
+    // kleine Kupferzahnräder in den Ecken, drehen sich (abwechselnd links/rechts herum)
+    for (int q = 0; q < 4; ++q) {
+        const f32 cx = (q & 1) ? px + pw - 30.f * s : px + 30.f * s, cy = (q & 2) ? py + ph - 30.f * s : py + 30.f * s;
+        ui.image({ cx, cy }, glm::vec2(44.f * s), (q == 0 || q == 3 ? 1.f : -1.f) * m_time * 0.6f, m_gear, { 1, 1, 1, a });
+    }
 
     // Titelschild
     const f32 tw = 290.f * s, th = 74.f * s;
     ui.nineSlice(px + (pw - tw) * 0.5f, py - th * 0.42f, tw, th, m_plaque, { 320, 96 }, 44.f, 40.f * s, { 1, 1, 1, a });
     TextStyle title;
-    title.color = { 0.08f, 0.13f, 0.20f, a };
-    title.outline = { 0.92f, 0.97f, 1.f, 0.55f };
-    title.outlineWidth = 0.06f;
+    title.color = { 1.f, 0.93f, 0.80f, a };
+    title.outline = { 0.18f, 0.08f, 0.03f, 0.95f };
+    title.outlineWidth = 0.16f;
     const char* titles[] = { "Spielmenü", "Einstellungen", "Tasten", "Figur", "Grafik" };
     m_title.drawCentered(ui, px + pw * 0.5f, py - th * 0.42f + th * 0.5f, 34.f * s, titles[(int)m_page], title);
 
     const f32 ca = a * m_pageFade;   // Inhalt blendet beim Seitenwechsel
     TextStyle label;
-    label.color = { 0.94f, 0.98f, 1.f, ca };
-    label.outline = { 0.10f, 0.03f, 0.08f, 0.95f };
+    label.color = { 1.f, 0.93f, 0.82f, ca };
+    label.outline = { 0.20f, 0.06f, 0.03f, 0.95f };
     label.outlineWidth = 0.16f;
     label.shadowOffset = { 0.f, 2.5f * s };
     label.shadow = { 0.f, 0.f, 0.f, 0.35f };
@@ -520,20 +572,20 @@ void GameMenu::draw(UiRenderer& ui, u32 sw, u32 sh) {
             const glm::vec4 r = cardRect(i, px, py, pw, s);
             const bool sel = (int)i == m_cardSel;
             if (sel) ui.nineSlice(r.x - 12 * s, r.y - 12 * s, r.z + 24 * s, r.w + 24 * s, m_glow, { 128, 64 }, 30.f, 30.f * s,
-                                  { 0.95f, 0.22f, 0.26f, 0.85f * ca });
-            if (sel) ui.rect(r.x - 4 * s, r.y - 4 * s, r.z + 8 * s, r.w + 8 * s, { 0.95f, 0.25f, 0.30f, ca });   // roter Rahmen
+                                  { 1.f, 0.55f, 0.30f, 0.85f * ca });
+            if (sel) ui.rect(r.x - 4 * s, r.y - 4 * s, r.z + 8 * s, r.w + 8 * s, { 1.f, 0.60f, 0.35f, ca });   // kupferner Rahmen
             ui.rect(r.x, r.y, r.z, r.w, { 0.10f, 0.07f, 0.05f, 0.75f * ca });
             ui.rect(r.x + 4 * s, r.y + 4 * s, r.z - 8 * s, r.w - 8 * s, { 0.34f, 0.47f, 0.52f, 0.55f * ca });   // Himmel-Hintergrund
             ui.rect(r.x + 4 * s, r.y + r.w * 0.72f, r.z - 8 * s, r.w * 0.28f - 4 * s, { 0.30f, 0.42f, 0.20f, 0.55f * ca });   // Wiese
             TextStyle nm = label;
-            nm.color = sel ? glm::vec4(0.48f, 0.70f, 1.f, ca) : glm::vec4(0.94f, 0.98f, 1.f, ca);
+            nm.color = sel ? glm::vec4(1.f, 0.70f, 0.45f, ca) : glm::vec4(0.94f, 0.98f, 1.f, ca);
             m_text.drawCentered(ui, r.x + r.z * 0.5f, r.y + r.w + 26.f * s, 24.f * s, m_charNames[i], nm);
         }
     }
 
     if (m_page == Page::Keys) {
         TextStyle k = label;
-        k.color = { 0.48f, 0.70f, 1.f, ca };
+        k.color = { 1.f, 0.70f, 0.45f, ca };
         k.outline = { 0.03f, 0.06f, 0.10f, 0.9f };
         k.shadowOffset = { 0, 0 };
         TextStyle d = k;
@@ -554,7 +606,7 @@ void GameMenu::draw(UiRenderer& ui, u32 sw, u32 sh) {
         const glm::vec4 g(r.x - r.z * (grow - 1.f) * 0.5f, r.y - r.w * (grow - 1.f) * 0.5f, r.z * grow, r.w * grow);
         if (h > 0.01f)   // goldener Schein beim Darüberfahren
             ui.nineSlice(g.x - 16 * s, g.y - 16 * s, g.z + 32 * s, g.w + 32 * s, m_glow, { 128, 64 }, 30.f, 30.f * s,
-                         { 0.95f, 0.22f, 0.26f, 0.55f * h * ca });
+                         { 1.f, 0.55f, 0.30f, 0.55f * h * ca });
         const f32 lit = 1.f + 0.16f * h;
         ui.nineSlice(g.x, g.y, g.z, g.w, m_button, { 256, 96 }, 40.f, 26.f * s, { lit, lit, lit, ca });
         std::string text = b[i].label;
@@ -563,7 +615,7 @@ void GameMenu::draw(UiRenderer& ui, u32 sw, u32 sh) {
         const bool chosenFig = false;
         if (chosenFig) {   // gewählte Figur: goldener Rahmen
             ui.nineSlice(g.x - 7 * s, g.y - 7 * s, g.z + 14 * s, g.w + 14 * s, m_glow, { 128, 64 }, 30.f, 22.f * s,
-                         { 0.95f, 0.22f, 0.26f, 0.9f * ca });
+                         { 1.f, 0.55f, 0.30f, 0.9f * ca });
             text = "· " + text + " ·";
         }
         m_text.drawCentered(ui, g.x + g.z * 0.5f, g.y + g.w * 0.5f, 26.f * s * grow, text, label);
@@ -639,7 +691,7 @@ void GameMenu::drawGraphics(UiRenderer& ui, f32 px, f32 py, f32 pw, f32 s, f32 c
     lab.outline = { 0.03f, 0.06f, 0.10f, 0.9f };
     lab.outlineWidth = 0.14f;
     TextStyle val = lab;
-    val.color = { 0.48f, 0.70f, 1.f, ca };
+    val.color = { 1.f, 0.70f, 0.45f, ca };
 
     // Qualitätsregler (10 Stufen)
     {
@@ -647,14 +699,14 @@ void GameMenu::drawGraphics(UiRenderer& ui, f32 px, f32 py, f32 pw, f32 s, f32 c
         const f32 h = m_gHover[0];
         if (h > 0.01f)
             ui.nineSlice(r.x - 10 * s, r.y - 4 * s, r.z + 20 * s, r.w + 8 * s, m_glow, { 128, 64 }, 30.f, 26.f * s,
-                         { 0.95f, 0.22f, 0.26f, 0.35f * h * ca });
+                         { 1.f, 0.55f, 0.30f, 0.35f * h * ca });
         m_text.draw(ui, r.x + 6 * s, r.y + 6 * s, 25.f * s, "Grafikqualität", lab);
         const std::string q = g.preset > 0 ? "Stufe " + std::to_string(g.preset) : std::string("Eigene");
         m_text.draw(ui, r.x + r.z - 6 * s - m_text.measure(q, 25.f * s), r.y + 6 * s, 25.f * s, q, val);
         const f32 tx0 = r.x + 30.f * s, tx1 = r.x + r.z - 30.f * s, ty = r.y + r.w * 0.62f;
         // Schiene aus Messing, Kerben je Stufe
         ui.rect(tx0, ty - 4 * s, tx1 - tx0, 8 * s, { 0.05f, 0.08f, 0.12f, 0.9f * ca });
-        ui.rect(tx0, ty - 2 * s, tx1 - tx0, 3 * s, { 0.95f, 0.25f, 0.28f, 0.9f * ca });
+        ui.rect(tx0, ty - 2 * s, tx1 - tx0, 3 * s, { 0.86f, 0.30f, 0.20f, 0.9f * ca });
         for (int k = 0; k < 10; ++k) {
             const f32 x = tx0 + (tx1 - tx0) * (f32)k / 9.f;
             ui.rect(x - 1.5f * s, ty - 10 * s, 3 * s, 20 * s, { 0.62f, 0.70f, 0.78f, 0.8f * ca });
@@ -671,7 +723,7 @@ void GameMenu::drawGraphics(UiRenderer& ui, f32 px, f32 py, f32 pw, f32 s, f32 c
         const f32 h = m_gHover[i + 1];
         if (h > 0.01f)
             ui.nineSlice(r.x - 10 * s, r.y, r.z + 20 * s, r.w, m_glow, { 128, 64 }, 30.f, 22.f * s,
-                         { 0.95f, 0.22f, 0.26f, 0.35f * h * ca });
+                         { 1.f, 0.55f, 0.30f, 0.35f * h * ca });
         const f32 cy = r.y + r.w * 0.5f - 12.f * s;
         m_text.draw(ui, r.x + 6 * s, cy, 23.f * s, row.name, lab);
         const int v = std::clamp(g.*(row.val), 0, (int)row.opts.size() - 1);
