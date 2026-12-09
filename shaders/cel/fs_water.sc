@@ -21,6 +21,7 @@ uniform vec4 u_fogParams;
 uniform vec4 u_holeRect;
 uniform vec4 u_time;
 uniform vec4 u_skyZenith;
+uniform vec4 u_player;      // xyz = Figur (Schaumringe beim Schwimmen)
 SAMPLER2D(s_waterTex, 5);   // gemalte Wasseroberfläche
 SAMPLER2D(s_depthTex, 6);
 SAMPLER2D(s_foamTex, 11);   // Schaumnetz für Uferwellen   // Meerestiefe (Wurzel-Code), je Bildpunkt
@@ -113,11 +114,12 @@ void main()
     // immer dunkler bis fast schwarz über der Tiefsee
     float tD = log(1.0 + depth) / log(1.0 + 2500.0);
     // kräftiges, tiefes Blau (nur ganz am Strand türkis)
-    vec3 shallow = vec3(0.22, 0.74, 0.84);
-    vec3 light   = vec3(0.06, 0.48, 0.82);
-    vec3 blue    = vec3(0.02, 0.27, 0.66);
-    vec3 dark    = vec3(0.01, 0.12, 0.40);
-    vec3 abyss   = vec3(0.004, 0.03, 0.12);
+    // Genshin-Look: klares Türkis, dann leuchtendes Blau, draußen tief (nie schwarz)
+    vec3 shallow = vec3(0.34, 0.88, 0.86);
+    vec3 light   = vec3(0.14, 0.70, 0.86);
+    vec3 blue    = vec3(0.06, 0.44, 0.80);
+    vec3 dark    = vec3(0.03, 0.24, 0.58);
+    vec3 abyss   = vec3(0.02, 0.13, 0.38);
     vec3 col = mix(shallow, light, smoothstep(0.0, 0.22, tD));
     col = mix(col, blue,  smoothstep(0.22, 0.50, tD));
     col = mix(col, dark,  smoothstep(0.55, 0.80, tD));
@@ -158,11 +160,14 @@ void main()
     float up   = clamp(Rv.y, 0.0, 1.0);
     vec3  skyR = mix(u_fogColor.rgb, u_skyZenith.rgb, pow(up, 0.55));
     vec2  cuv  = (v_worldPos.xz + Rv.xz / max(Rv.y, 0.05) * 3500.0) / 9000.0 + vec2(t * 0.001, 0.0);
-    float cl   = wq > 1.5 ? smoothstep(0.55, 0.85, vnoise(cuv) * 0.6 + vnoise(cuv * 2.3) * 0.4) : 0.0;
-    skyR = mix(skyR, mix(u_fogColor.rgb, vec3_splat(1.0), 0.6) * (u_lightColor.rgb * 0.8 + u_lightColor.a * 0.5), cl * 0.55);
-    skyR *= vec3(0.70, 0.85, 1.0);   // Spiegelung blau getönt: Wasser bleibt blau
+    float cl   = wq > 0.5 ? smoothstep(0.52, 0.80, vnoise(cuv) * 0.6 + vnoise(cuv * 2.3) * 0.4) : 0.0;
+    // Wolken spiegeln sich als große, weiche, weiße Flecken (durch die Wellen zerteilt)
+    float clB  = cl * smoothstep(0.35, 0.75, vnoise(p * 0.12 + vec2(t * 0.05, -t * 0.03)) * 0.5 + 0.5);
+    vec3  cloudC = mix(u_fogColor.rgb, vec3_splat(1.0), 0.75) * (u_lightColor.rgb * 0.75 + u_lightColor.a * 0.55);
+    skyR *= vec3(0.72, 0.88, 1.0);   // Spiegelung blau getönt: Wasser bleibt blau
     float fres = 0.04 + 0.96 * pow(1.0 - max(dot(n, V), 0.0), 5.0);
-    col = mix(col, skyR, clamp(fres * 0.7 + 0.06, 0.0, 0.55));
+    col = mix(col, skyR, clamp(fres * 0.6 + 0.04, 0.0, 0.45));
+    col = mix(col, cloudC, clB * (0.30 + 0.35 * fres) * smoothstep(0.5, 3.0, depth));
 
     // Sonnenglitzern in harten Stufen (Comic-Look)
     vec3  R    = reflect(-L, n);
@@ -190,7 +195,19 @@ void main()
     depth = mix(depth, dS, near);
 
     // Durchsichtig im Flachen, deckend in der Tiefe
-    float alpha = mix(0.30, 1.0, smoothstep(0.0, 10.0, depth));    // am Strand durchsichtig, tief deckend
+    // Schaumringe um die Figur, wenn sie im Wasser ist (laufen nach außen und vergehen)
+    {
+        float pd   = length(v_worldPos.xz - u_player.xz);
+        float inW  = 1.0 - smoothstep(0.6, 1.4, abs(v_worldPos.y - u_player.y));
+        float rw   = fract(pd * 0.9 - t * 0.7);
+        float ring = smoothstep(0.80, 0.90, rw) * (1.0 - smoothstep(0.90, 0.98, rw));
+        ring *= (1.0 - smoothstep(0.5, 3.2, pd)) * smoothstep(0.25, 0.45, pd) * inW;
+        ring *= 0.6 + 0.4 * vnoise(vec2(atan2(v_worldPos.z - u_player.z, v_worldPos.x - u_player.x) * 4.0, t));
+        foam = max(foam, ring);
+        col  = mix(col, vec3(0.97, 1.0, 1.0), ring * 0.9);
+    }
+    // klar: im Flachen sieht man den Grund (Steine, Sand), tiefer wird es blau und deckend
+    float alpha = mix(0.14, 1.0, smoothstep(0.0, 7.0, depth));
     alpha = max(alpha, foam * 0.9);
     alpha = mix(alpha, 1.0, fres * 0.35);
 

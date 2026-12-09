@@ -365,18 +365,21 @@ void limb(Mesh& m, glm::vec3 p, glm::vec3 dir, f32 len, f32 r, int depth, const 
 
 // Stammfuß: leicht verbreitert, ein paar Wurzelansätze laufen schräg in den Boden
 void roots(Mesh& m, glm::vec3 base, f32 r, const glm::vec3& col, Part part, Rng& rng) {
-    // Fuß-Verbreiterung (geht weich in den Stamm über)
-    tube(m, base - glm::vec3(0, 0.35f, 0), base + glm::vec3(0, r * 2.0f + 0.1f, 0), r * 1.35f, r * 0.98f, 8, 2,
+    // nur angedeutet: Fuß kaum breiter, Wurzelansätze flach und schnell im Boden;
+    // jeder Baum anders (manche ganz ohne sichtbare Wurzeln)
+    const f32 flare = 1.05f + 0.2f * rng.f();
+    tube(m, base - glm::vec3(0, 0.3f, 0), base + glm::vec3(0, r * (0.6f + 0.8f * rng.f()) + 0.05f, 0), r * flare, r * 0.98f, 8, 2,
          { 0, 0, 0 }, col * 0.95f, part, 0.f, 0.f);
-    const int n = 4 + (int)(rng.f() * 3.f);
+    if (rng.f() < 0.3f) return;
+    const int n = 2 + (int)(rng.f() * 4.f);
     const f32 a0 = rng.f() * 6.2831f;
     for (int k = 0; k < n; ++k) {
-        const f32 a = a0 + 6.2831f * ((f32)k + 0.35f * (rng.f() - 0.5f)) / (f32)n;
+        const f32 a = a0 + 6.2831f * ((f32)k + 0.5f * (rng.f() - 0.5f)) / (f32)n;
         const glm::vec3 d(std::cos(a), 0.f, std::sin(a));
-        const f32 len = r * (0.8f + 0.9f * rng.f()) + 0.05f;
-        const glm::vec3 p0 = base + d * r * 0.5f + glm::vec3(0, r * (1.3f + 0.8f * rng.f()), 0);
-        const glm::vec3 p1 = base + d * (r + len) - glm::vec3(0, 0.08f + 0.05f * rng.f(), 0);   // taucht in den Boden
-        tube(m, p0, p1, r * (0.45f + 0.12f * rng.f()), r * 0.14f, 6, 3, glm::vec3(0, r * 0.25f, 0), col * 0.9f, part, 0.f, 0.f);
+        const f32 len = r * (0.4f + 0.7f * rng.f());
+        const glm::vec3 p0 = base + d * r * 0.6f + glm::vec3(0, r * (0.25f + 0.35f * rng.f()), 0);
+        const glm::vec3 p1 = base + d * (r + len) - glm::vec3(0, 0.15f + 0.1f * rng.f(), 0);   // taucht gleich in den Boden
+        tube(m, p0, p1, r * (0.28f + 0.14f * rng.f()), r * 0.1f, 6, 2, glm::vec3(0, r * 0.08f, 0), col * 0.9f, part, 0.f, 0.f);
     }
 }
 
@@ -577,6 +580,13 @@ TreeField::Chunk TreeField::build(i32 cx, i32 cz, bool far, bool leafy, WorldDat
                          far ? 0.f : 0.8f);
                     glm::vec3 leaf = sp.tropical ? glm::vec3(0.16f, 0.38f, 0.16f) : birch ? glm::vec3(0.46f, 0.62f, 0.24f)
                                                                                          : glm::vec3(0.30f, 0.52f, 0.20f);
+                    // wie in Genshin: hier und da ein gelber oder orangeroter Baum zwischen den grünen
+                    if (!sp.tropical) {
+                        const f32 au = rng.f();
+                        if (au < 0.07f) leaf = glm::vec3(0.86f, 0.64f, 0.16f);
+                        else if (au < 0.11f) leaf = glm::vec3(0.88f, 0.46f, 0.14f);
+                        else if (au < 0.20f) leaf = glm::vec3(0.56f, 0.72f, 0.22f);   // hellgrün-gelblich
+                    }
                     leaf *= tint;
                     // Äste (nur nah)
                     if (!far) {

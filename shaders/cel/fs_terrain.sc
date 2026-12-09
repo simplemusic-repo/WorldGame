@@ -77,7 +77,7 @@ void main()
     float hb  = 0.5;    // gemalte Höhe (für das Relief der Normalen)
     float wet = 0.0;    // feucht glänzend (Fels)
     float snowA = 0.0;  // Schnee (glatt: kein Relief)
-    float bumpK = 0.5;  // Reliefstärke: Gras sanft; Waldboden, Steine und Fels kräftiger
+    float bumpK = 0.3;  // Reliefstärke: Gras sanft; Waldboden, Steine und Fels kräftiger
     vec3  mac = wg_macro(q);
     // Bodenfarbe: weiche, gemalte Flecken in mehreren Größen
     float big   = wg_fbm(q * 0.0025);
@@ -95,7 +95,7 @@ void main()
         vec3  gt  = tq > 0.5 ? wg_groundTex(q, 0.08, 0.0) : vec3(0.42, 0.47, 0.23);
         vec3  avg = vec3(0.42, 0.47, 0.23);             // Mittelwert der Grastextur
         vec3  tinted = gt / avg * v_color0.rgb;
-        col = mix(col, tinted * (0.92 + 0.16 * big), 0.85 * midW);
+        col = mix(col, tinted * (0.92 + 0.16 * big), 0.35 * midW);   // Genshin: kaum Textur, Farbe zählt
         hb = dot(gt, vec3(0.299, 0.587, 0.114)) * 0.6;
         // der Boden wechselt: hellere und dunklere Flächen, trockene gelbliche
         // Stellen und sattgrüne Mulden (verschiedene Größen, weich)
@@ -200,7 +200,9 @@ void main()
             floorC = mix(floorC, slbC, stn * 0.85);
             // ausgefranster Übergang
             float edge = clamp(forF * 1.25 + (wg_noise(q * 0.07) - 0.5) * 0.5, 0.0, 1.0);
-            col = mix(col, floorC, edge * 0.92);
+            // Laubwald überwiegend grün (wie Genshin), Nadelwald mehr Streu
+            floorC = mix(mix(greenC, floorC, 0.35 + 0.45 * nd), floorC, bareZ);
+            col = mix(col, floorC, edge * 0.85);
             // Zweige und Nadeln heben sich ab, Steine ragen heraus
             // Relief aus einer weicheren Stufe der Textur (kein Flimmern)
             float fl = tq > 0.5 ? dot(wg_forestTex(q, 3.0), vec3(0.333)) : 0.25;
@@ -214,7 +216,7 @@ void main()
     {
         // vereinzelte Erd- und trockene Stellen (nur im Grünen)
         float dirt = smoothstep(0.62, 0.78, wg_fbm(q * 0.06 + vec2(31.0, 8.0))) * midW;
-        col = mix(col, vec3(0.55, 0.46, 0.32) * (0.9 + 0.2 * small), dirt * 0.45);
+        col = mix(col, vec3(0.62, 0.54, 0.38) * (0.9 + 0.2 * small), dirt * 0.15);
 
         float snow = snowLine(alat) + wob * 500.0;
         float tree = snow - 900.0 + wob2 * 250.0;
