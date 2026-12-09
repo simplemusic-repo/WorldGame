@@ -105,7 +105,7 @@ void main()
         col *= 0.9 + 0.2 * smoothstep(0.3, 0.9, n.y);   // Kuppe etwas heller
     }
 
-    float ndl   = dot(n, L);
+    float ndl   = mix(dot(normalize(v_normal), L), dot(n, L), 0.35);   // Relief nur sanft (keine dunklen Körner)
     float sh    = wg_shadow(p);
     float toon  = smoothstep(0.0, 0.3, ndl);
     float soft  = smoothstep(-0.4, 0.8, ndl);

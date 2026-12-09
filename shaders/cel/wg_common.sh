@@ -45,7 +45,7 @@ vec3 wg_wash(vec3 c, float amount)
 {
     // Genshin-Look: klare, kräftige Farben, Schwarz leicht angehoben (nie hart)
     float l = dot(c, vec3(0.299, 0.587, 0.114));
-    c = mix(vec3_splat(l), c, 1.0 + 0.10 * amount);
+    c = mix(vec3_splat(l), c, 1.0 + 0.03 * amount);   // kontrollierte Sättigung, kein Neon
     return max(c, vec3_splat(0.0)) * 0.96 + vec3(0.025, 0.028, 0.035);
 }
 
@@ -53,7 +53,8 @@ vec3 wg_wash(vec3 c, float amount)
 // (nie grau oder schwarz); f = 0 Schatten … 1 volle Sonne
 vec3 wg_shade(vec3 col, float f, float ny, vec4 lc)
 {
-    vec3 sky    = vec3_splat(lc.a) * (0.30 + 0.10 * max(ny, 0.0));
+    // Halbkugel-Licht: von oben Himmel (bläulich), von unten Boden (grünlich warm)
+    vec3 sky    = vec3_splat(lc.a) * mix(vec3(0.26, 0.28, 0.24), vec3(0.38, 0.41, 0.46), ny * 0.5 + 0.5);
     vec3 dark   = lc.rgb * 0.56 * vec3(0.80, 0.88, 1.10) + sky * vec3(0.86, 0.94, 1.14);
     vec3 bright = lc.rgb * 1.10 + sky;
     return col * mix(dark, bright, f);
@@ -64,6 +65,8 @@ vec3 wg_aerial(vec3 c, float dist, vec3 fogC)
 {
     float a = smoothstep(120.0, 4500.0, dist) * 0.30;
     vec3  haze = fogC * vec3(0.86, 0.95, 1.10) + vec3(0.02, 0.03, 0.05);
+    float l = dot(c, vec3(0.299, 0.587, 0.114));
+    c = mix(c, vec3_splat(l), smoothstep(200.0, 6000.0, dist) * 0.35);   // Ferne: weniger Sättigung und Kontrast
     return mix(c, haze, a);
 }
 

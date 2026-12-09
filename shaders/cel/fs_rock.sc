@@ -106,7 +106,7 @@ void main()
     // Relief aus der Textur
     n = wg_bump(n, p, hb, 0.35 / max(v_flow.x, 0.05) * 0.2);
     // Licht: weich, mit Himmelsaufhellung von oben
-    float ndl   = dot(n, L);
+    float ndl   = mix(dot(normalize(v_normal), L), dot(n, L), 0.35);   // Relief nur sanft (keine dunklen Körner)
     float sh    = wg_shadow(p);
     float toon  = smoothstep(0.0, 0.25, ndl);
     vec3  lit   = wg_shade(col, mix(toon, smoothstep(-0.25, 0.55, ndl), 0.4) * sh, n.y, u_lightColor);
@@ -115,7 +115,6 @@ void main()
     lit += smoothstep(0.7, 0.92, 1.0 - ndv) * step(0.0, ndl) * 0.08;
 
     // weiche dunkle Kontur an der Silhouette (Comic)
-    lit *= 1.0 - (1.0 - smoothstep(0.10, 0.30, ndv)) * 0.35;
     lit = wg_wash(lit, 1.2);   // weich und leicht verwaschen wie in BotW
     gl_FragColor = vec4(clamp(lit, 0.0, 1.0), 1.0);
 }

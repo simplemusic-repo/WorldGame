@@ -352,18 +352,20 @@ void main()
 
     // kleine Buckel und Mulden (feiner als das Bodennetz), im Wald mehr
     hb += (wg_fbm(q * 0.42 + vec2(3.0, 7.0)) - 0.5) * (0.7 + 0.8 * v_flow.x) * (1.0 - snowA);
+    vec3 nGeo = n;   // Form ohne Relief: bestimmt Licht/Schatten-Grenze (sonst dunkle Körner)
     // Relief aus den Texturen (nah stark, fern aus → kein Flimmern)
     if (tq > 0.5) n = wg_bump(n, v_worldPos, hb, (0.28 * nearW + 0.10 * midW) * bumpK * (1.0 - snowA * 0.35) * min(tq * 0.5, 1.0));
 
     // Licht: weich (umhüllend), dazu Himmelslicht von oben und Schatten
     vec3  L     = normalize(-u_lightDir.xyz);
-    float ndl   = dot(n, L);
+    float ndl   = dot(nGeo, L);
+    float ndlB  = dot(n, L) - ndl;   // Relief: nur sanfte Helligkeit, nie harte Stufen
     // Comic-Look wie BotW: zwei Licht-Töne mit weichem Übergang + sanfter Verlauf
     float sh    = wg_shadow(v_worldPos);
     float toon  = smoothstep(0.02, 0.28, ndl + (wob2 * 0.12));
     float soft  = smoothstep(-0.35, 0.75, ndl);
     // Seegrund: nur weiches Licht (harte Stufen würden durchs Wasser als Linien wirken)
-    float lf    = (water ? soft : mix(toon, soft, 0.35)) * sh;
+    float lf    = clamp((water ? soft : mix(toon, soft, 0.35)) + ndlB * 0.6, 0.0, 1.0) * sh;
     vec3  lit   = wg_shade(col, lf, n.y, u_lightColor);
     // Glanz nach Rauheit: nasser Fels und Schnee glänzen, Erde/Gras bleiben stumpf
     {
