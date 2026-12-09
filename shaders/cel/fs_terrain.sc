@@ -179,6 +179,15 @@ void main()
             hb  = mix(hb, dot(bareC, vec3(0.333)) * 1.2, edge);
             bumpK = max(bumpK, 1.0 + 1.6 * edge + 1.2 * rp);
         }
+        // Trampelpfade aus Erde, Ränder durchschimmernd (Gras schaut durch)
+        float pth = wg_path(q) * green * (1.0 - v_flow.x);
+        if (pth > 0.001)
+        {
+            vec3  dirtP = (tq > 0.5 ? wg_groundTex(q, 0.05, 1.0) : vec3(0.515, 0.478, 0.402)) * vec3(1.10, 0.98, 0.80);
+            float fray  = smoothstep(0.15, 0.85, pth + (wg_noise(q * 0.6) - 0.5) * 0.6);
+            col = mix(col, dirtP, fray * 0.85);
+            hb  = mix(hb, dot(dirtP, vec3(0.333)) * 0.9, fray);
+        }
     }
 
     // Waldboden: unter den Bäumen kaum Gras – Nadelstreu (Nadelwald) bzw. Laub,
@@ -314,6 +323,12 @@ void main()
         hb  = mix(hb, slabL * 1.3, slabA);
         rockA  = smoothstep(0.55, 0.95, bareA + (mid - 0.5) * 0.35 + (rockL - 0.5) * 0.4);
         col = mix(col, rockC, rockA);
+        // Moos schimmert grün auf flacheren Felspartien (unterhalb der Schneegrenze)
+        {
+            float mz = smoothstep(0.52, 0.72, wg_fbm(q * 0.012 + vec2(17.0, 3.0)) + (wg_noise(q * 0.15) - 0.5) * 0.25);
+            float mo = mz * smoothstep(0.55, 0.85, n.y) * rockA * (1.0 - smoothstep(snow - 400.0, snow, h));
+            col = mix(col, vec3(0.44, 0.60, 0.28) * (0.85 + 0.3 * mid), mo * 0.55);
+        }
         hb  = mix(hb, mtexL, screeA);
         hb  = mix(hb, rockL * 1.4, rockA);
 

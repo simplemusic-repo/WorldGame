@@ -61,6 +61,14 @@ f32 meadowBareAt(f32 x, f32 z) {
     const f32 n = shaderNoise(x / 85.f, z / 85.f) * 0.65f + shaderNoise(x / 29.f + 7.f, z / 29.f - 3.f) * 0.35f;
     return sstepf(0.58f, 0.72f, n);
 }
+f32 pathAt(f32 x, f32 z) {
+    const f32 region = sstepf(0.50f, 0.62f, shaderNoise(x / 1100.f + 3.f, z / 1100.f - 8.f));
+    if (region <= 0.f) return 0.f;
+    const f32 wx = x + shaderNoise(x / 140.f, z / 140.f) * 70.f, wz = z + shaderNoise(x / 140.f + 7.f, z / 140.f + 2.f) * 70.f;
+    const f32 d = std::abs(shaderNoise(wx / 320.f + 11.f, wz / 320.f + 4.f) - 0.5f);
+    const f32 wid = 0.0045f + 0.0025f * shaderNoise(x / 60.f, z / 60.f);
+    return (1.f - sstepf(wid * 0.45f, wid, d)) * region;
+}
 f32 rockPeekAt(f32 x, f32 z) {
     return sstepf(0.70f, 0.88f, shaderNoise(x / 47.f - 13.f, z / 47.f + 21.f) * 0.7f + shaderNoise(x / 13.f + 3.f, z / 13.f + 9.f) * 0.3f);
 }

@@ -39,6 +39,13 @@ void main()
     float gust  = sin(t * 0.55 + base.x * 0.045 + base.z * 0.035) * 0.5 + 0.5;
     float phase = t * 1.9 + base.x * 0.31 + base.z * 0.23 + seed * 6.2831;
     vec2  wind  = vec2(sin(phase), cos(phase * 0.83) * 0.4) * (0.03 + 0.12 * gust);   // etwas ruhiger
+    // Windwellen (BotW/Genshin): breite Bänder wandern über die Wiese und
+    // drücken die Halme gemeinsam um – nicht nur einzelne Halme wackeln
+    vec2  wdir  = vec2(0.86, 0.51);
+    float wpos  = dot(base.xz, wdir) * 0.055 + sin(dot(base.xz, vec2(-0.51, 0.86)) * 0.021) * 1.6;
+    float band  = smoothstep(0.35, 1.0, sin(wpos - t * 1.25));
+    band *= 0.6 + 0.4 * sin(t * 0.13 + base.x * 0.004);   // mal stärker, mal schwächer
+    wind += wdir * band * 0.20;
 
     // Ausweichen: Halme in der Nähe der Figur werden weggedrückt und geneigt
     vec2  away  = base.xz - u_player.xz;
@@ -58,7 +65,7 @@ void main()
     wp.xz   += wind * (1.0 - push * 0.5) * tip * tip * shrink;
 
     v_worldPos  = wp;
-    v_normal    = vec3(0.0, 1.0, 0.0);
+    v_normal    = vec3(band, 1.0, 0.0);   // x: Windwelle (hellerer Schimmer)
     v_color0    = a_color0;
     v_info      = a_texcoord0;
     gl_Position = mul(u_viewProj, vec4(wp, 1.0));

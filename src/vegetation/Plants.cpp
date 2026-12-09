@@ -86,6 +86,7 @@ PlantField::Chunk PlantField::build(i32 cx, i32 cz, WorldData& world, const Worl
         // Gruppen: Blumenwiesen und Kräuterinseln, dazwischen fast nichts
         const f32 grp = gradientNoise(x / 18.0 + 3.0, z / 18.0 - 11.0) + 0.5f * gradientNoise(x / 6.0 - 7.0, z / 6.0 + 2.0);
         if (rng.f() > sstep(-0.05f, 0.55f, grp) * 0.9f + 0.03f) continue;
+        if (pathAt(x, z) > 0.3f) continue;   // nicht auf Pfaden
         const f32 y = detailedHeight(world, o, x, z, 1.f, nullptr);
         if (waterY != kNoWater && y < waterY + 0.15f) continue;
         const f32 gx = detailedHeight(world, o, x + 0.6f, z, 1.f, nullptr) - y;

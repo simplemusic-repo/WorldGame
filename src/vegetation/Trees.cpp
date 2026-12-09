@@ -186,6 +186,7 @@ void blob(Mesh& m, glm::vec3 c, glm::vec3 r, const glm::vec3& col, Rng& rng, boo
 
 // Nadelbaum-Zweig: flaches, nach unten hängendes „Blatt“ mit gezacktem Rand
 // (wie die gemalten Tannen: gestufte Lagen aus überlappenden Zweigen)
+thread_local f32 t_snow = 0.f;   // 0 … 1: Schnee auf den Zweigen (Winter, Gebirge)
 void frond(Mesh& m, glm::vec3 root, glm::vec3 dir, f32 len, f32 droop, f32 wid, const glm::vec3& col, f32 sway, Rng& rng) {
     constexpr int S = 4;
     const glm::vec3 up(0, 1, 0);
@@ -199,7 +200,9 @@ void frond(Mesh& m, glm::vec3 root, glm::vec3 dir, f32 len, f32 droop, f32 wid, 
         const glm::vec3 nU = glm::normalize(up + dir * 0.35f);
         const f32 lit = 0.82f + 0.3f * t;
         m.vert(c + side * w * jag - up * w * 0.28f, glm::normalize(nU + side * 0.5f), packC(col * lit * 0.86f, PLeaf, sway * (0.3f + t)));
-        m.vert(c + up * w * 0.10f, nU, packC(col * lit * 1.10f, PLeaf, sway * (0.3f + t)));
+        // Oberseite der Zweige: bei Schnee weiß (wie im Winter-Tileset)
+        const glm::vec3 topC = glm::mix(col * lit * 1.10f, glm::vec3(0.97f, 0.98f, 1.0f), t_snow * (0.55f + 0.4f * rng.f()));
+        m.vert(c + up * w * 0.10f, nU, packC(topC, PLeaf, sway * (0.3f + t)));
         m.vert(c - side * w * (2.f - jag - 0.1f * rng.f()) - up * w * 0.28f, glm::normalize(nU - side * 0.5f),
                packC(col * lit * 0.86f, PLeaf, sway * (0.3f + t)));
     }
@@ -488,6 +491,10 @@ TreeField::Chunk TreeField::build(i32 cx, i32 cz, bool far, bool leafy, WorldDat
                 const f32 cover = coverAt(sp.cover, x, z); (void)forestN;
                 const f32 grove = sstep(0.62f, 0.85f, forestN) * sp.lone * 6.f;     // Haine
                 f32 p = (cover * 0.95f + sp.lone + grove * 0.3f) * density * (slot ? 0.55f : 1.f);
+                // Palmen: in Oasen der Wüste (kleine Gruppen) und zwischen Tropenbäumen
+                const f32 oasis = sp.desert ? sstep(0.30f, 0.42f, gradientNoise(x / 650.0 + 5.0, z / 650.0 - 3.0)) : 0.f;
+                p = std::max(p, oasis * 0.9f * density);
+                const bool isPalm = oasis > 0.05f || (sp.tropical && rng.f() < 0.25f);
                 const bool isBush = !slot && rng.f() < std::min(0.9f, sp.bush * 18.f * density) && pick > p;
                 if (pick > p && !isBush) continue;
                 if (far && isBush) continue;   // Sträucher nur nah
@@ -547,9 +554,32 @@ TreeField::Chunk TreeField::build(i32 cx, i32 cz, bool far, bool leafy, WorldDat
                     }
                     continue;
                 }
+                if (isPalm) {
+                    // Palme: schlanker, gebogener Stamm mit Ringen, oben ein Kranz langer, hängender Wedel
+                    const f32 H = (2.6f + 1.4f * rng.f()) * sc;
+                    const f32 la = rng.f() * 6.2831f;
+                    const glm::vec3 lean(std::cos(la) * H * 0.22f, 0.f, std::sin(la) * H * 0.22f);
+                    const glm::vec3 top = glm::vec3(x, y + H, z) + lean;
+                    const f32 tr = 0.07f * sc + 0.04f;
+                    tube(m, { x, y - 0.2f, z }, top, tr * 1.3f, tr * 0.85f, far ? 4 : 7, far ? 2 : 10, lean * 0.35f,
+                         { 0.58f, 0.47f, 0.33f }, PTrunk, 0.f, 0.35f, far ? 0.f : 0.35f);
+                    const int nf = far ? 6 : 9 + (int)(rng.f() * 4.f);
+                    const glm::vec3 pg = glm::vec3(0.40f, 0.62f, 0.22f) * tint;
+                    const f32 a0 = rng.f() * 6.2831f;
+                    for (int k = 0; k < nf; ++k) {
+                        const f32 a = a0 + 6.2831f * ((f32)k + 0.3f * (rng.f() - 0.5f)) / (f32)nf;
+                        const glm::vec3 dir = glm::normalize(glm::vec3(std::cos(a), 0.25f + 0.35f * rng.f(), std::sin(a)));
+                        const f32 len = H * (0.38f + 0.12f * rng.f());
+                        frond(m, top, dir, len, len * (0.5f + 0.2f * rng.f()), len * 0.20f, pg * (0.9f + 0.2f * rng.f()), 0.7f, rng);
+                    }
+                    blob(m, top, glm::vec3(tr * 2.2f), glm::vec3(0.45f, 0.40f, 0.25f), rng, !far, PTrunk, 0.2f, 0.2f);   // Fruchtansatz
+                    ch.trunks.push_back({ x, z, tr * 1.3f + 0.05f });
+                } else {
                 const f32 stand = std::clamp(standNeedle(x, z, sp.needle) + nearTop, 0.f, 1.f);
                 if (rng.f() < stand * 0.96f + (1.f - stand) * 0.03f * needle) {
                     // Nadelbaum (wie in BotW): hoher, kahler, leicht krummer Stamm; schmale Krone
+                    // Schnee auf den Zweigen: nahe der Schneegrenze und im hohen Norden
+                    t_snow = std::clamp(std::max(sstep(tree - 500.f, tree + 200.f, hm), sstep(65.f, 71.f, (f32)std::abs(lat))), 0.f, 1.f);
                     // aus vielen flachen, unregelmäßigen Zweiglagen mit Lücken dazwischen
                     const f32 H = (13.f + 11.f * rng.f()) * sc, R = H * (0.16f + 0.05f * rng.f());
                     const glm::vec3 green = glm::vec3(0.25f, 0.45f, 0.28f) * tint;
@@ -675,6 +705,7 @@ TreeField::Chunk TreeField::build(i32 cx, i32 cz, bool far, bool leafy, WorldDat
                     }
                     ch.trunks.push_back({ x, z, tr + 0.1f });
                 }
+                }   // keine Palme
                 // große Bäume: ganzes Modell um den Fußpunkt vergrößern (Blätter wachsen mit)
                 for (size_t i = vStart; i < m.v.size(); ++i) {
                     RockVertex& v = m.v[i];

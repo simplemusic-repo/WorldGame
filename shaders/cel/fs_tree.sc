@@ -82,6 +82,12 @@ void main()
         // Saum im Gegenlicht und am Rand (wie in BotW)
         float rim = pow(1.0 - max(dot(n, V), 0.0), 2.5);
         col += vec3(0.18, 0.22, 0.08) * rim * (0.5 + 0.5 * max(dot(-V, L), 0.0));
+        // Krone wie gemalt: oben sonnig hell (leicht gelblich), innen/unten kühl dunkel
+        float up = smoothstep(-0.35, 0.9, n.y);
+        col *= mix(vec3(0.62, 0.68, 0.74), vec3(1.14, 1.12, 0.96), up);
+        // Schnee auf den Zweigen (Vertexfarbe fast weiß = verschneit): bleibt weiß-bläulich
+        float snowy = smoothstep(0.78, 0.9, min(v_color0.r, min(v_color0.g, v_color0.b)));
+        col = mix(col, mix(vec3(0.72, 0.80, 0.92), vec3(0.97, 0.98, 1.0), up), snowy);
     }
     else if (part < 2.5)   // Birke: weiß mit dunklen Kerben
     {

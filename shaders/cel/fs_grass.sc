@@ -23,6 +23,7 @@ void main()
     // erst weiter oben heller → kein harter Absatz am Boden
     col *= mix(0.80, 1.12, smoothstep(0.0, 0.75, tip));
     col  = mix(col, vec3(0.86, 0.93, 0.56), tip * tip * 0.45);
+    col *= 1.0 + 0.14 * v_normal.x * tip;   // Windwelle: umgebogene Halme glänzen heller
     col *= 0.94 + seed * 0.12;
 
     float sh  = wg_shadow(v_worldPos);

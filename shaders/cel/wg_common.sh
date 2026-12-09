@@ -121,6 +121,18 @@ float wg_meadowBare(vec2 xz)
     float n = wg_noise(xz / 85.0) * 0.65 + wg_noise(xz / 29.0 + vec2(7.0, -3.0)) * 0.35;
     return smoothstep(0.58, 0.72, n);
 }
+// Trampelpfade: gewundene Erdwege durch Wiesen (gleiche Formel wie pathAt()
+// im Spielcode, dort wächst dann kein Gras): 0 = Wiese … 1 = Wegmitte
+float wg_path(vec2 xz)
+{
+    float region = smoothstep(0.50, 0.62, wg_noise(xz / 1100.0 + vec2(3.0, -8.0)));
+    if (region <= 0.0) return 0.0;
+    vec2  w = xz + vec2(wg_noise(xz / 140.0), wg_noise(xz / 140.0 + vec2(7.0, 2.0))) * 70.0;
+    float n = wg_noise(w / 320.0 + vec2(11.0, 4.0));
+    float d = abs(n - 0.5);
+    float wid = 0.0045 + 0.0025 * wg_noise(xz / 60.0);   // Breite wechselt (~1,5–3 m)
+    return (1.0 - smoothstep(wid * 0.45, wid, d)) * region;
+}
 // Grasinseln im Wald (0 … 1); gleiche Formel wie forestGrassAt() im Spielcode
 float wg_forestGrass(vec2 xz)
 {
