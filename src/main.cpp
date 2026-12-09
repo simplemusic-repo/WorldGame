@@ -550,6 +550,17 @@ int main(int /*argc*/, char** /*argv*/) {
             {   // Test: WG_POS="x,z" setzt die Figur an eine lokale Stelle
                 f32 px = 0.f, pz = 0.f;
                 if (const char* ps = std::getenv("WG_POS")) std::sscanf(ps, "%f,%f", &px, &pz);
+                if (std::getenv("WG_FINDFOREST")) {   // Test: nächster Waldrand (Laubwald) – Figur davor
+                    f32 best = 1e30f;
+                    for (f32 zz = -500.f; zz <= 500.f; zz += 8.f)
+                        for (f32 xx = -500.f; xx <= 500.f; xx += 8.f) {
+                            double la, lo; origin.toLatLon({ xx, 0.f, zz }, la, lo);
+                            f32 nd = 0.f;
+                            const f32 ff = wg::forestFloorAt(world, la, lo, xx, zz, &nd);
+                            if (ff > 0.55f && nd < 0.3f && xx * xx + zz * zz < best) { best = xx * xx + zz * zz; px = xx; pz = zz - 30.f; }
+                        }
+                    SDL_Log("Waldrand bei %.0f, %.0f", px, pz + 30.f);
+                }
                 player.place({ px, standY(px, pz), pz }, std::getenv("WG_HEADING") ? (f32)std::atof(std::getenv("WG_HEADING")) : 0.f);
             }
             if (std::getenv("WG_HPROFILE"))
@@ -660,6 +671,21 @@ int main(int /*argc*/, char** /*argv*/) {
             rocks.update(player.position(), world, origin);
             trees.update(player.position(), world, origin);
             g_updMs = g_updMs * 0.9 + 0.1 * 1000.0 * (f64)(SDL_GetPerformanceCounter() - tUpd0) / (f64)SDL_GetPerformanceFrequency();
+            {   // Test (WG_NEARTREE): nach dem Laden vor den nächsten Baum stellen, Blick darauf
+                static u64 t0 = 0; static bool done = false;
+                static const char* nt = std::getenv("WG_NEARTREE");
+                if (nt && !t0) t0 = SDL_GetTicks64();
+                if (nt && !done && SDL_GetTicks64() - t0 > 30000) {
+                    done = true;
+                    glm::vec2 t;
+                    const f32 d = (f32)std::atof(nt) > 1.f ? (f32)std::atof(nt) : 18.f;
+                    if (trees.nearestTrunk(player.position().x + 40.f, player.position().z + 40.f, 1.2f, t)) {
+                        const f32 px = t.x - d * 0.7f, pz = t.y - d * 0.7f;
+                        player.place({ px, detail.groundY(px, pz, world, origin), pz }, std::atan2(t.x - px, t.y - pz));
+                        SDL_Log("Baum bei %.0f, %.0f", t.x, t.y);
+                    }
+                }
+            }
             if (control) player.update(window, dt, world, origin);
             const f32 moving = control ? player.speed() : 0.f;
             gnome.update(dt, moving, player.airborne());

@@ -121,7 +121,17 @@ void main()
     // BotW-Toon: Kronen mit scharfer Kante auf der weichen Kronenkugel, Rinde etwas weicher;
     // heller Saum an der Silhouette
     vec3  nT    = normalize(mix(normalize(v_normal), n, 0.35));
-    vec3  lit   = wg_toon(col, nT, V, L, sh, u_lightColor, crown ? 0.10 : 0.22, crown ? 0.7 : 0.4);
+    // Einzelblätter: weicher Übergang (lebendig, kein Flimmern); Rinde mittel
+    float edgeW = part > 4.5 ? 0.30 : (crown ? 0.12 : 0.22);
+    vec3  lit   = wg_toon(col, nT, V, L, sh, u_lightColor, edgeW, crown ? 0.6 : 0.4);
+    // Blätter im Gegenlicht leuchten durch (wie im Vorbild: Krone gegen die Sonne hellgrün)
+    if (crown)
+    {
+        float back = pow(max(dot(-V, L), 0.0), 2.0);
+        lit += col * vec3(0.95, 1.05, 0.55) * u_lightColor.rgb * back * (0.55 + 0.45 * sh) * 0.75;
+    }
+    else if (part < 0.5)   // Rinde im Schatten nicht schwarz
+        lit = max(lit, col * (u_lightColor.rgb * 0.35 + vec3_splat(u_lightColor.a) * 0.45));
     lit = wg_wash(lit, 0.9);
     lit = wg_aerial(lit, dist, u_fogColor.rgb);
 

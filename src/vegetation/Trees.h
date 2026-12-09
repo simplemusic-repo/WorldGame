@@ -51,6 +51,8 @@ public:
 
     f32 density = 1.f;   // Grafikeinstellung (0 … 1)
     void printStats() const;   // Test: Dreiecke je Stufe
+    // Test: nächster Stamm (dicker als minR) zu (x,z); false wenn keiner
+    bool nearestTrunk(f32 x, f32 z, f32 minR, glm::vec2& out) const;
 
 private:
     struct Trunk { f32 x, z, r; };
