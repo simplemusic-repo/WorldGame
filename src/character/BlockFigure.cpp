@@ -20,7 +20,7 @@ void FigVertex::initLayout() {
 
 namespace {
 
-constexpr f32 kUnits = 29.f;                          // Figur: 11 Beine + 10 Rumpf + 8 Kopf
+constexpr f32 kUnits = 32.f;                          // Figur: 11 Beine + 11 Rumpf + 10 Kopf
 constexpr f32 kU = BlockFigure::kHeight / kUnits;     // Meter je Einheit
 constexpr f32 kTex = 1024.f;                          // Größe des Haut-Tilesets
 
@@ -32,33 +32,54 @@ struct PartDef {
     Rect face[6];
 };
 
-// Felder im Tileset (linke Hälfte = Gnom; Gnomin +512 px)
-const PartDef kParts[6] = {
-    // Kopf
-    { { 0, 21, 0 }, { -4, 0, -4 }, { 4, 8, 4 },
-      { { 256, 139, 370, 256 }, { 25, 139, 139, 256 }, { 139, 25, 256, 139 }, { 139, 256, 256, 370 },
-        { 139, 139, 256, 256 }, { 370, 139, 486, 256 } } },
-    // Rumpf
-    { { 0, 11, 0 }, { -4, 0, -2 }, { 4, 10, 2 },
-      { { 256, 435, 306, 575 }, { 88, 435, 139, 575 }, { 139, 383, 256, 435 }, { 150, 585, 245, 600 },
-        { 139, 435, 256, 601 }, { 306, 435, 424, 575 } } },
-    // rechter Arm (−x): Vorderansicht aus dem linken Arm-Kreuz, Rücken aus der Rückansicht (gespiegelt)
-    { { -5.75f, 20.5f, 0 }, { -1.75f, -9.f, -1.75f }, { 1.75f, 0.5f, 1.75f },
-      { { 127, 639, 178, 765 }, { 25, 639, 76, 765 }, { 76, 589, 127, 639 }, { 80, 750, 123, 764 },
-        { 76, 639, 127, 765 }, { 461, 639, 410, 751 } } },   // Rücken: Zeichnung endet bei 752 (darunter weiß)
-    // linker Arm (+x): Spiegelbild des rechten (x0 > x1 = gespiegelt), Rücken aus der Rückansicht
-    { { 5.75f, 20.5f, 0 }, { -1.75f, -9.f, -1.75f }, { 1.75f, 0.5f, 1.75f },
-      { { 76, 639, 25, 765 }, { 178, 639, 127, 765 }, { 127, 589, 76, 639 }, { 123, 750, 80, 764 },
-        { 127, 639, 76, 765 }, { 410, 639, 461, 751 } } },
-    // rechtes Bein (−x): vorn aus der Vorderansicht, hinten aus der Rückansicht
-    { { -2, 11, 0 }, { -2, -11, -2 }, { 2, 0, 2 },
-      { { 410, 868, 461, 997 }, { 25, 868, 76, 997 }, { 76, 782, 127, 833 }, { 80, 985, 123, 996 },
-        { 76, 868, 127, 997 }, { 359, 868, 410, 997 } } },
-    // linkes Bein (+x)
-    { { 2, 11, 0 }, { -2, -11, -2 }, { 2, 0, 2 },
-      { { 178, 868, 229, 997 }, { 257, 868, 308, 997 }, { 308, 782, 359, 833 }, { 312, 985, 355, 996 },
-        { 127, 868, 178, 997 }, { 308, 868, 359, 997 } } },
+// Felder im Tileset (assets/skins/gnome_skins.jpg, 1024 × 1024): links der Gnom, rechts die Gnomin.
+// Das Tileset zeigt Rumpf, Arme und Beine nur von vorn: Seiten und Rücken nehmen einen hautfarbenen
+// Streifen vom Rand (Hosenbund/Träger laufen so rundherum), der Hinterkopf die Haare von oben.
+// Hände: unten endet das Feld vor der Kerbe im Bild (geschlossen, Hautfarbe)
+// Maße der Teile (Einheiten): Beine 5 × 11, Rumpf 10,5 × 11, Arme 3,5 × 11, Kopf 8,5 × 10 – stämmig wie im Bild
+const PartDef kSkinParts[2][6] = {
+  { // Gnom
+    { { 0, 22, 0 }, { -4.25f, 0, -4.25f }, { 4.25f, 10, 4.25f },     // Kopf (Bart reicht unter das Gesicht)
+      { { 322, 183, 453, 320 }, { 59, 183, 190, 320 }, { 190, 50, 322, 183 }, { 205, 405, 307, 452 },
+        { 190, 183, 322, 372 }, { 190, 50, 322, 183 } } },
+    { { 0, 11, 0 }, { -5.25f, 0, -3.f }, { 5.25f, 11, 3.f },          // Rumpf
+      { { 134, 512, 158, 696 }, { 134, 512, 158, 696 }, { 226, 463, 287, 510 }, { 160, 672, 210, 693 },
+        { 132, 512, 386, 696 }, { 134, 512, 158, 696 } } },
+    { { -7.f, 21.5f, 0 }, { -1.75f, -10.5f, -1.75f }, { 1.75f, 0.5f, 1.75f },   // rechter Arm (im Bild links)
+      { { 51, 512, 118, 684 }, { 51, 512, 118, 684 }, { 53, 514, 116, 530 }, { 53, 672, 116, 683 },
+        { 51, 512, 118, 684 }, { 118, 512, 51, 684 } } },
+    { { 7.f, 21.5f, 0 }, { -1.75f, -10.5f, -1.75f }, { 1.75f, 0.5f, 1.75f },    // linker Arm
+      { { 407, 512, 474, 684 }, { 407, 512, 474, 684 }, { 409, 514, 472, 530 }, { 409, 672, 472, 683 },
+        { 407, 512, 474, 684 }, { 474, 512, 407, 684 } } },
+    { { -2.6f, 11, 0 }, { -2.5f, -11, -2.5f }, { 2.5f, 0, 2.5f },        // rechtes Bein (im Bild links)
+      { { 108, 768, 241, 973 }, { 108, 768, 241, 973 }, { 110, 772, 240, 800 }, { 112, 958, 238, 972 },
+        { 102, 768, 241, 973 }, { 241, 768, 108, 973 } } },
+    { { 2.6f, 11, 0 }, { -2.5f, -11, -2.5f }, { 2.5f, 0, 2.5f },         // linkes Bein
+      { { 284, 768, 417, 973 }, { 284, 768, 417, 973 }, { 286, 772, 416, 800 }, { 288, 958, 414, 972 },
+        { 284, 768, 424, 973 }, { 417, 768, 284, 973 } } },
+  },
+  { // Gnomin
+    { { 0, 22, 0 }, { -4.25f, 0, -4.25f }, { 4.25f, 10, 4.25f },
+      { { 833, 183, 964, 320 }, { 571, 183, 702, 320 }, { 702, 50, 833, 183 }, { 717, 418, 818, 452 },
+        { 702, 183, 833, 372 }, { 702, 50, 833, 183 } } },
+    { { 0, 11, 0 }, { -5.25f, 0, -3.f }, { 5.25f, 11, 3.f },
+      { { 633, 512, 657, 696 }, { 633, 512, 657, 696 }, { 721, 470, 782, 510 }, { 640, 680, 690, 694 },
+        { 631, 512, 891, 696 }, { 633, 512, 657, 696 } } },
+    { { -7.f, 21.5f, 0 }, { -1.75f, -10.5f, -1.75f }, { 1.75f, 0.5f, 1.75f },
+      { { 550, 512, 616, 684 }, { 550, 512, 616, 684 }, { 552, 514, 614, 530 }, { 552, 672, 614, 683 },
+        { 550, 512, 616, 684 }, { 616, 512, 550, 684 } } },
+    { { 7.f, 21.5f, 0 }, { -1.75f, -10.5f, -1.75f }, { 1.75f, 0.5f, 1.75f },
+      { { 906, 512, 973, 684 }, { 906, 512, 973, 684 }, { 908, 514, 971, 530 }, { 908, 672, 971, 683 },
+        { 906, 512, 973, 684 }, { 973, 512, 906, 684 } } },
+    { { -2.6f, 11, 0 }, { -2.5f, -11, -2.5f }, { 2.5f, 0, 2.5f },
+      { { 604, 768, 728, 973 }, { 604, 768, 728, 973 }, { 606, 772, 726, 800 }, { 608, 958, 724, 972 },
+        { 604, 768, 728, 973 }, { 728, 768, 604, 973 } } },
+    { { 2.6f, 11, 0 }, { -2.5f, -11, -2.5f }, { 2.5f, 0, 2.5f },
+      { { 781, 768, 905, 973 }, { 781, 768, 905, 973 }, { 783, 772, 903, 800 }, { 785, 958, 901, 972 },
+        { 781, 768, 905, 973 }, { 905, 768, 781, 973 } } },
+  },
 };
+const PartDef (&kParts)[6] = kSkinParts[0];   // Maße und Drehpunkte (gleich für beide)
 
 void addBox(std::vector<FigVertex>& v, const PartDef& p, f32 xoff) {
     const glm::vec3 a = p.mn * kU, b = p.mx * kU;
@@ -114,10 +135,9 @@ bool BlockFigure::load(const std::string& skinFile, int skin, bool reloadTexture
         // heller Hintergrund des Tilesets (zwischen Fingern, an Rändern) mit Hautfarbe der Nachbarn füllen
         m_tex = loadTextureFilled(skinFile, 244, 245, 237, 40, BGFX_SAMPLER_U_CLAMP | BGFX_SAMPLER_V_CLAMP);
     if (!bgfx::isValid(m_sampler)) m_sampler = bgfx::createUniform("s_skin", bgfx::UniformType::Sampler);
-    const f32 xoff = skin == 1 ? 512.f : 0.f;
     for (int p = 0; p < Count; ++p) {
         std::vector<FigVertex> v;
-        addBox(v, kParts[p], xoff);
+        addBox(v, kSkinParts[std::clamp(skin, 0, 1)][p], 0.f);
         m_vb[p] = bgfx::createVertexBuffer(bgfx::copy(v.data(), (u32)(v.size() * sizeof(FigVertex))), FigVertex::layout);
     }
     if (!bgfx::isValid(m_ib)) {
