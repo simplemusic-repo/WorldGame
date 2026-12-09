@@ -139,7 +139,7 @@ float wg_shadow(vec3 wp)
     fade *= smoothstep(0.0, 0.15, edge);
     if (fade <= 0.001) return 1.0;
     float t = u_shadowParams.y;
-    float z = c.z - 0.0015;
+    float z = c.z - 0.00025;   // ~10 cm: Schatten beginnt direkt an den Füßen
     float s = 0.0;
     if (u_shadowRange.z < 0.5)        // einfach: eine Probe (Hardware filtert die Kante)
         s = shadow2D(s_shadowMap, vec3(c.xy, z));

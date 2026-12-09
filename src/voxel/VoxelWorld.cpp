@@ -52,7 +52,9 @@ inline u32 packTint(const glm::vec3& c, f32 ao) {
 struct Col {
     i32 top = 0;            // oberster fester Block
     i32 wtop = INT_MIN;     // Wasser füllt top+1 … wtop-1
+    f32 wlv = 0.f;          // echter Wasserspiegel (m) – grobe Stufen zeichnen die Fläche dort
     u8  surf = BGrass, sub = BDirt, subN = 3;
+    u8  rock = BStone;      // Fels darunter und an Steilwänden (trocken: Sandstein, passt zum Sand)
     u8  canopyLeaf = 0;     // ferne Stufen: Laub als Waldmasse
     i16 canopyH = 0;        // Blöcke Laub über dem Boden (ferne Stufen)
     glm::vec3 tint{ 1.f };
@@ -83,8 +85,17 @@ struct Gen {
         if (S <= 2 && pondAt(*W, o, x, z, &pd)) wl = std::max(wl, pd.waterY);
         // Wasser genau bis zum (auf Blöcke gerundeten) Spiegel: das Ufer liegt an einer Blockstufe
         if (wl != kNoWater) {
-            const i32 wt = (i32)std::floor(wl / (f32)S + 0.5f);
-            if (wt > c.top + 1) c.wtop = wt;
+            if (S == 1) {
+                const i32 wt = (i32)std::floor(wl + 0.5f);
+                // Boden genau auf Höhe des Spiegels: eine Stufe tiefer und fluten → das Wasser reicht
+                // bis an die Wand der nächsten Stufe (statt einen Block davor zu enden)
+                if (wt == c.top + 1) c.top -= 1;
+                if (wt > c.top + 1) { c.wtop = wt; c.wlv = (f32)wt; }
+            } else if (wl > (f32)(c.top + 1) * (f32)S + 0.05f * (f32)S) {
+                // grobe Stufe: nicht auf Blockgröße runden (sonst schwebt das Wasser bis zu S/2 zu hoch)
+                c.wtop = (i32)std::floor(wl / (f32)S) + 1;
+                c.wlv = wl;
+            }
         }
 
         const BiomeSpot b = biomeAt(*W, lat, lon);
@@ -96,15 +107,16 @@ struct Gen {
         const f32 n1 = gradientNoise(x / 37.0 + 3.0, z / 37.0 - 5.0);
         const f32 n2 = gradientNoise(x / 23.0 - 11.0, z / 23.0 + 2.0);
         const bool under = c.wtop > c.top + 1;
+        if (b.desert || b.savanna) c.rock = BSandstone;
 
         if (under) {
             c.surf = (wl - h < 4.f) ? BSand : (n1 > 0.f ? BGravel : BDirt);   // flaches Wasser: Sandgrund
             c.sub = c.surf == BSand ? BSand : BDirt;
         } else if (c.hm > b.snowM + n1 * 260.f) {
-            c.surf = BSnow; c.sub = BStone; c.subN = 1;
+            c.surf = BSnow; c.sub = c.rock; c.subN = 1;
         } else if (c.hm > c.treeLine + 150.f + n1 * 200.f) {
-            c.surf = n2 > 0.22f ? BScree : (n2 < -0.28f ? BGravel : (n1 > 0.2f ? BGrass : BStone));
-            c.sub = BStone; c.subN = 1;
+            c.surf = n2 > 0.22f ? BScree : (n2 < -0.28f ? BGravel : (n1 > 0.2f ? BGrass : c.rock));
+            c.sub = c.rock; c.subN = 1;
         } else if (b.desert) {
             c.surf = n1 > 0.32f ? BDryEarth : BSand; c.sub = BSand; c.subN = 4;
         } else if (c.level != kNoWater && h < c.level + 2.6f + n1 * 0.8f && !under) {
@@ -139,7 +151,7 @@ struct Gen {
 };
 
 // ── Bäume (nur 1-m-Stufe) ──────────────────────────────────
-enum TreeType : u8 { TOak, TBirch, TSpruce, TFir, TPine, TJungle, TAcacia, TPalm, TBush, TDead };
+enum TreeType : u8 { TOak, TBirch, TSpruce, TFir, TPine, TJungle, TAcacia, TPalm, TBush, TDead, TBanana };
 struct TreeSpec { i32 x, y, z; u8 type, leaf; u32 seed; };
 
 template <class SetFn>
@@ -218,15 +230,58 @@ void placeTree(const TreeSpec& t, SetFn&& set) {
         break;
     }
     case TJungle: {
-        const i32 h = r.i(10, 16);
-        const bool thick = r.f() < 0.4f;
-        blobAt((f32)x + (thick ? 1.f : 0.5f), (f32)(y + h), (f32)z + (thick ? 1.f : 0.5f), 3.2f + r.f(), 1.8f, 0.35f);
-        blobAt((f32)x + 0.5f + 2.f, (f32)(y + h - 4), (f32)z + 0.5f, 1.8f, 1.0f, 0.4f);
-        for (i32 k = 0; k < h; ++k) {
-            log(x, y + k, z, BLogMoss);
-            if (thick) { log(x + 1, y + k, z, BLogMoss); log(x, y + k, z + 1, BLogMoss); log(x + 1, y + k, z + 1, BLogMoss); }
+        // Urwaldriese: Brettwurzeln, schlanker hoher Stamm, breite flache Krone in zwei Lagen,
+        // Seitenäste mit eigenen Laubballen, Lianen hängen aus der Krone
+        const i32 h = r.i(9, 17);
+        const bool thick = h > 12 && r.f() < 0.6f;
+        const f32 cx = (f32)x + (thick ? 1.f : 0.5f), cz = (f32)z + (thick ? 1.f : 0.5f);
+        const f32 rr = 3.0f + 1.1f * r.f();
+        blobAt(cx, (f32)(y + h), cz, rr, 1.5f, 0.35f);
+        blobAt(cx + (r.f() - 0.5f) * 2.f, (f32)(y + h + 1), cz + (r.f() - 0.5f) * 2.f, rr * 0.6f, 1.0f, 0.4f);
+        const i32 nb = r.i(1, 3);
+        for (i32 k = 0; k < nb; ++k) {
+            const f32 a = r.f() * 6.2832f;
+            const i32 dx = (i32)std::lround(std::cos(a) * 2.f), dz = (i32)std::lround(std::sin(a) * 2.f);
+            const i32 by = y + h - 3 - r.i(0, 3);
+            log(x + dx / 2, by, z + dz / 2, BLogMoss);
+            log(x + dx, by + 1, z + dz, BLogMoss);
+            blobAt((f32)(x + dx) + 0.5f, (f32)(by + 2), (f32)(z + dz) + 0.5f, 1.7f, 0.9f, 0.4f);
         }
-        log(x + 1, y + h - 4, z, BLogMoss);
+        // Lianen: einzelne Laubstränge hängen am Kronenrand herab
+        const i32 nv = r.i(2, 5);
+        for (i32 k = 0; k < nv; ++k) {
+            const f32 a = r.f() * 6.2832f, d = rr * (0.6f + 0.3f * r.f());
+            const i32 vx = (i32)std::floor(cx + std::cos(a) * d), vz = (i32)std::floor(cz + std::sin(a) * d);
+            const i32 len = r.i(2, 6);
+            for (i32 q = 1; q <= len; ++q) leaf(vx, y + h - 1 - q, vz);
+        }
+        for (i32 k = 0; k < h; ++k) {
+            const u8 bark = k < 3 ? BLogMoss : BLogOak;
+            log(x, y + k, z, bark);
+            if (thick) { log(x + 1, y + k, z, bark); log(x, y + k, z + 1, bark); log(x + 1, y + k, z + 1, bark); }
+        }
+        // Brettwurzeln am Fuß
+        const i32 w = thick ? 2 : 1;
+        for (i32 q = 0; q < 4; ++q) {
+            if (r.f() < 0.35f) continue;
+            const i32 dx = q == 0 ? w : q == 1 ? -1 : 0, dz = q == 2 ? w : q == 3 ? -1 : 0;
+            log(x + dx + (q >= 2 && thick ? r.i(0, 1) : 0), y, z + dz + (q < 2 && thick ? r.i(0, 1) : 0), BLogMoss);
+            if (r.f() < 0.5f) log(x + dx, y + 1, z + dz, BLogMoss);
+        }
+        break;
+    }
+    case TBanana: {
+        // Bananenstaude: kurzer grüner Scheinstamm, große Blätter schräg nach oben und außen
+        const i32 h = r.i(2, 3);
+        for (i32 k = 0; k < h; ++k) log(x, y + k, z, BLogMoss);
+        const i32 ty = y + h;
+        leaf(x, ty, z);
+        for (i32 d = 0; d < 4; ++d) {
+            if (r.f() < 0.2f) continue;
+            const i32 dx = d == 0 ? 1 : d == 1 ? -1 : 0, dz = d == 2 ? 1 : d == 3 ? -1 : 0;
+            leaf(x + dx, ty, z + dz);
+            leaf(x + dx * 2, ty + (r.f() < 0.5f ? 1 : 0), z + dz * 2);
+        }
         break;
     }
     case TAcacia: {
@@ -241,20 +296,26 @@ void placeTree(const TreeSpec& t, SetFn&& set) {
         break;
     }
     case TPalm: {
-        const i32 h = r.i(5, 8);
+        // Kokospalme: schlanker, gebogener Stamm, Wedel in acht Richtungen, außen hängend
+        const i32 h = r.i(6, 10);
         const f32 a = r.f() * 6.2832f;
         const f32 lx = std::cos(a), lz = std::sin(a);
+        const f32 lean = 0.6f + 0.5f * r.f();
         i32 tx = x, tz = z;
         for (i32 k = 0; k < h; ++k) {
-            tx = x + (i32)std::lround(lx * 1.5f * (f32)k * k / (f32)(h * h));
-            tz = z + (i32)std::lround(lz * 1.5f * (f32)k * k / (f32)(h * h));
+            tx = x + (i32)std::lround(lx * lean * (f32)k * k / (f32)(h * h));
+            tz = z + (i32)std::lround(lz * lean * (f32)k * k / (f32)(h * h));
             log(tx, y + k, tz, BLogBirch);
         }
         const i32 ty = y + h;
         leaf(tx, ty, tz);
-        for (i32 d = 0; d < 4; ++d) {
-            const i32 dx = d == 0 ? 1 : d == 1 ? -1 : 0, dz = d == 2 ? 1 : d == 3 ? -1 : 0;
-            for (i32 k = 1; k <= 3; ++k) leaf(tx + dx * k, ty - (k == 3 ? 1 : 0), tz + dz * k);
+        leaf(tx, ty + 1, tz);
+        static const i32 kDx[8] = { 1, -1, 0, 0, 1, 1, -1, -1 }, kDz[8] = { 0, 0, 1, -1, 1, -1, 1, -1 };
+        for (i32 d = 0; d < 8; ++d) {
+            const bool diag = d >= 4;
+            const i32 len = diag ? r.i(2, 3) : r.i(3, 4);
+            static const i32 kDrop[5] = { 0, 0, 0, -1, -2 };
+            for (i32 k = 1; k <= len; ++k) leaf(tx + kDx[d] * k, ty + (diag ? (k >= 3 ? -1 : 0) : kDrop[k]), tz + kDz[d] * k);
         }
         break;
     }
@@ -300,12 +361,21 @@ void collectTrees(const Gen& g, i32 bx0, i32 bz0, std::vector<TreeSpec>& out, co
             const f32 forest = ss(0.28f, 0.6f, c.fc);
             const f32 pTree = forest * (0.18f + 0.62f * c.fc) + (1.f - forest) * c.lone * (0.12f + 2.6f * clump);
             const f32 edge = ss(0.15f, 0.35f, c.fc) * (1.f - ss(0.45f, 0.7f, c.fc));   // Waldrand
-            const f32 pBush = c.bush * (0.3f + 2.4f * clump) * (1.f - forest) + 0.06f * edge;
+            f32 pBush = c.bush * (0.3f + 2.4f * clump) * (1.f - forest) + 0.06f * edge;
+            if (c.tropical) pBush += 0.30f * forest + 0.05f;   // dichtes Unterholz im Regenwald
             TreeSpec t{ tx, c.top + 1, tz, TOak, BLeafOak, hash3(tx, tz, 0x51u) };
             const u32 h2 = hash3(tx, tz, 0x9au);
             if (r0 < pTree) {
-                if (c.surf == BSand && !c.desert) continue;
-                if (c.tropical) { t.type = TJungle; t.leaf = BLeafJungle; }
+                if (c.surf == BSand && !c.desert && !(c.tropical && c.level != kNoWater)) continue;
+                if (c.tropical) {
+                    // Tropen: im Wald Urwaldriesen mit Palmen und Bananenstauden dazwischen;
+                    // am Strand und auf offenem Land vor allem Kokospalmen
+                    const f32 q = u01(h2 >> 5);
+                    t.leaf = BLeafJungle;
+                    if (c.surf == BSand) t.type = TPalm;
+                    else if (forest > 0.5f) t.type = q < 0.72f ? TJungle : (q < 0.84f ? TPalm : TBanana);
+                    else t.type = q < 0.45f ? TPalm : (q < 0.75f ? TJungle : TBanana);
+                }
                 else if (c.savanna) { t.type = TAcacia; t.leaf = BLeafOak; }
                 else if (c.desert) {
                     if (c.level == kNoWater) continue;
@@ -320,7 +390,7 @@ void collectTrees(const Gen& g, i32 bx0, i32 bz0, std::vector<TreeSpec>& out, co
                     const f32 au = gradientNoise(tx / 300.0 - 71.0, tz / 300.0 + 13.0) * 0.5f + 0.5f;
                     if (au > 0.80f || u01(h2 >> 3) < 0.01f) t.leaf = BLeafAutumn;
                 }
-                if (u01(h2 >> 12) < 0.015f) t.type = TDead;
+                if (!c.tropical && u01(h2 >> 12) < 0.015f) t.type = TDead;
             } else if (r0 < pTree + pBush) {
                 if (c.surf == BSand) continue;
                 t.type = TBush;
@@ -763,7 +833,7 @@ VoxelWorld::Built VoxelWorld::build(const Job& job) const {
                 const i32 nx = lx + (k == 0) - (k == 1), nz = lz + (k == 2) - (k == 3);
                 dmax = std::max(dmax, c.top - cols[(size_t)(nz + 1) * CP + (nx + 1)].top);
             }
-            if (dmax >= 3) { c.surf = BStone; c.sub = BStone; c.canopyH = 0; }
+            if (dmax >= 3) { c.surf = c.rock; c.sub = c.rock; c.canopyH = 0; }
             else if (dmax >= 2 && (c.surf == BGrass || c.surf == BForest) && L == 0) c.surf = BDirt;
         }
     std::vector<TreeSpec> trees;
@@ -790,7 +860,7 @@ VoxelWorld::Built VoxelWorld::build(const Job& job) const {
             const Col& c = cols[(size_t)(lz + 1) * CP + (lx + 1)];
             for (i32 y = ymin; y <= ymax; ++y) {
                 u8 b = BAir;
-                if (y <= c.top) b = y == c.top ? c.surf : (y > c.top - c.subN ? c.sub : BStone);
+                if (y <= c.top) b = y == c.top ? c.surf : (y > c.top - c.subN ? c.sub : c.rock);
                 else if (y < c.wtop) b = BWater;
                 else if (c.canopyH > 0 && y <= c.top + c.canopyH) {
                     b = (L == 1 && y <= c.top + std::max(1, c.canopyH / 3)) ? BLogOak : c.canopyLeaf;
@@ -968,10 +1038,11 @@ VoxelWorld::Built VoxelWorld::build(const Job& job) const {
                     if (V.get(lx, y + 1, lz) == BAir) {
                         auto colDepth = [&](i32 x, i32 z) {
                             const Col& cc = cols[(size_t)(z + 1) * CP + (x + 1)];
-                            return cc.wtop > cc.top + 1 ? (f32)(cc.wtop - cc.top - 1) * fS : 0.f;
+                            return cc.wtop > cc.top + 1 ? std::max(cc.wlv - (f32)(cc.top + 1) * fS, 0.05f) : 0.f;
                         };
                         const u32 i0 = (u32)out.wv.size();
-                        const f32 wy = (f32)(y + 1) * fS - 0.12f * fS;
+                        const f32 wy = fS > 1.f ? std::min(col.wlv, (f32)(y + 1) * fS) - 0.12f
+                                                : (f32)(y + 1) * fS - 0.12f * fS;
                         for (i32 k = 0; k < 4; ++k) {
                             const i32 cx = (k == 1 || k == 2) ? 1 : 0, cz = (k >= 2) ? 1 : 0;
                             // Tiefe an der Ecke: Mittel der Wassersäulen; grenzt Land an, schmaler Uferschaum

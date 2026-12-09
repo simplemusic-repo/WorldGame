@@ -18,7 +18,7 @@ enum Block : u8 {
     BLeafOak, BLeafBirch, BLeafSpruce, BLeafAutumn, BLeafJungle,
     BDryEarth, BIce, BPath, BWater,
     // Häuser
-    BPlanks, BPlaster, BStoneBrick, BRoofRed, BRoofSlate, BWindow, BDoorBottom, BDoorTop, BFence,
+    BPlanks, BPlaster, BStoneBrick, BRoofRed, BRoofSlate, BWindow, BDoorBottom, BDoorTop, BFence, BSandstone,
     BCount
 };
 
@@ -26,14 +26,14 @@ enum Block : u8 {
 enum Layer : u8 {
     LGrass = 0, LForest, LDirt, LStone, LSand, LSnow, LGravel, LScree, LSlabs,
     LBarkBrown, LBarkLight, LBarkGrey, LBarkMoss, LCracked, LWater, LLeaves,
-    LPlanks, LPlaster, LStoneBrick, LRoofRed, LRoofSlate, LWindow, LDoorBottom, LDoorTop, LNeedles, LCount
+    LPlanks, LPlaster, LStoneBrick, LRoofRed, LRoofSlate, LWindow, LDoorBottom, LDoorTop, LNeedles, LCanyon, LCount
 };
 inline constexpr const char* kBlockLayerFiles[LCount] = {
     "grass.jpg", "forest_floor.jpg", "mountain.jpg", "rock.jpg", "sand.jpg", "snow.jpg", "gravel.jpg",
     "scree.jpg", "slabs.jpg", "bark_brown.jpg", "bark_light.jpg", "bark_grey.jpg", "bark_moss.jpg",
     "cracked.jpg", "water.jpg", "leaves.png",   // Laub: einzelne Blätter (Alpha = Blatt/Lücke)
     "planks.jpg", "plaster.jpg", "stonebrick.jpg", "roof_red.jpg", "roof_slate.jpg",
-    "window.png", "door_bottom.png", "door_top.png", "needles.png"
+    "window.png", "door_bottom.png", "door_top.png", "needles.png", "canyon.jpg"
 };
 
 // Eigenschaften für den Shader (Bits im Ecken-Format)
@@ -94,6 +94,7 @@ inline constexpr BlockInfo kBlocks[BCount] = {
     /* DoorB  */ { LPlanks, LDoorBottom, LPlanks, 0, FBlockUV, false, "Tür", false, SDoor },
     /* DoorT  */ { LPlanks, LDoorTop, LPlanks, 0, FBlockUV | FGlow, false, "Tür", false, SDoor },
     /* Fence  */ { LPlanks, LPlanks, LPlanks, 0, 0, true, "Zaun", false, SFence },
+    /* SandSt */ { LCanyon, LCanyon, LCanyon, 0, 0, true, "Sandstein" },
 };
 
 inline bool isSolid(u8 b) { return b < BCount && kBlocks[b].solid; }

@@ -28,7 +28,12 @@ public:
     void draw(bgfx::ViewId view, bgfx::ProgramHandle program, bgfx::UniformHandle u_cloud,
               const glm::vec3& camPos) const;
 
-    f32 coverage = 0.55f;   // 0 = klar … 1 = stark bewölkt
+    f32 coverage = 0.55f;   // 0 = klar … 1 = stark bewölkt (wechselt langsam: Wetter)
+
+    // Werte für die Wolkenschatten am Boden (u_cloud, u_cloudSh) – vor den Blöcken setzen
+    void setShadeUniforms(bgfx::UniformHandle u_cloud, bgfx::UniformHandle u_cloudSh, f32 time, bool on) const;
+    // Dämpfung des Sonnenlichts durch die Bewölkung (1 = klar)
+    f32 sunDim() const;
 
 private:
     bgfx::VertexBufferHandle m_vb = BGFX_INVALID_HANDLE;
@@ -36,6 +41,7 @@ private:
     glm::vec2 m_wind{ 0.f };      // aufsummierter Windversatz (m)
     f32  m_height = 4200.f;       // Höhe der Schicht (lokale Einheiten)
     bool m_heightSet = false;
+    f64  m_weatherT = 0.0;       // Uhr des Wetters (s)
 };
 
 } // namespace wg

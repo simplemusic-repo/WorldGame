@@ -327,7 +327,7 @@ Spot spotAt(const WorldData& world, f64 lat, f64 lon) {
     const f64 al = std::abs(lat);
     s.needle = std::clamp(s.needle + (f32)sstep(52.f, 62.f, (f32)al) * 0.5f, 0.f, 1.f);
     const bool green = !s.desert && v != Vegetation::Ice && v != Vegetation::Water;
-    s.lone = green ? (s.savanna ? 0.03f : 0.012f) : 0.f;
+    s.lone = green ? (s.savanna ? 0.03f : s.tropical ? 0.04f : 0.012f) : 0.f;   // Tropen: Palmen verstreut
     s.bush = green ? (s.savanna ? 0.05f : 0.025f) : 0.f;
     s.snowM = snowLineM(al);
     return s;

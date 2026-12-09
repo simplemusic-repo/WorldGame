@@ -21,10 +21,12 @@ AUFBAU (gleiche Namen wie im Ordner „assets“ des Spiels)
 textures/                 Blöcke (quadratisch, am besten alle gleich groß, z. B. 512 × 512;
                           nahtlos kachelbar – ein Bild bedeckt 2 × 2 Blöcke)
   grass.jpg               Gras (Oberseite, auch Grasrand an den Seiten)
-  leaves.jpg              Laub (freiwillig – fehlt die Datei, wird grass.jpg genommen)
+  leaves.png              Laub: einzelne Blätter, Alpha = Blatt/Lücke (Laubbäume, Büsche, Palmen)
+  needles.png             Nadeln: Nadelzweige mit Alpha (Fichten, Tannen, Kiefern)
   forest_floor.jpg        Waldboden (Oberseite)
   mountain.jpg            Erde (Seiten von Gras/Waldboden, Erdblöcke, Trampelpfade)
   rock.jpg                Stein
+  canyon.jpg              Sandstein (Fels in Wüste und Savanne)
   sand.jpg                Sand
   snow.jpg                Schnee
   gravel.jpg              Kies
@@ -36,6 +38,14 @@ textures/                 Blöcke (quadratisch, am besten alle gleich groß, z. 
   bark_moss.jpg           Moos- und Dschungelstamm
   cracked.jpg             trockene Erde
   water.jpg               Wasser und Eis
+  planks.jpg              Holzbretter (Hütten, Giebel, Veranden, Zäune, Türrahmen)
+  plaster.jpg             Putz (Fachwerkhäuser)
+  stonebrick.jpg          Mauerstein (Steinhäuser, Fundamente, Kamine)
+  roof_red.jpg            Dachziegel
+  roof_slate.jpg          Schieferdach
+  window.png              Fenster (bläuliche Glasflächen leuchten nachts warm)
+  door_bottom.png         Tür unten
+  door_top.png            Tür oben
   moon.jpg, stars.png     Mond und Sternenhimmel
 
 skins/

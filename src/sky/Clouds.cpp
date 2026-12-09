@@ -1,3 +1,4 @@
+#include <cstdlib>
 #include "Clouds.h"
 #include "terrain/TerrainTile.h"
 
@@ -45,6 +46,12 @@ void Clouds::update(f32 dt, const glm::vec3& camPos, f32 groundY, bool jump) {
     m_wind += glm::vec2(9.f, 2.5f) * dt;
     m_wind = glm::mod(m_wind, glm::vec2(9000.f * 64.f));   // Zahlen klein halten (Muster wiederholt sich erst nach 576 km)
 
+    // Wetter: die Bedeckung wechselt gemächlich (einige Minuten fast klar, dann wieder mehr Wolken,
+    // die auch mal die Sonne verdecken)
+    m_weatherT += dt;
+    const f64 t = m_weatherT + 400.0;
+    coverage = (f32)std::clamp(0.68 + 0.24 * std::sin(t * 0.0037) + 0.14 * std::sin(t * 0.0113 + 1.3), 0.3, 1.0);
+
     // Wolken ~2,5 km über dem Boden, mind. 4 km über dem Meer und immer
     // deutlich über der Kamera (die ferne Ansicht beginnt erst bei 2 km)
     const f32 want = std::max({ 4200.f, groundY + 3800.f, camPos.y + 2600.f });
@@ -66,6 +73,17 @@ void Clouds::draw(bgfx::ViewId view, bgfx::ProgramHandle program, bgfx::UniformH
     bgfx::setIndexBuffer(m_ib);
     bgfx::setState(BGFX_STATE_WRITE_RGB | BGFX_STATE_DEPTH_TEST_LESS | BGFX_STATE_BLEND_ALPHA | BGFX_STATE_MSAA);
     bgfx::submit(view, program);
+}
+
+void Clouds::setShadeUniforms(bgfx::UniformHandle u_cloud, bgfx::UniformHandle u_cloudSh, f32 time, bool on) const {
+    const float cp[4] = { m_wind.x, m_wind.y, coverage, kRadius };
+    const float sh[4] = { m_height, on ? 0.36f : 0.f, time, 0.f };
+    bgfx::setUniform(u_cloud, cp);
+    bgfx::setUniform(u_cloudSh, sh);
+}
+
+f32 Clouds::sunDim() const {
+    return 1.f - 0.10f * std::clamp((coverage - 0.45f) / 0.45f, 0.f, 1.f);
 }
 
 } // namespace wg

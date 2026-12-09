@@ -14,54 +14,22 @@ uniform vec4 u_lightDir;
 uniform vec4 u_lightColor;
 uniform vec4 u_camPos;
 uniform vec4 u_fogColor;
-uniform vec4 u_cloud;      // xy = Windversatz (m), z = Bedeckung 0..1, w = Radius der Schicht (m)
 uniform vec4 u_time;
-
-float hash12(vec2 p)
-{
-    vec3 p3 = fract(vec3(p.xyx) * 0.1031);
-    p3 += dot(p3, p3.yzx + 33.33);
-    return fract((p3.x + p3.y) * p3.z);
-}
-
-float vnoise(vec2 p)
-{
-    vec2 i = floor(p);
-    vec2 f = fract(p);
-    vec2 u = f * f * (3.0 - 2.0 * f);
-    return mix(mix(hash12(i), hash12(i + vec2(1.0, 0.0)), u.x),
-               mix(hash12(i + vec2(0.0, 1.0)), hash12(i + vec2(1.0, 1.0)), u.x), u.y);
-}
-
-float fbm(vec2 p, float t)
-{
-    float v = 0.0;
-    float a = 0.5;
-    for (int i = 0; i < 5; i++)
-    {
-        // jede Schicht driftet etwas anders → Wolken verformen sich langsam
-        v += a * vnoise(p + vec2(t * 0.013 * float(i + 1), -t * 0.007 * float(i)));
-        p = mul(mat2(1.6, 1.2, -1.2, 1.6), p) + vec2(3.7, 1.3);
-        a *= 0.5;
-    }
-    return v;
-}
+#include "wg_clouds.sh"
 
 void main()
 {
     float t = u_time.x;
     vec2  p = (v_worldPos.xz + u_cloud.xy) / 9000.0;
 
-    float n = fbm(p, t);
+    float n = wgc_fbm(p, t);
     // großräumige Wetterlagen: mal fast klar, mal mehr Wolken
-    float region = vnoise(p * 0.12 + vec2(17.0, 4.0));
-    float cover  = u_cloud.z * (0.55 + 0.9 * region);
-    float lo     = 1.02 - cover * 0.55;
+    float lo     = wgc_low(p);
     float dens   = smoothstep(lo, lo + 0.22, n);
 
     // Lichtseite: Probe ein Stück Richtung Sonne → dichter = Schatten
     vec2  L2  = normalize(-u_lightDir.xz + vec2(1e-4, 0.0));
-    float n2  = fbm(p + L2 * 0.06, t);
+    float n2  = wgc_fbm(p + L2 * 0.06, t);
     float lit = clamp(0.62 + (n - n2) * 3.5, 0.0, 1.0);
     vec3  shadowCol = vec3(0.70, 0.78, 0.90);
     vec3  sunCol    = vec3(1.00, 0.99, 0.96);

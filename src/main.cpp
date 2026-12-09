@@ -338,6 +338,7 @@ int main(int /*argc*/, char** /*argv*/) {
     bgfx::ProgramHandle cloudProgram = wg::createCloudProgram();
     auto u_time      = bgfx::createUniform("u_time",      bgfx::UniformType::Vec4);
     auto u_cloud     = bgfx::createUniform("u_cloud",     bgfx::UniformType::Vec4);
+    auto u_cloudSh   = bgfx::createUniform("u_cloudSh",   bgfx::UniformType::Vec4);   // Wolkenschatten am Boden
     f32 timeSec = 0.f;
     wg::PlayerController player;
     player.voxels = &voxels;
@@ -784,7 +785,8 @@ int main(int /*argc*/, char** /*argv*/) {
         if (worldReady) {
             const glm::vec3 lightDir = dayNight.lightDir;
             const float ld[4] = { lightDir.x, lightDir.y, lightDir.z, 0.f };
-            const float lc[4] = { dayNight.lightColor.r, dayNight.lightColor.g, dayNight.lightColor.b, dayNight.ambient };
+            const f32 dim = gfx.clouds ? clouds.sunDim() : 1.f;   // stärker bewölkt: etwas trüber
+            const float lc[4] = { dayNight.lightColor.r * dim, dayNight.lightColor.g * dim, dayNight.lightColor.b * dim, dayNight.ambient };
             const glm::vec3 cp = camera.position();
             const float cpos[4] = { cp.x, cp.y, cp.z, 0.f };
             // Dunst am Rand der Sicht; mit Nebel (Einstellung) früher und dichter
@@ -829,6 +831,7 @@ int main(int /*argc*/, char** /*argv*/) {
             }
             const float tm[4] = { timeSec, 0, 0, 0 };
             bgfx::setUniform(u_time, tm);
+            clouds.setShadeUniforms(u_cloud, u_cloudSh, timeSec, gfx.clouds != 0);
 
             static const char* skip = std::getenv("WG_SKIP");   // Test: Teile weglassen (Messung)
             auto skipped = [&](const char* n) { return skip && std::strstr(skip, n); };
@@ -1038,7 +1041,7 @@ int main(int /*argc*/, char** /*argv*/) {
     for (auto p : { blockProgram, blockWaterProgram, shadowBlockProgram, figureProgram, shadowFigureProgram, cloudProgram, skyProgram,
                     postProgram, downProgram, blurProgram })
         if (bgfx::isValid(p)) bgfx::destroy(p);
-    for (auto u : { s_blocks, u_hl, u_time, u_cloud, u_lightDir, u_lightColor, u_camPos, u_fogColor, u_fogParams,
+    for (auto u : { s_blocks, u_hl, u_time, u_cloud, u_cloudSh, u_lightDir, u_lightColor, u_camPos, u_fogColor, u_fogParams,
                     u_skyZenith, u_sunDir, u_moonDir, u_skyParams, u_shadowMtx, u_shadowParams, u_shadowRange, s_shadowMap,
                     u_skyPole, s_moonTex, s_starTex, s_scene, u_post, s_blur, u_grade })
         bgfx::destroy(u);

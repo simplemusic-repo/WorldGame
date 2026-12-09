@@ -12,6 +12,7 @@ $input v_normal, v_color0, v_info, v_worldPos, v_flow
 
 #include <bgfx_shader.sh>
 #include "wg_common.sh"
+#include "wg_clouds.sh"
 
 SAMPLER2DARRAY(s_blocks, 0);
 SAMPLER2D(s_wearTex, 11);
@@ -105,7 +106,7 @@ void main()
     // ── Licht (Cel) ──
     vec3  L   = normalize(-u_lightDir.xyz);
     float ndl = dot(n, L);
-    float sh  = wg_shadow(p + n * 0.06 * S);
+    float sh  = wg_shadow(p + n * 0.10 * S) * wg_cloudShade(p, L);
     float lit = smoothstep(0.0, 0.06, ndl) * sh;
     vec4  lc  = u_lightColor;
     vec3  sky = vec3_splat(lc.a) * mix(vec3(0.26, 0.28, 0.24), vec3(0.40, 0.43, 0.48), n.y * 0.5 + 0.5);
