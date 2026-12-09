@@ -9,7 +9,7 @@
 
 // ─────────────────────────────────────────────────────────────
 //  GameMenu.h  –  Spielmenü (ESC) im Stil der Gnom-Tüftler:
-//  Lederpanel mit Ziernaht, Messingrahmen und Nieten, drehende
+//  Schieferblaues Panel mit Ziernaht, Silberrahmen und Nieten, drehende
 //  Zahnräder, türkise Knöpfe wie das Haar des Gnoms.
 //  Alle Grafiken werden beim Start erzeugt (keine Bilddateien).
 //  Öffnen/Schließen und Hervorheben blenden immer weich.
@@ -23,7 +23,7 @@ struct GraphicsSettings;
 
 class GameMenu {
 public:
-    enum class Action { None, Resume, OpenMap, Quit, ToggleDisplayMode, SelectCharacter, GraphicsChanged };
+    enum class Action { None, Resume, OpenMap, Quit, ToggleDisplayMode, SelectCharacter, GraphicsChanged, Logout };
 
     ~GameMenu();
     void init(const std::string& assetsDir);
@@ -53,6 +53,14 @@ public:
     [[nodiscard]] int cardSelection() const { return m_cardSel; }
 
     Font& textFont() { return m_text; }
+    Font& titleFont() { return m_title; }
+    // Grafiken des Menüs (für Login und Charakterauswahl im selben Stil)
+    bgfx::TextureHandle panelTex() const { return m_panel; }
+    bgfx::TextureHandle buttonTex() const { return m_button; }
+    bgfx::TextureHandle plaqueTex() const { return m_plaque; }
+    bgfx::TextureHandle gearTex() const { return m_gear; }
+    bgfx::TextureHandle glowTex() const { return m_glow; }
+    bgfx::TextureHandle vignetteTex() const { return m_vignette; }
 
     // Grafikeinstellungen (Seite „Grafik“); Änderungen melden GraphicsChanged
     GraphicsSettings* graphics = nullptr;

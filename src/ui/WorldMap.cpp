@@ -470,8 +470,8 @@ void WorldMap::drawMinimap(UiRenderer& ui, u32 sw, u32 sh, f64 lat, f64 lon, f32
     const f32 s = (f32)sh / 1080.f;
     f32 x, y, size;
     minimapRect(sw, sh, x, y, size);
-    ui.rect(x - 4 * s, y - 4 * s, size + 8 * s, size + 8 * s, { 0.30f, 0.22f, 0.14f, 0.95f });   // Holzrahmen
-    ui.rect(x - 2 * s, y - 2 * s, size + 4 * s, size + 4 * s, { 0.92f, 0.78f, 0.45f, 1.0f });    // Goldkante
+    ui.rect(x - 4 * s, y - 4 * s, size + 8 * s, size + 8 * s, { 0.10f, 0.13f, 0.18f, 0.95f });   // dunkler Rahmen
+    ui.rect(x - 2 * s, y - 2 * s, size + 4 * s, size + 4 * s, { 0.62f, 0.70f, 0.78f, 1.0f });    // Silberkante
     if (m_miniValid) {
         // Ausschnitt so verschieben, dass die Figur in der Mitte bleibt
         const f64 kmLon = 111.32 * std::max(std::cos(m_miniLat * 3.14159265 / 180.0), 0.05);
@@ -483,7 +483,7 @@ void WorldMap::drawMinimap(UiRenderer& ui, u32 sw, u32 sh, f64 lat, f64 lon, f32
     } else {
         ui.rect(x, y, size, size, { 0.25f, 0.45f, 0.30f, 1.f });
     }
-    ui.arrow({ x + size * 0.5f, y + size * 0.5f }, ang, 9.f * s, { 1.f, 0.92f, 0.4f, 1 }, { 0.15f, 0.1f, 0.05f, 1 });
+    ui.arrow({ x + size * 0.5f, y + size * 0.5f }, ang, 9.f * s, { 0.55f, 0.95f, 0.98f, 1 }, { 0.04f, 0.08f, 0.12f, 1 });
     // Norden-Markierung
     ui.triangle({ x + size * 0.5f, y + 4 * s }, { x + size * 0.5f - 6 * s, y + 14 * s },
                 { x + size * 0.5f + 6 * s, y + 14 * s }, { 0.85f, 0.2f, 0.15f, 1 });
@@ -580,8 +580,8 @@ void WorldMap::drawMap(UiRenderer& ui, u32 sw, u32 sh, f64 lat, f64 lon, f32 ang
     ui.rect(0, 0, (f32)sw, (f32)sh, { 0.05f, 0.07f, 0.09f, 0.45f });   // leicht abdunkeln
     const f32 x = m_rx, y = m_ry, w = m_rw, h = m_rh;
     const f32 s = (f32)sh / 1080.f;
-    ui.rect(x - 6 * s, y - 6 * s, w + 12 * s, h + 12 * s, { 0.30f, 0.22f, 0.14f, 1 });
-    ui.rect(x - 3 * s, y - 3 * s, w + 6 * s, h + 6 * s, { 0.92f, 0.78f, 0.45f, 1 });
+    ui.rect(x - 6 * s, y - 6 * s, w + 12 * s, h + 12 * s, { 0.10f, 0.13f, 0.18f, 1 });
+    ui.rect(x - 3 * s, y - 3 * s, w + 6 * s, h + 6 * s, { 0.62f, 0.70f, 0.78f, 1 });
     if (worldReady() && bgfx::isValid(m_mapProgram)) {
         const f32 hl = (f32)(180.0 / m_zoom), hb = (f32)(90.0 / m_zoom);
         const glm::vec2 uv0((f32)m_cLon - hl, (f32)m_cLat + hb), uv1((f32)m_cLon + hl, (f32)m_cLat - hb);   // Länge/Breite der Ecken
@@ -631,7 +631,7 @@ void WorldMap::drawMap(UiRenderer& ui, u32 sw, u32 sh, f64 lat, f64 lon, f32 ang
     // Figur auf der Karte
     f32 px, py;
     if (latLonToScreen(lat, lon, px, py) && px >= x && px <= x + w && py >= y && py <= y + h)
-        ui.arrow({ px, py }, ang, 10.f * s, { 1.f, 0.92f, 0.4f, 1 }, { 0.15f, 0.1f, 0.05f, 1 });
+        ui.arrow({ px, py }, ang, 10.f * s, { 0.55f, 0.95f, 0.98f, 1 }, { 0.04f, 0.08f, 0.12f, 1 });
 }
 
 } // namespace wg

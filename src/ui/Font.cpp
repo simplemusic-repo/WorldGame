@@ -77,7 +77,7 @@ bool Font::load(const std::string& path, f32 bakePx) {
 
     std::vector<u32> cps;
     for (u32 c = 32; c < 127; ++c) cps.push_back(c);
-    for (u32 c : { 0xC4u, 0xD6u, 0xDCu, 0xE4u, 0xF6u, 0xFCu, 0xDFu, 0xB7u, 0x2013u, 0x2026u, 0xB0u, 0xA9u }) cps.push_back(c);   // … ©
+    for (u32 c : { 0xC4u, 0xD6u, 0xDCu, 0xE4u, 0xF6u, 0xFCu, 0xDFu, 0xB7u, 0x2013u, 0x2026u, 0xB0u, 0xA9u, 0x201Eu, 0x201Cu }) cps.push_back(c);   // … ©
 
     std::vector<u8> atlas((size_t)kAtlas * kAtlas, 0);
     int px = 2, py = 2, rowH = 0;

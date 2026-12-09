@@ -16,6 +16,8 @@
 #include "world/Footpaths.h"
 #include "ui/UiRenderer.h"
 #include "ui/WorldMap.h"
+#include "ui/FrontEnd.h"
+#include "game/Characters.h"
 #include "ui/GameMenu.h"
 #include "sky/Clouds.h"
 #include "sky/DayNight.h"
@@ -327,6 +329,18 @@ int main(int /*argc*/, char** /*argv*/) {
         for (const Hero& h : heroes) names.push_back(h.name);
         menu.setCharacters(names, 0);
     }
+    // Vorbau wie in WoW: Einloggen → Charakterauswahl → Welt betreten
+    wg::Characters chars;
+    chars.load();
+    wg::FrontEnd front;
+    front.init(&menu, &chars);
+    for (const char* tv : { "WG_POS", "WG_START", "WG_CAMHIGH", "WG_CAMSIDE", "WG_MENUTEST", "WG_UITEST", "WG_TIME", "WG_NOLOGIN" })
+        if (std::getenv(tv)) front.screen = wg::FrontEnd::Screen::InGame;   // Tests: direkt ins Spiel
+    if (const char* fs = std::getenv("WG_FRONT"))   // Test: Seite des Vorbaus zeigen (login/select/create)
+        front.screen = !std::strcmp(fs, "select") ? wg::FrontEnd::Screen::Select
+                     : !std::strcmp(fs, "create") ? wg::FrontEnd::Screen::Create : wg::FrontEnd::Screen::Login;
+    int shownSkin = heroSkin;
+    f32 charSaveT = 0.f;
 
     wg::Footpaths   footpaths;    // Trampelpfade, die durch Laufen entstehen (gespeichert)
     footpaths.load();
@@ -519,7 +533,38 @@ int main(int /*argc*/, char** /*argv*/) {
         timeSec += dt;
         const u32 sw = renderer.width(), sh = renderer.height();
 
-        if (window.keyPressed(SDL_SCANCODE_ESCAPE)) {
+        const bool fe = front.active();   // Login/Charakterauswahl offen
+        if (fe) {
+            SDL_SetRelativeMouseMode(SDL_FALSE);
+            switch (front.handleInput(window, sw, sh, worldReady)) {
+            case wg::FrontEnd::Action::Quit: window.requestClose(); break;
+            case wg::FrontEnd::Action::EnterWorld:
+                if (wg::CharInfo* c = chars.current()) {
+                    heroSkin = c->skin;
+                    if (c->hasPos) {   // dort weiterspielen, wo der Charakter zuletzt war
+                        travelTo(c->lat, c->lon);
+                        placeAt(0.5f, 0.5f, c->heading);
+                    }
+                    front.screen = wg::FrontEnd::Screen::InGame;
+                    chars.save();
+                }
+                break;
+            default: break;
+            }
+        }
+        // Matrix der Figur: in der Auswahl mit den Knöpfen ◀ ▶ drehbar
+        glm::mat4 figMat = player.worldMatrix();
+        if (fe) figMat = glm::rotate(glm::translate(glm::mat4(1.f), player.visualPos()), player.heading() + front.turn, glm::vec3(0, 1, 0));
+        auto saveCharPos = [&] {
+            wg::CharInfo* c = chars.current();
+            if (!c || !worldReady || front.active()) return;
+            origin.toLatLon(player.position(), c->lat, c->lon);
+            c->heading = player.heading();
+            c->hasPos = true;
+            chars.save();
+        };
+        if (!fe && worldReady && (charSaveT += dt) > 20.f) { charSaveT = 0.f; saveCharPos(); }
+        if (!fe && window.keyPressed(SDL_SCANCODE_ESCAPE)) {
             if (bagOpen) { bagOpen = false; inv.returnHeld(); }
             else if (worldMap.isOpen()) worldMap.setOpen(false, 0, 0);
             else if (menu.isOpen()) menu.close();
@@ -528,6 +573,13 @@ int main(int /*argc*/, char** /*argv*/) {
         if (menu.isOpen()) {
             switch (menu.handleInput(window, sw, sh)) {
             case wg::GameMenu::Action::Resume: menu.close(); break;
+            case wg::GameMenu::Action::Logout:   // zurück zur Charakterauswahl (Ort merken)
+                saveCharPos();
+                menu.close();
+                bagOpen = false;
+                worldMap.setOpen(false, 0, 0);
+                front.backToSelect();
+                break;
             case wg::GameMenu::Action::Quit:   window.requestClose(); break;
             case wg::GameMenu::Action::OpenMap:
                 menu.close();
@@ -536,6 +588,7 @@ int main(int /*argc*/, char** /*argv*/) {
             case wg::GameMenu::Action::SelectCharacter:
                 heroSkin = heroes[std::clamp(menu.selectedCharacter, 0, 1)].skin;
                 figure.load(wg::Theme::file("skins/gnome_skins.jpg"), heroSkin);
+                shownSkin = heroSkin;
                 menu.close();
                 break;
             case wg::GameMenu::Action::GraphicsChanged:
@@ -558,7 +611,12 @@ int main(int /*argc*/, char** /*argv*/) {
             }
         }
         menu.update(dt);
-        const bool uiBlocks = menu.isOpen();
+        const bool uiBlocks = menu.isOpen() || fe;
+
+        {   // Figur: in der Auswahl die markierte, im Spiel die eigene
+            const int want = fe ? front.previewSkin() : heroSkin;
+            if (want >= 0 && want != shownSkin) { figure.load(wg::Theme::file("skins/gnome_skins.jpg"), want); shownSkin = want; }
+        }
 
         // ── Welt bereit? ─────────────────────────────────────
         if (!worldReady && downloader.state() == wg::WorldDownloader::State::Ready) {
@@ -671,6 +729,20 @@ int main(int /*argc*/, char** /*argv*/) {
             figure.update(dt, control ? player.fwdSpeed() : 0.f, control ? player.sideSpeed() : 0.f,
                           player.runSpeed, player.airborne(), player.swimming());
             player.applyCamera(camera, world, origin);
+            if (fe) {
+                const glm::vec3 base = player.visualPos();
+                const f32 hd = player.heading();
+                const glm::vec3 fwd(std::sin(hd), 0.f, std::cos(hd));
+                if (front.showFigure()) {
+                    // wie in WoW: die Figur steht mittig vor der Kamera und schaut sie an
+                    camera.lookAt(base + fwd * 3.4f + glm::vec3(0.f, 1.05f, 0.f), base + glm::vec3(0.f, 0.70f, 0.f) - fwd * 0.2f);
+                } else {
+                    // Einloggen: Kamera kreist langsam und hoch über dem Startort
+                    const f32 ang = (f32)timeSec * 0.035f;
+                    const glm::vec3 c = base + glm::vec3(std::sin(ang) * 46.f, 22.f, std::cos(ang) * 46.f);
+                    camera.lookAt(c, base + glm::vec3(0.f, 4.f, 0.f));
+                }
+            }
         } else if (!worldMap.isOpen() && !uiBlocks) {
             const bool fast = window.keyDown(SDL_SCANCODE_LSHIFT) || window.keyDown(SDL_SCANCODE_RSHIFT);
             camera.moveSpeed = fast ? 2000.f : 150.f;
@@ -793,7 +865,7 @@ int main(int /*argc*/, char** /*argv*/) {
                 bgfx::touch(VIEW_SHADOW);
                 if (shadowAmount > 0.f) {
                     wg::enableShadowBinding(false);
-                    if (!std::getenv("WG_NOSH2")) figure.drawDepth(VIEW_SHADOW, shadowFigureProgram, player.worldMatrix());
+                    if (!std::getenv("WG_NOSH2")) figure.drawDepth(VIEW_SHADOW, shadowFigureProgram, figMat);
                     if (!std::getenv("WG_NOSH2")) voxels.drawShadow(VIEW_SHADOW, shadowBlockProgram, pp, kShadowHalf * 1.2f);
                     wg::enableShadowBinding(true);
                 }
@@ -857,7 +929,7 @@ int main(int /*argc*/, char** /*argv*/) {
             if (!skipped("water")) voxels.drawWater(VIEW_FAR, waterProgram, frFar, cp, kSplit * 0.98f, farEnd);
             if (gfx.clouds && !skipped("cloud")) clouds.draw(VIEW_FAR, cloudProgram, u_cloud, camera.position());
             if (!skipped("vox")) voxels.draw(VIEW_NEAR, blockProgram, frNear, cp, 0.f, kSplit);
-            if (!skipped("fig") && !player.firstPerson) figure.draw(VIEW_NEAR, figureProgram, player.worldMatrix());   // Ich-Sicht: Figur unsichtbar (Schatten bleibt)
+            if (!skipped("fig") && ((!player.firstPerson && !fe) || front.showFigure())) figure.draw(VIEW_NEAR, figureProgram, figMat);   // Ich-Sicht: Figur unsichtbar (Schatten bleibt)
             if (!skipped("water")) voxels.drawWater(VIEW_NEAR, waterProgram, frNear, cp, 0.f, kSplit);   // durchsichtig: zuletzt
         }
 
@@ -910,7 +982,7 @@ int main(int /*argc*/, char** /*argv*/) {
         }
 
         // ── Oberfläche: Minikarte / Weltkarte / Schnellwahl ──
-        if (worldReady) {
+        if (worldReady && !fe) {
             worldMap.update(pLat, pLon, dt);
             const f32 hd = player.heading();
             const f32 mapAngle = std::atan2(std::sin(hd), -std::cos(hd));
@@ -949,7 +1021,7 @@ int main(int /*argc*/, char** /*argv*/) {
                 };
                 auto drawSlot = [&](int i, f32 x, f32 y, f32 sz, bool sel) {
                     const f32 b = sel ? std::round(sz * 0.09f) : std::round(sz * 0.05f);
-                    ui.rect(x - b, y - b, sz + 2.f * b, sz + 2.f * b, sel ? glm::vec4(1.f, 0.93f, 0.55f, 1.f) : glm::vec4(0.12f, 0.10f, 0.09f, 0.85f));
+                    ui.rect(x - b, y - b, sz + 2.f * b, sz + 2.f * b, sel ? glm::vec4(0.50f, 0.90f, 0.92f, 1.f) : glm::vec4(0.08f, 0.11f, 0.15f, 0.85f));
                     ui.rect(x, y, sz, sz, glm::vec4(0.30f, 0.25f, 0.21f, 0.75f));
                     if (mx >= x && mx < x + sz && my >= y && my < y + sz) hover = i;
                     drawItem(x, y, sz, inv.slot[i]);
@@ -959,10 +1031,10 @@ int main(int /*argc*/, char** /*argv*/) {
                     const f32 x = x0 + (f32)i * (slot + gap);
                     const bool lit = actionFlash[i] > 0.f;
                     const f32 b = std::round(slot * 0.05f);
-                    ui.rect(x - b, y0 - b, slot + 2.f * b, slot + 2.f * b, lit ? glm::vec4(1.f, 0.93f, 0.55f, 1.f) : glm::vec4(0.12f, 0.10f, 0.09f, 0.85f));
+                    ui.rect(x - b, y0 - b, slot + 2.f * b, slot + 2.f * b, lit ? glm::vec4(0.50f, 0.90f, 0.92f, 1.f) : glm::vec4(0.08f, 0.11f, 0.15f, 0.85f));
                     ui.rect(x, y0, slot, slot, lit ? glm::vec4(0.55f, 0.45f, 0.30f, 0.85f) : glm::vec4(0.30f, 0.25f, 0.21f, 0.75f));
                     if (uiFont.valid()) {
-                        wg::TextStyle ts; ts.outlineWidth = 0.22f; ts.color = glm::vec4(1.f, 0.95f, 0.80f, 0.9f);
+                        wg::TextStyle ts; ts.outlineWidth = 0.22f; ts.color = glm::vec4(0.92f, 0.97f, 1.f, 0.9f);
                         uiFont.draw(ui, x + slot * 0.08f, y0 + slot * 0.02f, std::round(slot * 0.30f), std::to_string(i + 1), ts);
                     }
                 }
@@ -973,7 +1045,7 @@ int main(int /*argc*/, char** /*argv*/) {
                     ui.rect(bx - frame, by - frame * 1.9f, bw + 2.f * frame, bw + frame * 2.9f, glm::vec4(0.36f, 0.25f, 0.16f, 0.94f));
                     ui.rect(bx - frame * 0.6f, by - frame * 0.4f, bw + frame * 1.2f, bw + frame * 0.8f, glm::vec4(0.22f, 0.15f, 0.10f, 0.9f));
                     if (uiFont.valid()) {
-                        wg::TextStyle ts; ts.color = glm::vec4(1.f, 0.92f, 0.70f, 1.f); ts.outlineWidth = 0.18f;
+                        wg::TextStyle ts; ts.color = glm::vec4(0.92f, 0.97f, 1.f, 1.f); ts.outlineWidth = 0.18f;
                         uiFont.drawCentered(ui, (f32)sw * 0.5f, by - frame * 1.15f, std::round(bs * 0.42f), "Tasche", ts);
                     }
                     for (int k = 0; k < wg::Inventory::kBag; ++k)
@@ -987,6 +1059,12 @@ int main(int /*argc*/, char** /*argv*/) {
                     drawItem(mx - slot * 0.5f, my - slot * 0.5f, slot, inv.held);   // gehaltener Stapel am Zeiger
                 }
             }
+        }
+        front.update(dt);
+        if (fe || front.active()) {
+            ui.begin(7, sw, sh);
+            const f32 prog = downloader.state() == wg::WorldDownloader::State::Ready ? 0.9f : downloader.progress() * 0.9f;
+            front.draw(ui, sw, sh, worldReady, worldReady ? 1.f : prog);
         }
         if (menu.visible()) {
             if (!worldReady) ui.begin(7, sw, sh);
@@ -1037,6 +1115,7 @@ int main(int /*argc*/, char** /*argv*/) {
             bgfx::dbgTextPrintf(1, 2, 0x0f, "Lege %s in den Ordner des Spiels und starte neu.", kWorldFile);
             break;
         case S::Ready:
+            if (fe) break;   // Login/Auswahl: keine Infozeilen
             bgfx::dbgTextPrintf(1, 1, 0x0f, "%s | %.0f fps | %.3f N  %.3f E | %02d:%02d Uhr | Stuecke %zu",
                 renderer.backendName(), fpsSmooth, camLat, camLon,
                 (int)dayNight.hours(), (int)(std::fmod(dayNight.hours(), 1.f) * 60.f),
@@ -1054,6 +1133,13 @@ int main(int /*argc*/, char** /*argv*/) {
         renderer.endFrame();
     }
 
+    if (worldReady && !front.active() && chars.current()) {   // Ort des Charakters merken
+        wg::CharInfo* c = chars.current();
+        origin.toLatLon(player.position(), c->lat, c->lon);
+        c->heading = player.heading();
+        c->hasPos = true;
+        chars.save();
+    }
     // Reihenfolge wichtig: erst alle Grafikdaten freigeben, dann die Grafik abschalten
     voxels.shutdown();
     roads.shutdown();

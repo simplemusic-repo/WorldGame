@@ -60,6 +60,7 @@ public:
     [[nodiscard]] bool mouseButtonPressed(int button) const { return (m_pressedButtons >> button) & 1u; }
     // Eingetippte Zeichen in diesem Frame (unabhängig von der Tastaturbelegung)
     [[nodiscard]] bool typed(char c) const { return m_text.find(c) != std::string::npos; }
+    [[nodiscard]] const std::string& typedText() const { return m_text; }   // in diesem Bild getippte Zeichen (UTF-8)
     void requestClose() { m_shouldClose = true; }
 
     // Taste wurde in diesem Frame neu gedrückt
