@@ -6,6 +6,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstring>
 #include <functional>
 
 namespace wg {
@@ -25,10 +26,37 @@ struct Img {
         p[2] = (u8)std::clamp(c.b * 255.f, 0.f, 255.f);
         p[3] = (u8)std::clamp(a * 255.f, 0.f, 255.f);
     }
-    bgfx::TextureHandle upload() const {
+    // Blockstil: das Bild in Pixel-Blöcke (4 × 4) zerlegen – gestufte Ecken, klare Kanten,
+    // abgestufte Farben (passend zur Blockwelt); scharf gezeichnet (keine Weichzeichnung)
+    bgfx::TextureHandle upload(bool pixel = true) const {
+        if (!pixel)   // weiche Verläufe (Schein, Abdunklung) bleiben weich
+            return bgfx::createTexture2D((u16)w, (u16)h, false, 1, bgfx::TextureFormat::RGBA8,
+                                         BGFX_SAMPLER_U_CLAMP | BGFX_SAMPLER_V_CLAMP, bgfx::copy(px.data(), (u32)px.size()));
+        constexpr int B = 4;
+        std::vector<u8> out(px.size());
+        for (int by = 0; by < h; by += B)
+            for (int bx = 0; bx < w; bx += B) {
+                f32 sum[4] = { 0, 0, 0, 0 }; int n = 0;
+                for (int y = by; y < std::min(by + B, h); ++y)
+                    for (int x = bx; x < std::min(bx + B, w); ++x, ++n) {
+                        const u8* q = &px[((size_t)y * w + x) * 4];
+                        const f32 a = q[3] / 255.f;
+                        for (int c = 0; c < 3; ++c) sum[c] += q[c] * a;
+                        sum[3] += a;
+                    }
+                const f32 a = sum[3] / (f32)n;
+                u8 col[4] = { 0, 0, 0, 0 };
+                if (a > 0.5f)
+                    for (int c = 0; c < 3; ++c)
+                        col[c] = (u8)std::clamp(std::round(sum[c] / std::max(sum[3], 1e-3f) / 12.f) * 12.f, 0.f, 255.f);
+                col[3] = a > 0.5f ? (u8)std::clamp(a * 1.4f * 255.f, 0.f, 255.f) : 0;
+                for (int y = by; y < std::min(by + B, h); ++y)
+                    for (int x = bx; x < std::min(bx + B, w); ++x)
+                        std::memcpy(&out[((size_t)y * w + x) * 4], col, 4);
+            }
         return bgfx::createTexture2D((u16)w, (u16)h, false, 1, bgfx::TextureFormat::RGBA8,
-                                     BGFX_SAMPLER_U_CLAMP | BGFX_SAMPLER_V_CLAMP,
-                                     bgfx::copy(px.data(), (u32)px.size()));
+                                     BGFX_SAMPLER_U_CLAMP | BGFX_SAMPLER_V_CLAMP | BGFX_SAMPLER_POINT,
+                                     bgfx::copy(out.data(), (u32)out.size()));
     }
 };
 
@@ -76,7 +104,7 @@ bgfx::TextureHandle makePanel() {
     for (int y = 0; y < N; ++y)
         for (int x = 0; x < N; ++x) {
             const glm::vec2 p(x + 0.5f - N * 0.5f, y + 0.5f - N * 0.5f);
-            const f32 sd = sdRoundRect(p, glm::vec2(N * 0.5f - 3.f), 46.f);
+            const f32 sd = sdRoundRect(p, glm::vec2(N * 0.5f - 3.f), 14.f);
             const f32 alpha = sat(0.5f - sd);
             if (alpha <= 0.f) continue;
             const f32 top = 1.f - (f32)y / N;
@@ -108,7 +136,7 @@ bgfx::TextureHandle makeButton() {
     for (int y = 0; y < H; ++y)
         for (int x = 0; x < W; ++x) {
             const glm::vec2 p(x + 0.5f - W * 0.5f, y + 0.5f - H * 0.5f);
-            const f32 sd = sdRoundRect(p, glm::vec2(W * 0.5f - 3.f, H * 0.5f - 3.f), 34.f);
+            const f32 sd = sdRoundRect(p, glm::vec2(W * 0.5f - 3.f, H * 0.5f - 3.f), 9.f);
             const f32 alpha = sat(0.5f - sd);
             if (alpha <= 0.f) continue;
             const f32 v = (f32)y / H, top = 1.f - v;
@@ -133,7 +161,7 @@ bgfx::TextureHandle makePlaque() {
     for (int y = 0; y < H; ++y)
         for (int x = 0; x < W; ++x) {
             const glm::vec2 p(x + 0.5f - W * 0.5f, y + 0.5f - H * 0.5f);
-            const f32 sd = sdRoundRect(p, glm::vec2(W * 0.5f - 3.f, H * 0.5f - 3.f), 22.f);
+            const f32 sd = sdRoundRect(p, glm::vec2(W * 0.5f - 3.f, H * 0.5f - 3.f), 8.f);
             const f32 alpha = sat(0.5f - sd);
             if (alpha <= 0.f) continue;
             const f32 top = 1.f - (f32)y / H;
@@ -193,7 +221,7 @@ bgfx::TextureHandle makeGlow() {
             const f32 a = std::exp(-std::max(sd, 0.f) / 7.f) * sat(1.f - sd / 22.f);
             img.set(x, y, glm::vec3(1.f), a);
         }
-    return img.upload();
+    return img.upload(false);
 }
 
 bgfx::TextureHandle makeVignette() {
@@ -204,7 +232,7 @@ bgfx::TextureHandle makeVignette() {
             const glm::vec2 p((x + 0.5f) / N * 2.f - 1.f, (y + 0.5f) / N * 2.f - 1.f);
             img.set(x, y, glm::vec3(0.02f, 0.04f, 0.06f), 0.25f + 0.5f * smooth(0.3f, 1.4f, glm::length(p)));
         }
-    return img.upload();
+    return img.upload(false);
 }
 
 } // namespace

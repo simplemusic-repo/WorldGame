@@ -14,6 +14,7 @@ SAMPLER2D(s_scene, 0);
 SAMPLER2D(s_blur, 1);  // stark weichgezeichnetes Bild (¼ Größe): Glanz und Tiefenwirkung
 uniform vec4 u_post;   // xy = Größe eines Szenen-Pixels (uv), z = Kantenglättung an, w = Nachschärfen
 uniform vec4 u_grade;  // x = Farbstimmung an (0/1), y = Glanz, z = Tiefenwirkung (lokaler Kontrast), w = Vignette
+uniform vec4 u_water;  // x = Kamera unter Wasser (0…1), y = Zeit (s)
 
 float lumaOf(vec3 c) { return dot(c, vec3(0.299, 0.587, 0.114)); }
 vec3  tap(vec2 uv)   { return texture2DLod(s_scene, uv, 0.0).rgb; }
@@ -22,6 +23,14 @@ void main()
 {
     vec2  uv = v_info;
     vec2  px = u_post.xy;
+    // unter Wasser: das Bild wabbert langsam (zwei sanfte, gegenläufige Wellen)
+    float uw = u_water.x;
+    if (uw > 0.001)
+    {
+        float t = u_water.y;
+        uv += vec2(sin(uv.y * 11.0 + t * 1.15) + 0.5 * sin(uv.y * 23.0 - t * 0.8),
+                   cos(uv.x * 9.0 + t * 0.95) + 0.5 * cos(uv.x * 19.0 + t * 1.3)) * 0.0032 * uw;
+    }
     vec3  cM = tap(uv);
     vec3  col = cM;
 
@@ -130,6 +139,14 @@ void main()
         vec2  vq  = uv - 0.5;
         float vig = 1.0 - dot(vq, vq) * u_grade.w * 1.6;
         col *= clamp(vig, 0.0, 1.0);
+    }
+    // unter Wasser: leichter blaugrüner Stich, etwas gedämpft, zum Rand dunkler
+    if (uw > 0.001)
+    {
+        float l = dot(col, vec3(0.299, 0.587, 0.114));
+        vec3  w = mix(vec3_splat(l), col, 0.55) * vec3(0.62, 0.92, 0.88) + vec3(0.02, 0.07, 0.08);
+        float vg = 1.0 - 0.35 * dot(uv - 0.5, uv - 0.5) * 2.0;
+        col = mix(col, w * vg, 0.75 * uw);
     }
     gl_FragColor = vec4(clamp(col, 0.0, 1.0), 1.0);
 }

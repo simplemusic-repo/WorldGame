@@ -211,14 +211,27 @@ void PlayerController::moveVoxel(Window& win, f32 dt, const glm::vec3& move, f32
             m_pos = glm::vec3(np.x, ny, np.z);
         }
     }
-    // Wasser: auf Brusthöhe → schwimmen (treiben, Leertaste: hoch)
+    // Wasser (wie in WoW): an der Oberfläche schwimmt man; tauchen, indem man vorwärts
+    // schwimmt und mit der Kamera nach unten schaut (nach oben: wieder auftauchen);
+    // Leertaste steigt auf, X sinkt ab
     const glm::ivec3 chest((i32)std::floor(m_pos.x), (i32)std::floor(m_pos.y + 0.75f), (i32)std::floor(m_pos.z));
     m_swimming = voxels->blockAt(chest.x, chest.y, chest.z) == BWater;
     if (m_swimming) {
         const bool head = voxels->blockAt(chest.x, (i32)std::floor(m_pos.y + 1.15f), chest.z) == BWater;
-        const f32 target = win.keyDown(SDL_SCANCODE_SPACE) ? 2.4f : (head ? 1.2f : 0.f);
-        m_vy += (target - m_vy) * (1.f - std::exp(-dt * 4.f));
-        m_vy -= (head ? 0.f : 2.5f) * dt;
+        const bool fwdIn = glm::dot(move, fwd) > 0.3f;
+        const f32 look = m_camPitch - 0.35f;   // 0 = waagerecht (Grundstellung der Kamera)
+        f32 target = head ? 0.9f : 0.f;   // untergetaucht und nichts tun: langsam nach oben treiben
+        if (fwdIn && std::abs(look) > 0.12f) target = -std::sin(look) * speed * 1.1f;
+        if (win.keyDown(SDL_SCANCODE_SPACE)) target = 2.6f;
+        if (win.keyDown(SDL_SCANCODE_X)) target = -2.6f;
+        if (!head) {
+            // an der Oberfläche: Kopf bleibt draußen (nicht herausfliegen, außer mit Sprung)
+            if (target > 0.f && !win.keyPressed(SDL_SCANCODE_SPACE)) target = 0.f;
+            const bool chestHigh = voxels->blockAt(chest.x, (i32)std::floor(m_pos.y + 0.95f), chest.z) == BWater;
+            if (target == 0.f) target = chestHigh ? 0.9f : -0.2f;   // sanft auf Brusthöhe treiben
+            if (win.keyPressed(SDL_SCANCODE_SPACE)) target = 6.5f;   // aus dem Wasser springen (an Ufer und Stufen)
+        }
+        m_vy += (target - m_vy) * (1.f - std::exp(-dt * (target > 4.f ? 20.f : 4.f)));
     } else {
         if (m_grounded && win.keyPressed(SDL_SCANCODE_SPACE)) { m_vy = 7.6f; m_grounded = false; }   // gut 1,2 m hoch
         m_vy -= 24.f * dt;

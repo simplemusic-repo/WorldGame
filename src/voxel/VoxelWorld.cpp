@@ -75,7 +75,10 @@ struct Gen {
         c.top = (i32)std::floor(h / (f32)S);
         const f32 lv = waterLevelAt(*W, lat, lon);
         c.level = lv == kNoWater ? kNoWater : lv * o.heightScale;
-        f32 wl = wf ? c.level : kNoWater;
+        // Wasser überall, wo der Boden unter dem Wasserspiegel der Umgebung liegt (wie die alte
+        // Landschaft: das Ufer entsteht, wo das Gelände die Wasserfläche schneidet)
+        f32 wl = c.level;
+        (void)wf;
         Pond pd;
         if (S <= 2 && pondAt(*W, o, x, z, &pd)) wl = std::max(wl, pd.waterY);
         if (wl != kNoWater && wl > h + 0.2f * (f32)S)
@@ -543,7 +546,7 @@ void VoxelWorld::upload(Built& b) {
         c.mesh.ib = bgfx::createIndexBuffer(bgfx::copy(b.idx.data(), (u32)(b.idx.size() * sizeof(u32))), BGFX_BUFFER_INDEX32);
     }
     if (!b.widx.empty()) {
-        c.mesh.wvb = bgfx::createVertexBuffer(bgfx::copy(b.wv.data(), (u32)(b.wv.size() * sizeof(BlockVertex))), BlockVertex::layout);
+        c.mesh.wvb = bgfx::createVertexBuffer(bgfx::copy(b.wv.data(), (u32)(b.wv.size() * sizeof(WaterVertex))), WaterVertex::layout);
         c.mesh.wib = bgfx::createIndexBuffer(bgfx::copy(b.widx.data(), (u32)(b.widx.size() * sizeof(u32))), BGFX_BUFFER_INDEX32);
     }
     c.mesh.mn = b.mn; c.mesh.mx = b.mx;
@@ -716,12 +719,28 @@ VoxelWorld::Built VoxelWorld::build(const Job& job) const {
                 const u8 b = V.get(lx, y, lz);
                 if (b == BAir) continue;
                 if (b == BWater) {
-                    if (V.get(lx, y + 1, lz) == BAir) emit(out.wv, out.widx, lx, y, lz, 2, b, true, false, 0.12f);
-                    for (i32 f = 0; f < 6; ++f) {
-                        if (f == 2 || f == 3) continue;
-                        const glm::ivec3 n = glm::ivec3(lx, y, lz) + kDir[f];
-                        if (V.get(n.x, n.y, n.z) == BAir)
-                            emit(out.wv, out.widx, lx, y, lz, f, b, true, false, V.get(lx, y + 1, lz) == BAir ? 0.12f : 0.f);
+                    // Wasseroberfläche: je Ecke die Tiefe (Mittel der vier Säulen) → weiches Ufer mit Schaum
+                    if (V.get(lx, y + 1, lz) == BAir) {
+                        auto colDepth = [&](i32 x, i32 z) {
+                            const Col& cc = cols[(size_t)(z + 1) * CP + (x + 1)];
+                            return cc.wtop > cc.top + 1 ? (f32)(cc.wtop - cc.top - 1) * fS : 0.f;
+                        };
+                        const u32 i0 = (u32)out.wv.size();
+                        const f32 wy = (f32)(y + 1) * fS - 0.12f * fS;
+                        for (i32 k = 0; k < 4; ++k) {
+                            const i32 cx = (k == 1 || k == 2) ? 1 : 0, cz = (k >= 2) ? 1 : 0;
+                            f32 dsum = 0.f;
+                            for (i32 q = 0; q < 4; ++q) {
+                                const i32 sx = std::clamp(lx + cx - 1 + (q & 1), -1, C), sz = std::clamp(lz + cz - 1 + (q >> 1), -1, C);
+                                dsum += colDepth(sx, sz);
+                            }
+                            WaterVertex wv{};
+                            wv.x = (f32)(bx0 + lx + cx) * fS; wv.y = wy; wv.z = (f32)(bz0 + lz + cz) * fS;
+                            wv.depth = dsum * 0.25f; wv.pad = 0.f; wv.fx = 0.f; wv.fz = 0.f;
+                            out.wv.push_back(wv);
+                            mn = glm::min(mn, glm::vec3(wv.x, wv.y, wv.z)); mx = glm::max(mx, glm::vec3(wv.x, wv.y, wv.z));
+                        }
+                        for (u32 k : { 0u, 1u, 2u, 0u, 2u, 3u }) out.widx.push_back(i0 + k);
                     }
                     continue;
                 }
@@ -778,7 +797,7 @@ void VoxelWorld::drawWater(bgfx::ViewId view, bgfx::ProgramHandle prog, const Fr
         const Mesh& m = it->second.mesh;
         if (!bgfx::isValid(m.wvb)) continue;
         if (!inRange(m.mn, m.mx, cam, dMin, dMax) || !fr.visible(m.mn, m.mx, 2.f)) continue;
-        if (bind) bind();
+        if (bindWater) bindWater();
         bgfx::setVertexBuffer(0, m.wvb);
         bgfx::setIndexBuffer(m.wib);
         bgfx::setState(BGFX_STATE_WRITE_RGB | BGFX_STATE_DEPTH_TEST_LESS | BGFX_STATE_BLEND_ALPHA | BGFX_STATE_MSAA);
@@ -806,6 +825,18 @@ i32 VoxelWorld::groundTop(i32 x, i32 z) const {
     const Gen g{ m_world, m_origin };
     const Col c = g.column(x, z, 1, 0);
     return c.top;
+}
+
+void VoxelWorld::debugColumn(i32 x, i32 z) const {
+    const Gen g{ m_world, m_origin };
+    const f32 fx = (f32)x + 0.5f, fz = (f32)z + 0.5f;
+    bool wf = false;
+    const f32 h = detailedHeight(*m_world, m_origin, fx, fz, 1.f, &wf);
+    f64 lat, lon; m_origin.toLatLon({ fx, 0.f, fz }, lat, lon);
+    const f32 lv = waterLevelAt(*m_world, lat, lon);
+    const Col c = g.column(x, z, 1, 0);
+    SDL_Log("Säule %d,%d: h %.2f wasser %d spiegel %.2f (×hs %.2f) top %d wtop %d surf %d", x, z, h, (int)wf, lv,
+            lv == kNoWater ? 0.f : lv * m_origin.heightScale, c.top, c.wtop, (int)c.surf);
 }
 
 u8 VoxelWorld::blockAt(i32 x, i32 y, i32 z) const {

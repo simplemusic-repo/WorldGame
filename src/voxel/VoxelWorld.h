@@ -87,8 +87,10 @@ public:
     bool raycast(const glm::vec3& o, const glm::vec3& d, f32 maxD, RayHit& hit) const;
     [[nodiscard]] bool nearReady(const glm::vec3& p) const;   // 1-m-Stück unter der Figur fertig?
 
-    std::function<void()> bind;   // Texturen binden (Blockliste, Schatten, Pfade) vor jedem Zeichnen
+    std::function<void()> bind;        // Texturen binden (Blockliste, Schatten, Pfade) vor jedem Zeichnen
+    std::function<void()> bindWater;   // Texturen des Wassers (Wasserbild, Meerestiefe, Schaum)
 
+    void debugColumn(i32 x, i32 z) const;   // Test: Werte einer Säule ins Log
     void saveEdits() const;
     [[nodiscard]] size_t chunkCount() const { return m_chunks.size(); }
     [[nodiscard]] u64 triangles() const { return m_tris; }
@@ -132,7 +134,8 @@ private:
     struct Built {
         i32 L = 0, cx = 0, cz = 0;
         u32 version = 0;
-        std::vector<BlockVertex> v, wv;
+        std::vector<BlockVertex> v;
+        std::vector<WaterVertex> wv;   // Wasseroberfläche (gemaltes Wasser wie zuvor)
         std::vector<u32> idx, widx;
         glm::vec3 mn{ 0.f }, mx{ 0.f };
         std::shared_ptr<Volume> vol;

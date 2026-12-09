@@ -73,7 +73,7 @@ void main()
         float dc  = texture2D(s_depthTex, vec2(fract((lon + 180.0) / 360.0), (90.0 - lat) / 180.0)).r;
         float od  = dc * dc * 6000.0;
         seaW  = smoothstep(0.004, 0.02, dc);
-        depth = mix(depth, max(od, 0.0), seaW);
+        depth = max(depth, mix(depth, max(od, 0.0), seaW));   // nie flacher als die Wassersäule an dieser Stelle
         depth = max(depth, 0.0);
     }
     // Wiederholung nach 8 km – praktisch unsichtbar, hält die Zahlen genau
@@ -105,7 +105,12 @@ void main()
     float h0 = mix(waves(p + o0, tw),                 waves(p + o1, tw),                 wb);
     float hx = mix(waves(p + o0 + vec2(e, 0.0), tw),  waves(p + o1 + vec2(e, 0.0), tw),  wb);
     float hz = mix(waves(p + o0 + vec2(0.0, e), tw),  waves(p + o1 + vec2(0.0, e), tw),  wb);
-    vec3  n  = normalize(vec3((h0 - hx) * 0.9, 1.0, (h0 - hz) * 0.9));
+    // Dünung (wie im Vertex-Shader): Neigung der langen Wellen für Licht und Spiegelung
+    float dw  = smoothstep(0.4, 4.0, max(v_info.x, 0.0));
+    vec2  k1 = vec2(0.110, 0.070), k2 = vec2(-0.060, 0.130), k3 = vec2(0.210, -0.170);
+    vec2  sg = (k1 * cos(dot(p, k1) - t * 1.30) * 0.50 + k2 * cos(dot(p, k2) - t * 1.05 + 2.0) * 0.35
+              + k3 * cos(dot(p, k3) - t * 1.90 + 4.0) * 0.15) * 0.22 * dw;
+    vec3  n  = normalize(vec3((h0 - hx) * 1.3 - sg.x * 2.5, 1.0, (h0 - hz) * 1.3 - sg.y * 2.5));
 
     vec3  V  = normalize(u_camPos.xyz - v_worldPos);
     vec3  L  = normalize(-u_lightDir.xyz);

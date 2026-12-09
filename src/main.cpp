@@ -148,10 +148,25 @@ int main(int /*argc*/, char** /*argv*/) {
     bgfx::ProgramHandle blockWaterProgram  = wg::createBlockWaterProgram();
     bgfx::ProgramHandle shadowBlockProgram = wg::createShadowBlockProgram();
     bgfx::ProgramHandle figureProgram      = wg::createFigureProgram();
+    bgfx::ProgramHandle waterProgram       = wg::createWaterProgram();   // gemaltes Wasser (wie vor der Blockwelt)
+    auto s_waterTex = bgfx::createUniform("s_waterTex", bgfx::UniformType::Sampler);
+    auto s_foamTex  = bgfx::createUniform("s_foamTex",  bgfx::UniformType::Sampler);
+    auto s_depthTex = bgfx::createUniform("s_depthTex", bgfx::UniformType::Sampler);
+    auto u_player   = bgfx::createUniform("u_player",   bgfx::UniformType::Vec4);
+    auto u_geo      = bgfx::createUniform("u_geo",      bgfx::UniformType::Vec4);
+    auto u_quality  = bgfx::createUniform("u_quality",  bgfx::UniformType::Vec4);
+    auto u_holeRect = bgfx::createUniform("u_holeRect", bgfx::UniformType::Vec4);
+    bgfx::TextureHandle waterTex = BGFX_INVALID_HANDLE, foamTex = BGFX_INVALID_HANDLE, depthTex = BGFX_INVALID_HANDLE;
+
     bgfx::ProgramHandle shadowFigureProgram= wg::createShadowFigureProgram();
     bgfx::TextureHandle blockTex = BGFX_INVALID_HANDLE;
     auto s_blocks = bgfx::createUniform("s_blocks", bgfx::UniformType::Sampler);
     auto u_hl     = bgfx::createUniform("u_hl", bgfx::UniformType::Vec4);   // markierter Block
+    voxels.bindWater = [&] {
+        wg::bindWaterTexture();   // Wasserbild (5), Meerestiefe (6)
+        if (bgfx::isValid(foamTex)) bgfx::setTexture(11, s_foamTex, foamTex);
+        wg::bindShadowTexture();
+    };
     voxels.bind = [&] {
         if (bgfx::isValid(blockTex)) bgfx::setTexture(0, s_blocks, blockTex);
         wg::bindShadowTexture();
@@ -200,6 +215,11 @@ int main(int /*argc*/, char** /*argv*/) {
         if (bgfx::isValid(moonTex)) bgfx::destroy(moonTex);
         if (bgfx::isValid(starTex)) bgfx::destroy(starTex);
         moonTex = wg::loadTextureMipmapped(wg::Theme::file("textures/moon.jpg"), BGFX_SAMPLER_U_CLAMP | BGFX_SAMPLER_V_CLAMP);
+        if (bgfx::isValid(waterTex)) bgfx::destroy(waterTex);
+        if (bgfx::isValid(foamTex)) bgfx::destroy(foamTex);
+        waterTex = wg::loadTextureMipmapped(wg::Theme::file("textures/water.jpg"));
+        foamTex  = wg::loadTextureMipmapped(wg::Theme::file("textures/foam.png"));
+        wg::setWaterTexture(s_waterTex, waterTex);
         starTex = wg::loadTextureMipmapped(wg::Theme::file("textures/stars.png"), BGFX_SAMPLER_V_CLAMP);
     };
     loadThemeTextures();
@@ -326,6 +346,8 @@ int main(int /*argc*/, char** /*argv*/) {
     auto u_grade = bgfx::createUniform("u_grade", bgfx::UniformType::Vec4);
     auto s_scene = bgfx::createUniform("s_scene", bgfx::UniformType::Sampler);
     auto u_post  = bgfx::createUniform("u_post", bgfx::UniformType::Vec4);
+    auto u_water = bgfx::createUniform("u_water", bgfx::UniformType::Vec4);   // Kamera unter Wasser
+    f32 underwater = 0.f;
     bgfx::VertexLayout postLayout;
     postLayout.begin().add(bgfx::Attrib::Position, 3, bgfx::AttribType::Float)
                       .add(bgfx::Attrib::TexCoord0, 2, bgfx::AttribType::Float).end();
@@ -448,6 +470,12 @@ int main(int /*argc*/, char** /*argv*/) {
         if (!worldReady && downloader.state() == wg::WorldDownloader::State::Ready) {
             if (world.load(downloader.path())) {
                 worldMap.init(&world);
+                if (world.hasOceanDepth()) {   // Meerestiefe als Textur für das Wasser
+                    const auto& d = world.oceanDepthRaw();
+                    depthTex = bgfx::createTexture2D((u16)world.oceanDepthW(), (u16)world.oceanDepthH(), false, 1,
+                                                     bgfx::TextureFormat::R8, BGFX_SAMPLER_V_CLAMP, bgfx::copy(d.data(), (u32)d.size()));
+                    wg::setOceanDepthTexture(s_depthTex, depthTex);
+                }
                 voxels.start(&world, origin);
                 applyView();
                 worldReady = true;
@@ -460,6 +488,7 @@ int main(int /*argc*/, char** /*argv*/) {
             player.applyCamera(camera, world, origin);
             clouds.update(0.f, camera.position(), player.position().y, true);
             playerPlaced = true;
+            if (std::getenv("WG_COLDEBUG")) for (int k = 0; k < 5; ++k) voxels.debugColumn(k * 40, k * 40);
             if (const char* ut = std::getenv("WG_UITEST")) {   // Test: Tasche/Karte offen, ein paar Blöcke
                 inv.add(wg::BDirt, 40); inv.add(wg::BLogOak, 12); inv.add(wg::BCobble, 64); inv.add(wg::BCobble, 9); inv.add(wg::BLeafOak, 5);
                 inv.add(wg::BSand, 3); inv.add(wg::BSnow, 1); inv.add(wg::BGravel, 20); inv.add(wg::BLogBirch, 7); inv.add(wg::BScree, 2);
@@ -549,9 +578,8 @@ int main(int /*argc*/, char** /*argv*/) {
                             wg::RayHit hit;
                             if (pick(c.x, c.y, hit)) {
                                 if (b == 0) {
-                                    voxels.setBlock(hit.block.x, hit.block.y, hit.block.z, wg::BAir);
-                                    inv.add(dropOf(hit.id));
-                                    figure.swing();
+                                    // Abbauen ist (vorerst) nicht erlaubt
+                                    (void)dropOf;
                                 } else if (inv.selectedId() != 0) {
                                     const glm::ivec3 p = hit.block + hit.normal;
                                     const glm::vec3 pp = player.position();
@@ -566,12 +594,7 @@ int main(int /*argc*/, char** /*argv*/) {
                         }
                     }
                 }
-                // Markierung des Blocks unter dem Mauszeiger
-                if (!window.mouseButtonDown(SDL_BUTTON_LEFT) && !window.mouseButtonDown(SDL_BUTTON_RIGHT)) {
-                    f32 mx, my; window.mousePosPixels(mx, my);
-                    wg::RayHit hit;
-                    if (pick(mx, my, hit)) { hl[0] = (f32)hit.block.x; hl[1] = (f32)hit.block.y; hl[2] = (f32)hit.block.z; hl[3] = 1.f; }
-                }
+                // keine Markierung unter dem Mauszeiger (Spielgefühl wie WoW, nicht wie ein Baukasten)
             }
             if (control && !player.airborne() && !player.swimming() && player.speed() > 0.5f) {
                 double fla, flo; origin.toLatLon(player.position(), fla, flo);
@@ -708,7 +731,18 @@ int main(int /*argc*/, char** /*argv*/) {
             const float lc[4] = { dayNight.lightColor.r, dayNight.lightColor.g, dayNight.lightColor.b, dayNight.ambient };
             const glm::vec3 cp = camera.position();
             const float cpos[4] = { cp.x, cp.y, cp.z, 0.f };
-            const float fogP[4] = { maxD * 0.55f, maxD * 0.97f, 0.f, 0.f };
+            const float fogP[4] = { maxD * 0.55f, maxD * 0.97f, 1.f, 0.f };
+            {   // Wasser: Figur (Schaumringe), Ursprung (Meerestiefe), Qualität, kein Loch
+                const glm::vec3 pp = player.position();
+                const float up[4] = { pp.x, pp.y, pp.z, 0.f };
+                const float geo[4] = { (f32)origin.lat0, (f32)origin.lon0, (f32)(1.0 / origin.metersPerDegLat), (f32)(1.0 / origin.metersPerDegLon) };
+                const float qual[4] = { 2.f, 2.f, 0.f, 0.f };
+                const float noHole[4] = { 1e30f, 1e30f, -1e30f, -1e30f };
+                bgfx::setUniform(u_player, up);
+                bgfx::setUniform(u_geo, geo);
+                bgfx::setUniform(u_quality, qual);
+                bgfx::setUniform(u_holeRect, noHole);
+            }
             bgfx::setUniform(u_lightDir, ld);
             bgfx::setUniform(u_lightColor, lc);
             bgfx::setUniform(u_camPos, cpos);
@@ -729,11 +763,11 @@ int main(int /*argc*/, char** /*argv*/) {
             static const char* skip = std::getenv("WG_SKIP");   // Test: Teile weglassen (Messung)
             auto skipped = [&](const char* n) { return skip && std::strstr(skip, n); };
             if (!skipped("vox")) voxels.draw(VIEW_FAR, blockProgram, frFar, cp, kSplit * 0.98f, farEnd);
-            if (!skipped("water")) voxels.drawWater(VIEW_FAR, blockWaterProgram, frFar, cp, kSplit * 0.98f, farEnd);
+            if (!skipped("water")) voxels.drawWater(VIEW_FAR, waterProgram, frFar, cp, kSplit * 0.98f, farEnd);
             if (gfx.clouds && !skipped("cloud")) clouds.draw(VIEW_FAR, cloudProgram, u_cloud, camera.position());
             if (!skipped("vox")) voxels.draw(VIEW_NEAR, blockProgram, frNear, cp, 0.f, kSplit);
             if (!skipped("fig")) figure.draw(VIEW_NEAR, figureProgram, player.worldMatrix());
-            if (!skipped("water")) voxels.drawWater(VIEW_NEAR, blockWaterProgram, frNear, cp, 0.f, kSplit);   // durchsichtig: zuletzt
+            if (!skipped("water")) voxels.drawWater(VIEW_NEAR, waterProgram, frNear, cp, 0.f, kSplit);   // durchsichtig: zuletzt
         }
 
         // ── Glanz/Tiefenwirkung ──
@@ -769,6 +803,13 @@ int main(int /*argc*/, char** /*argv*/) {
                 float gr[4] = { look ? 1.f : 0.f, 0.35f, 0.55f, 0.45f };
                 if (gEnv) std::sscanf(gEnv, "%f,%f,%f", &gr[1], &gr[2], &gr[3]);
                 bgfx::setUniform(u_grade, gr);
+                {   // Kamera im Wasser? weich ein- und ausblenden
+                    const glm::vec3 c = camera.position();
+                    const bool inW = worldReady && voxels.blockAt((i32)std::floor(c.x), (i32)std::floor(c.y + 0.15f), (i32)std::floor(c.z)) == wg::BWater;
+                    underwater += ((inW ? 1.f : 0.f) - underwater) * (1.f - std::exp(-dt * 8.f));
+                    const float uw[4] = { underwater, timeSec, 0.f, 0.f };
+                    bgfx::setUniform(u_water, uw);
+                }
                 bgfx::setTexture(0, s_scene, sceneColor);
                 bgfx::setTexture(1, s_blur, look ? blurTex[2] : sceneColor);
                 bgfx::setVertexBuffer(0, postVb);
@@ -899,7 +940,7 @@ int main(int /*argc*/, char** /*argv*/) {
             else if (flying)
                 bgfx::dbgTextPrintf(1, 2, 0x07, "FLUG: WASD | Q/E runter/hoch | Shift schnell | Maus halten: umsehen | F landen");
             else
-                bgfx::dbgTextPrintf(1, 2, 0x07, "Klick links: abbauen | Klick rechts: setzen | Mausrad/1-9: Leiste | E: Tasche | Strg+Mausrad: Zoom | ESC: Menue | M: Karte");
+                bgfx::dbgTextPrintf(1, 2, 0x07, "Klick rechts: setzen | Mausrad/1-9: Leiste | E: Tasche | Strg+Mausrad: Zoom | ESC: Menue | M: Karte");
             break;
         }
 
@@ -923,13 +964,16 @@ int main(int /*argc*/, char** /*argv*/) {
                     u_skyZenith, u_sunDir, u_moonDir, u_skyParams, u_shadowMtx, u_shadowParams, u_shadowRange, s_shadowMap,
                     u_skyPole, s_moonTex, s_starTex, s_scene, u_post, s_blur, u_grade })
         bgfx::destroy(u);
-    for (auto t : { blockTex, moonTex, starTex }) if (bgfx::isValid(t)) bgfx::destroy(t);
+    for (auto t : { blockTex, moonTex, starTex, waterTex, foamTex, depthTex }) if (bgfx::isValid(t)) bgfx::destroy(t);
+    for (auto u : { s_waterTex, s_foamTex, s_depthTex, u_player, u_geo, u_quality, u_holeRect }) bgfx::destroy(u);
+    if (bgfx::isValid(waterProgram)) bgfx::destroy(waterProgram);
     for (auto t : layerIcon) if (bgfx::isValid(t)) bgfx::destroy(t);
     inv.returnHeld();
     inv.save();
     uiFont.release();
     bgfx::destroy(skyVb);
     bgfx::destroy(postVb);
+    bgfx::destroy(u_water);
     if (bgfx::isValid(shadowFb)) bgfx::destroy(shadowFb);
     if (bgfx::isValid(sceneFb)) bgfx::destroy(sceneFb);
     for (auto& fb : blurFb) if (bgfx::isValid(fb)) bgfx::destroy(fb);
