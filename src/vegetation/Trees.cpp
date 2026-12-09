@@ -20,6 +20,8 @@ constexpr f32 kTreeScale = 5.f;   // Bäume groß wie in BotW (Figur ~1 m)
 thread_local bool t_leafy = false;   // ganz nahe Stücke: Kronen aus einzelnen Blättern
 thread_local int  t_leafCap = 0;      // > 0: höchstens so viele Blätter je Büschel (kleine Büschel an Zweigen)
 thread_local f32  t_leafSize = 1.f;   // Blattgröße für diese Büschel
+thread_local f32  t_leafNarrow = 1.f; // < 1: schmale Blätter (Nadelbüschel)
+thread_local f32 t_snow = 0.f;      // 0 … 1: Schnee auf den Zweigen (Winter, Gebirge)
 
 struct Rng {
     u32 s;
@@ -170,9 +172,11 @@ void blob(Mesh& m, glm::vec3 c, glm::vec3 r, const glm::vec3& col, Rng& rng, boo
             const glm::vec3 rnd(rng.f() - 0.5f, rng.f() - 0.5f, rng.f() - 0.5f);
             glm::vec3 t1 = glm::normalize(glm::normalize(down) + (rnd - d * glm::dot(rnd, d)) * 1.4f);
             const glm::vec3 t2 = glm::normalize(glm::cross(d, t1));
-            const f32 ll = L * (0.75f + 0.5f * rng.f()), ww = ll * 0.45f;
+            const f32 ll = L * (0.75f + 0.5f * rng.f()), ww = ll * 0.45f * t_leafNarrow;
             const f32 shade = (0.80f + 0.45f * rng.f()) * (0.80f + 0.30f * (0.5f + 0.5f * d.y)) * (inner ? 0.68f : 1.f);
-            const glm::vec3 lc = col * shade * glm::vec3(0.94f + 0.12f * rng.f(), 1.f, 0.88f + 0.18f * rng.f());
+            glm::vec3 lc = col * shade * glm::vec3(0.94f + 0.12f * rng.f(), 1.f, 0.88f + 0.18f * rng.f());
+            if (t_snow > 0.01f && !inner)   // Schnee auf den Oberseiten der Nadelbüschel
+                lc = glm::mix(lc, glm::vec3(0.94f, 0.96f, 1.0f), t_snow * 0.85f * std::clamp((d.y - 0.15f) / 0.5f, 0.f, 1.f));
             const glm::vec3 nn = glm::normalize(d + glm::vec3(0, 0.35f, 0));
             const u32 v0 = (u32)m.v.size();
             const u32 pc = packC(lc, PLeafCard, sway), pm = packC(lc * 1.12f, PLeafCard, sway);
@@ -192,7 +196,6 @@ void blob(Mesh& m, glm::vec3 c, glm::vec3 r, const glm::vec3& col, Rng& rng, boo
 
 // Nadelbaum-Zweig: flaches, nach unten hängendes „Blatt“ mit gezacktem Rand
 // (wie die gemalten Tannen: gestufte Lagen aus überlappenden Zweigen)
-thread_local f32 t_snow = 0.f;   // 0 … 1: Schnee auf den Zweigen (Winter, Gebirge)
 void frond(Mesh& m, glm::vec3 root, glm::vec3 dir, f32 len, f32 droop, f32 wid, const glm::vec3& col, f32 sway, Rng& rng) {
     const int S = t_leafy ? 4 : 3;   // weiter weg genügen weniger Glieder
     const glm::vec3 up(0, 1, 0);
@@ -548,7 +551,7 @@ TreeField::Chunk TreeField::build(i32 cx, i32 cz, bool far, bool leafy, WorldDat
                 m.base = { x, y, z };
                 const size_t vStart = m.v.size(), tStart = ch.trunks.size();
                 glm::vec3 fallCol(-1.f);   // Laubbaum: Farbe der Blätter, die am Boden liegen
-                f32 fallR = 0.f;
+                f32 fallR = 0.f, coneR = 0.f;
                 const f32 nearTop = sstep(tree - 500.f, tree, hm);         // zur Baumgrenze: Nadelbäume, kleiner
                 const f32 needle = std::clamp(sp.needle + nearTop, 0.f, 1.f);
                 const f32 age = 0.7f + 0.5f * (gradientNoise(x / 160.0 - 9.0, z / 160.0 + 4.0) * 0.5f + 0.5f);   // Altersklasse des Bestands
@@ -621,53 +624,98 @@ TreeField::Chunk TreeField::build(i32 cx, i32 cz, bool far, bool leafy, WorldDat
                 } else {
                 const f32 stand = std::clamp(standNeedle(x, z, sp.needle) + nearTop, 0.f, 1.f);
                 if (rng.f() < stand * 0.96f + (1.f - stand) * 0.03f * needle) {
-                    // Nadelbaum (wie in BotW): hoher, kahler, leicht krummer Stamm; schmale Krone
+                    // Nadelbaum: drei Wuchsformen, je Bestand eine (aus einem Guss):
+                    // Tanne (breite, hängende Etagen bis fast zum Boden), schlanke Fichte,
+                    // Kiefer (hoher kahler Stamm, lockere Krone oben)
+                    const f32 formN = gradientNoise(x / 260.0 + 13.0, z / 260.0 - 7.0) * 0.5f + 0.5f;
+                    const f32 fk = rng.f() < 0.92f ? formN : rng.f();
+                    const int form = fk < 0.24f ? 2 : fk < 0.55f ? 1 : 0;
                     // Schnee auf den Zweigen: nahe der Schneegrenze und im hohen Norden
                     t_snow = std::clamp(std::max(sstep(tree - 500.f, tree + 200.f, hm), sstep(65.f, 71.f, (f32)std::abs(lat))), 0.f, 1.f);
-                    // aus vielen flachen, unregelmäßigen Zweiglagen mit Lücken dazwischen
-                    const f32 H = (13.f + 11.f * rng.f()) * sc, R = H * (0.16f + 0.05f * rng.f());
-                    const glm::vec3 green = glm::vec3(0.25f, 0.45f, 0.28f) * tint;
-                    const glm::vec3 bark(0.44f, 0.28f, 0.19f);
+                    const f32 H = (form == 1 ? 14.f + 10.f * rng.f() : 12.f + 9.f * rng.f()) * sc;
+                    const f32 R = H * (form == 0 ? 0.24f + 0.05f * rng.f() : form == 1 ? 0.14f + 0.03f * rng.f() : 0.18f + 0.04f * rng.f());
+                    const glm::vec3 green = glm::vec3(0.25f, 0.45f, 0.28f) * tint * (form == 2 ? glm::vec3(1.08f, 1.04f, 0.9f) : glm::vec3(1.f));
+                    const glm::vec3 bark = form == 2 ? glm::vec3(0.55f, 0.34f, 0.22f) : glm::vec3(0.44f, 0.28f, 0.19f);
                     const f32 trR = 0.16f * sc + 0.12f;
-                    const f32 crown0 = 0.38f + 0.14f * rng.f();   // ab hier Zweige
+                    const f32 crown0 = form == 2 ? 0.62f + 0.1f * rng.f() : 0.10f + 0.08f * rng.f();   // ab hier Zweige
                     tube(m, { x, y - 0.3f, z }, { x, y + H * 0.97f, z }, trR, trR * 0.25f, far ? 3 : t_leafy ? 8 : 6, far ? 1 : t_leafy ? 12 : 6,
                          { 0, 0, 0 }, bark, PTrunk, 0.f, 0.5f, far ? 0.f : 1.f);
                     if (!far) roots(m, { x, y, z }, trR, bark, PTrunk, rng);
-                    if (!far) stubs(m, { x, y + 1.f, z }, { x, y + H * crown0, z }, trR * 0.8f, 2 + (int)(rng.f() * 4.f), bark, PTrunk, rng);
+                    if (!far && form == 2) stubs(m, { x, y + 1.f, z }, { x, y + H * crown0, z }, trR * 0.8f, 2 + (int)(rng.f() * 4.f), bark, PTrunk, rng);
                     if (far) {
-                        for (int t = 0; t < 3; ++t) {
-                            const f32 f = (f32)t / 3.f;
-                            const f32 yb = y + H * (crown0 + (1.f - crown0) * f * 0.95f);
-                            cone(m, { x, yb, z }, R * (1.f - 0.75f * f), H * (1.f - crown0) * 0.38f,
-                                 green * (0.85f + 0.3f * f), rng, 6, 0.25f + 0.6f * f, PLeaf, false);
+                        if (form == 2) {   // Kiefer fern: zwei lockere Büschel oben
+                            t_leafCap = 10; t_leafSize = 2.4f;
+                            for (int k = 0; k < 2; ++k)
+                                blob(m, { x + (rng.f() - 0.5f) * R, y + H * (0.82f + 0.1f * k), z + (rng.f() - 0.5f) * R },
+                                     glm::vec3(R * 0.8f, R * 0.35f, R * 0.8f), green, rng, true, PLeaf, 0.6f);
+                            t_leafCap = 0; t_leafSize = 1.f;
+                        } else
+                            for (int t = 0; t < 3; ++t) {
+                                const f32 f = (f32)t / 3.f;
+                                const f32 yb = y + H * (crown0 + (1.f - crown0) * f * 0.95f);
+                                cone(m, { x, yb, z }, R * (1.f - 0.75f * f), H * (1.f - crown0) * 0.34f,
+                                     green * (0.85f + 0.3f * f), rng, 6, 0.25f + 0.6f * f, PLeaf, false);
+                            }
+                    } else if (form == 2) {
+                        // Kiefer: wenige kräftige Äste oben, die sich verzweigen; Nadelbüschel an den Zweigen
+                        std::vector<glm::vec3> tips;
+                        const int nl = 3 + (int)(rng.f() * 3.f);
+                        for (int k = 0; k < nl; ++k) {
+                            const f32 a = rng.f() * 6.2831f;
+                            const glm::vec3 base(x, y + H * (crown0 + (0.95f - crown0) * rng.f()), z);
+                            const glm::vec3 dir = glm::normalize(glm::vec3(std::cos(a), 0.25f + 0.4f * rng.f(), std::sin(a)));
+                            limb(m, base, dir, R * (0.6f + 0.4f * rng.f()), trR * 0.35f, t_leafy ? 2 : 1, bark, PTrunk, rng, 0.2f, &tips, true);
                         }
+                        t_leafCap = t_leafy ? 18 : 9; t_leafSize = t_leafy ? 0.6f : 1.0f; t_leafNarrow = 0.3f;
+                        for (const glm::vec3& tp : tips) {
+                            const f32 rs = R * (0.32f + 0.12f * rng.f());
+                            blob(m, tp, glm::vec3(rs, rs * 0.45f, rs), green * (0.9f + 0.2f * rng.f()), rng, true, PLeaf, 0.6f);
+                        }
+                        t_leafCap = 0; t_leafSize = 1.f; t_leafNarrow = 1.f;
                     } else {
-                        // mittlere Entfernung (ohne Einzelblätter): weniger, dafür etwas breitere Lagen
-                        const int tiersFull = 7 + (int)(rng.f() * 4.f);
+                        // Tanne/Fichte: Äste in Etagen, schräg nach außen und zur Spitze hängend
+                        const int tiersFull = form == 1 ? 9 + (int)(rng.f() * 4.f) : 7 + (int)(rng.f() * 4.f);
                         const int tiers = t_leafy ? tiersFull : 5 + (tiersFull - 7) / 2;
                         const f32 lodW = t_leafy ? 1.f : 1.3f;
                         for (int t = 0; t < tiers; ++t) {
                             const f32 f = (f32)t / (f32)(tiers - 1);
-                            const f32 yT = y + H * (crown0 + (0.94f - crown0) * f) + (rng.f() - 0.5f) * 0.4f;
+                            const f32 yT = y + H * (crown0 + (0.92f - crown0) * f) + (rng.f() - 0.5f) * 0.3f * sc;
                             // Lagen unten breit, oben schmal; nicht jede Lage gleich groß
-                            const f32 Rt = R * (1.05f - 0.85f * f) * (0.8f + 0.4f * rng.f()), ht = Rt * 0.30f;
-                            const glm::vec3 gc = green * (0.80f + 0.45f * f);
-                            const int nfFull = 4 + (int)(rng.f() * 3.f) + (int)(Rt * 1.2f);
-                            const int nf = t_leafy ? nfFull : std::max(3, (nfFull * 3) / 5);
+                            const f32 Rt = R * (1.05f - 0.88f * f) * (0.8f + 0.4f * rng.f()), ht = Rt * 0.42f;
+                            const glm::vec3 gc = green * (0.78f + 0.42f * f);
+                            const int nfFull = (form == 1 ? 4 : 5) + (int)(rng.f() * 3.f);
+                            const int nf = t_leafy ? nfFull : std::max(3, (nfFull * 3) / 5 + 2);
                             const f32 a0 = rng.f() * 6.2831f;
                             for (int k = 0; k < nf; ++k) {
-                                if (rng.f() < 0.18f) continue;   // Lücken: Zweige fehlen hier und da
+                                if (rng.f() < 0.15f) continue;   // Lücken: Zweige fehlen hier und da
                                 const f32 a = a0 + 6.2831f * ((f32)k + 0.45f * (rng.f() - 0.5f)) / (f32)nf;
-                                const glm::vec3 dir(std::cos(a), (rng.f() - 0.3f) * 0.15f, std::sin(a));
-                                const f32 len = Rt * (0.7f + 0.5f * rng.f());
-                                frond(m, glm::vec3(x, yT, z) + glm::normalize(dir) * trR * 0.5f, glm::normalize(dir), len,
-                                      ht * (0.5f + 0.5f * rng.f()), len * (0.55f + 0.15f * rng.f()) * lodW,
+                                const glm::vec3 dir = glm::normalize(glm::vec3(std::cos(a), 0.12f + 0.1f * rng.f(), std::sin(a)));
+                                const f32 len = Rt * (0.75f + 0.45f * rng.f());
+                                const f32 droop = ht * (0.6f + 0.6f * rng.f());
+                                const glm::vec3 root = glm::vec3(x, yT, z) + dir * trR * 0.5f;
+                                if (!t_leafy) {   // mittlere Entfernung: billige Zweigfläche
+                                    frond(m, root, dir, len, droop, len * (0.55f + 0.15f * rng.f()) * lodW,
+                                          gc * (0.9f + 0.2f * rng.f()), 0.3f + 0.6f * f, rng);
+                                    continue;
+                                }
+                                // nah: dichte, hängende Zweigfläche, darauf fransige Nadelbüschel
+                                frond(m, root, dir, len, droop, len * (0.55f + 0.15f * rng.f()),
                                       gc * (0.9f + 0.2f * rng.f()), 0.3f + 0.6f * f, rng);
+                                t_leafCap = 8; t_leafSize = 0.5f; t_leafNarrow = 0.3f;   // feine Nadeln
+                                const int nt = 2 + (int)(len / (R * 0.4f));
+                                for (int j = 1; j <= nt; ++j) {
+                                    const f32 u = (f32)j / (f32)nt;
+                                    const glm::vec3 pp = root + dir * len * u - glm::vec3(0.f, droop * u * u, 0.f);
+                                    const f32 rs = Rt * (0.22f - 0.08f * u) * (0.85f + 0.3f * rng.f());
+                                    blob(m, pp + glm::vec3(0.f, rs * 0.15f, 0.f), glm::vec3(rs, rs * 0.35f, rs), gc * (0.95f + 0.25f * rng.f()), rng, true, PLeaf, 0.3f + 0.6f * f);
+                                }
+                                t_leafCap = 0; t_leafSize = 1.f; t_leafNarrow = 1.f;
                             }
                         }
                         // Spitze
-                        cone(m, { x, y + H * 0.93f, z }, R * 0.14f, H * 0.12f, green * 1.2f, rng, 7, 0.9f);
+                        cone(m, { x, y + H * 0.92f, z }, R * 0.12f, H * 0.12f, green * 1.15f, rng, 7, 0.9f);
                     }
+                    coneR = R;   // ganz nah: ein paar Zapfen am Boden (nach dem Vergrößern gesetzt)
                     ch.trunks.push_back({ x, z, 0.25f * sc + 0.1f });
                 } else if (sp.savanna) {
                     // Schirmbaum (Savanne): krummer Stamm, flache breite Krone
@@ -823,6 +871,20 @@ TreeField::Chunk TreeField::build(i32 cx, i32 cz, bool far, bool leafy, WorldDat
                     v.x = x + (v.x - x) * kTreeScale; v.y = y + (v.y - y) * kTreeScale; v.z = z + (v.z - z) * kTreeScale;
                 }
                 for (size_t i = tStart; i < ch.trunks.size(); ++i) ch.trunks[i].r *= kTreeScale;
+                if (!far && t_leafy && coneR > 0.f) {   // Zapfen unter Nadelbäumen
+                    const int nc = 4 + (int)(rng.f() * 7.f);
+                    for (int k = 0; k < nc; ++k) {
+                        const f32 a = rng.f() * 6.2831f, d = coneR * kTreeScale * (0.15f + 0.85f * rng.f() * rng.f());
+                        const f32 cx2 = x + std::cos(a) * d, cz2 = z + std::sin(a) * d;
+                        const f32 cy2 = detailedHeight(world, o, cx2, cz2, 1.f, nullptr);
+                        if (waterY != kNoWater && cy2 < waterY + 0.05f) continue;
+                        m.base = { cx2, cy2, cz2 };
+                        const f32 cl = 0.09f + 0.06f * rng.f();
+                        const glm::vec3 ax = glm::normalize(glm::vec3(std::cos(a * 3.f), 0.15f, std::sin(a * 3.f)));
+                        tube(m, glm::vec3(cx2, cy2 + cl * 0.45f, cz2) - ax * cl, glm::vec3(cx2, cy2 + cl * 0.45f, cz2) + ax * cl,
+                             cl * 0.55f, cl * 0.25f, 5, 1, { 0, 0, 0 }, glm::vec3(0.45f, 0.30f, 0.18f) * (0.85f + 0.3f * rng.f()), PTrunk, 0.f, 0.f);
+                    }
+                }
                 // ganz nah: unter Laubbäumen liegen hier und da einzelne Blätter am Boden
                 // (auch auf Pfaden), dichter am Stamm, lockerer zum Kronenrand
                 if (!far && t_leafy && fallCol.x >= 0.f) {
