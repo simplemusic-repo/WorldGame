@@ -113,9 +113,15 @@ void main()
 
     float ndl   = mix(dot(normalize(v_normal), L), dot(n, L), 0.35);   // Relief nur sanft (keine dunklen Körner)
     float sh    = wg_shadow(p);
-    float toon  = smoothstep(0.0, 0.3, ndl);
+    bool  crown = part > 0.5 && !(part > 1.5 && part < 2.5) && !(part > 3.5 && part < 4.5);
+    // Kronen (BotW): klare Licht/Schatten-Kante auf der weichen Kronenkugel, im Licht
+    // ein sanfter Verlauf; Rinde etwas weicher
+    float toon  = crown ? smoothstep(-0.05, 0.10, ndl) : smoothstep(0.0, 0.3, ndl);
     float soft  = smoothstep(-0.4, 0.8, ndl);
-    vec3  lit   = wg_shade(col, mix(toon, soft, 0.45) * sh, n.y, u_lightColor);
+    // BotW-Toon: Kronen mit scharfer Kante auf der weichen Kronenkugel, Rinde etwas weicher;
+    // heller Saum an der Silhouette
+    vec3  nT    = normalize(mix(normalize(v_normal), n, 0.35));
+    vec3  lit   = wg_toon(col, nT, V, L, sh, u_lightColor, crown ? 0.10 : 0.22, crown ? 0.7 : 0.4);
     lit = wg_wash(lit, 0.9);
     lit = wg_aerial(lit, dist, u_fogColor.rgb);
 

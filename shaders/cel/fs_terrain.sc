@@ -443,6 +443,14 @@ void main()
     // Hügel plastisch: auch auf der Sonnenseite je nach Neigung heller/dunkler
     // (sonst ist jeder Hang, der irgendwie zur Sonne zeigt, gleich hell → flach)
     lf *= 0.66 + 0.46 * smoothstep(0.05, 0.95, ndl);
+    // Kronenschatten im Wald (wie im Vorbild: Boden unter Bäumen tief schattig mit
+    // Sonnenflecken). Nah werfen die Bäume echte Schatten, dort nur ergänzend.
+    {
+        float canopy = smoothstep(0.25, 0.75, v_flow.x) * (1.0 - snowA);
+        float dap    = smoothstep(0.55, 0.75, wg_noise(q * 0.21 + vec2(5.0, 1.0)) * 0.7 + wg_noise(q * 0.07 - vec2(3.0, 8.0)) * 0.5);
+        float nearSh = smoothstep(25.0, 70.0, dist);
+        lf *= 1.0 - canopy * (1.0 - dap) * mix(0.35, 0.62, nearSh);
+    }
     lf = max(lf, snowA * 0.5);   // Schnee im Schatten bleibt hell (zartes Blau, nie grau)
     vec3  lit   = wg_shade(col, lf, n.y, u_lightColor);
     // Glanz nach Rauheit: nasser Fels und Schnee glänzen, Erde/Gras bleiben stumpf

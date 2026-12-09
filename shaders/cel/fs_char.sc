@@ -7,6 +7,7 @@ $input v_normal, v_color0, v_worldPos
 // ─────────────────────────────────────────────────────────────
 
 #include <bgfx_shader.sh>
+#include "wg_common.sh"
 
 uniform vec4 u_lightDir;
 uniform vec4 u_lightColor;
@@ -19,14 +20,9 @@ void main()
     vec3  L   = normalize(-u_lightDir.xyz);
     vec3  col = v_color0.rgb;
 
-    float ndl  = dot(n, L);
-    float band = ndl > 0.45 ? 1.0 : (ndl > 0.05 ? 0.78 : 0.58);
-    vec3  lit  = col * (u_lightColor.rgb * band + vec3_splat(u_lightColor.a) * 0.35);
-
-    // Randlicht auf der beleuchteten Seite
+    // BotW-Toon: scharfe Kante, kühle Schattenfarbe, heller Saum
+    vec3  lit  = wg_toonS(col, n, V, L, 1.0, u_lightColor, 0.06, 0.9, 0.62);
     float ndv = dot(n, V);
-    float rim = smoothstep(0.62, 0.72, 1.0 - max(ndv, 0.0)) * step(0.0, ndl);
-    lit += rim * 0.22 * u_lightColor.rgb;
 
     // Kontur an der Silhouette
     float edge = 1.0 - smoothstep(0.12, 0.2, abs(ndv));

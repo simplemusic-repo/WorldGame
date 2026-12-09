@@ -207,14 +207,24 @@ GrassField::Chunk GrassField::build(i32 cx, i32 cz, i32 lod, WorldData& world, c
         if (rng.f() > local) continue;
         if (waterY != kNoWater && y < waterY + 0.05f) continue;   // kein Gras unter Wasser
 
-        const glm::vec3 clumpCol = groundTint(x, z, baseCol);
+        glm::vec3 clumpCol = groundTint(x, z, baseCol);
+        // Farbflecken wie im Vorbild: hier sattes Grün, dort gelblich-trockene Halme
+        {
+            const f32 cN = gradientNoise(x / 14.0 + 77.0, z / 14.0 - 31.0) + 0.4f * gradientNoise(x / 4.5 - 3.0, z / 4.5 + 8.0);
+            const f32 dryP = sstep(0.25f, 0.6f, cN), lushP = sstep(0.25f, 0.6f, -cN);
+            clumpCol = glm::mix(clumpCol, clumpCol * glm::vec3(1.25f, 1.08f, 0.62f), dryP * 0.7f);
+            clumpCol = glm::mix(clumpCol, clumpCol * glm::vec3(0.78f, 0.96f, 0.86f), lushP * 0.6f);
+        }
         // Höhe wechselt ständig: Felder von kurzem und hohem Gras, dazu je Büschel Zufall
         const f32 hN = gradientNoise(x / 17.0 + 57.0, z / 17.0 - 23.0) * 0.9f + gradientNoise(x / 5.5 - 9.0, z / 5.5 + 66.0) * 0.45f;
         const f32 hVar = std::clamp(1.0f + hN * 0.95f, 0.4f, 1.75f);
-        const f32 clumpH = st.height * (0.55f + 0.9f * rng.f()) * (0.75f + 0.5f * clump) * (1.f + 0.35f * lush) * hVar;
+        // kurze Rasenflächen und hohe Büschel wechseln sich ab (nicht überall gleich hoch)
+        const f32 tallN = gradientNoise(x / 11.0 - 41.0, z / 11.0 + 17.0) * 0.8f + gradientNoise(x / 3.5 + 9.0, z / 3.5 - 2.0) * 0.35f;
+        const f32 lawn = 0.42f + 0.95f * sstep(-0.05f, 0.45f, tallN);
+        const f32 clumpH = st.height * (0.55f + 0.9f * rng.f()) * (0.75f + 0.5f * clump) * (1.f + 0.35f * lush) * hVar * lawn;
 
         for (i32 b = 0; b < bladesPerClump; ++b) {
-            const f32 bx = x + (rng.f() - 0.5f) * 0.12f, bz = z + (rng.f() - 0.5f) * 0.12f;
+            const f32 bx = x + (rng.f() - 0.5f) * 0.22f, bz = z + (rng.f() - 0.5f) * 0.22f;   // Büschel etwas auffächern
             const f32 seed = thin;   // Shader blendet nach diesem Wert stufenlos aus
             const f32 h    = clumpH * (0.7f + 0.6f * rng.f());
             const f32 w    = (0.012f + 0.008f * rng.f()) * (lod == 2 ? 1.8f : 1.f);   // schmal

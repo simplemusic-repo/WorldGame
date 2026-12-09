@@ -24,7 +24,7 @@ void main()
     // gleiche Palette wie der Boden (olivgrün statt neon): Fuß dunkel, Spitze hell
     {
         float L = dot(col, vec3(0.299, 0.587, 0.114));
-        col = mix(col, vec3(0.36, 0.50, 0.22) / 0.426 * min(L, 0.6), 0.65);
+        col = mix(col, vec3(0.36, 0.50, 0.22) / 0.426 * min(L, 0.6), 0.4);   // Farbflecken bleiben sichtbar
     }
     col *= mix(0.62, 1.10, smoothstep(0.0, 0.8, tip));
     col  = mix(col, vec3(0.70, 0.74, 0.40), tip * tip * 0.40);

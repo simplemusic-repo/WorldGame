@@ -127,7 +127,7 @@ void blob(Mesh& m, glm::vec3 c, glm::vec3 r, const glm::vec3& col, Rng& rng, boo
             ico[lvl] = p; icoI[lvl] = f;
         }
     }
-    const int lvl = fine ? (t_leafy ? 2 : 1) : 0;   // Nah-Stufe ohne Einzelblätter: mittelfeine Ballen genügen
+    const int lvl = fine ? (t_leafy ? 2 : 1) : 1;   // auch fern runde Kronen (keine eckigen Zwanzigflächner)
     const u32 b0 = (u32)m.v.size();
     const bool leavesOnly = fine && t_leafy && (part == PLeaf || part == PBush);   // nah: kein Ballen, nur Blätter
     const f32 ph = rng.f() * 6.f, ph2 = rng.f() * 6.f;
@@ -452,6 +452,31 @@ void TreeField::release() {
     m_near.clear(); m_far.clear();
 }
 
+// Krone wie eine einzige weiche Kugel beleuchten (wie in BotW): die Normalen aller
+// Blätter/Büschel zeigen von der Kronenmitte weg → eine große helle Sonnenseite und
+// eine große kühle Schattenseite statt vieler eckiger Facetten
+void spherizeCrown(Mesh& m, size_t vStart) {
+    glm::vec3 mn(1e9f), mx(-1e9f);
+    int nl = 0;
+    auto isCrown = [](u32 abgr) { const u32 pt = (abgr >> 24) & 15u; return pt == PLeaf || pt == PLeafCard || pt == PBush; };
+    for (size_t i = vStart; i < m.v.size(); ++i)
+        if (isCrown(m.v[i].abgr)) { const glm::vec3 q(m.v[i].x, m.v[i].y, m.v[i].z); mn = glm::min(mn, q); mx = glm::max(mx, q); ++nl; }
+    if (nl < 4) return;
+    const glm::vec3 ext = glm::max((mx - mn) * 0.5f, glm::vec3(0.3f));
+    glm::vec3 c = (mn + mx) * 0.5f;
+    c.y -= ext.y * 0.2f;   // Mitte etwas tiefer: die Oberseite zeigt mehr zum Himmel
+    for (size_t i = vStart; i < m.v.size(); ++i) {
+        RockVertex& v = m.v[i];
+        if (!isCrown(v.abgr)) continue;
+        const glm::vec3 q = (glm::vec3(v.x, v.y, v.z) - c) / ext;
+        const glm::vec3 nS = glm::normalize(q + glm::vec3(0.f, 0.15f, 0.f) + glm::vec3(1e-4f));
+        const glm::vec3 n0(v.nx, v.ny, v.nz);
+        const f32 k = ((v.abgr >> 24) & 15u) == PLeafCard ? 0.85f : 0.75f;
+        const glm::vec3 nn = glm::normalize(glm::mix(n0, nS, k));
+        v.nx = nn.x; v.ny = nn.y; v.nz = nn.z;
+    }
+}
+
 TreeField::Chunk TreeField::build(i32 cx, i32 cz, bool far, bool leafy, WorldData& world, const WorldOrigin& o) const {
     Chunk ch;
     ch.leafy = leafy && !far;
@@ -533,6 +558,7 @@ TreeField::Chunk TreeField::build(i32 cx, i32 cz, bool far, bool leafy, WorldDat
                         blob(m, { x + std::cos(a) * d, y + 0.35f + rng.f() * 0.2f, z + std::sin(a) * d },
                              glm::vec3(0.55f, 0.45f, 0.55f) * (0.7f + 0.6f * rng.f()), col, rng, true, PBush, 0.5f, 0.32f);
                     }
+                    spherizeCrown(m, vStart);
                     continue;
                 }
                 if (!far && !sp.savanna && cover > 0.25f && rng.f() < 0.035f) {
@@ -642,7 +668,7 @@ TreeField::Chunk TreeField::build(i32 cx, i32 cz, bool far, bool leafy, WorldDat
                     // Äste gabeln sich oben am Stamm, jedes Büschel sitzt auf einem Ast,
                     // in leicht verschiedener Höhe; dazwischen Lücken, durch die Himmel scheint
                     const glm::vec3 fork(x + lean.x, y + H, z + lean.z);
-                    const int nP = far ? 4 : 5 + (int)(rng.f() * 3.f);
+                    const int nP = far ? 3 : 5 + (int)(rng.f() * 3.f);
                     const f32 spread = (2.6f + 1.2f * rng.f()) * sc, rot0 = rng.f() * 6.2831f;
                     for (int k = 0; k < nP; ++k) {
                         const bool mid = k == 0;
@@ -704,7 +730,8 @@ TreeField::Chunk TreeField::build(i32 cx, i32 cz, bool far, bool leafy, WorldDat
                     const f32 fk = rng.f();
                     const bool dead = !sp.tropical && fk < 0.03f;
                     const bool sparse = !dead && fk < 0.12f;
-                    const f32 cr = (thin || birch ? 2.2f : 3.6f) * sc * (sp.tropical ? 1.2f : 1.f);
+                    // breite, schwere Kronen wie im Vorbild (Laubbäume oft breiter als hoch)
+                    const f32 cr = (thin || birch ? 2.4f : 4.2f) * sc * (sp.tropical ? 1.2f : 1.f);
                     const glm::vec3 barkC = birch ? glm::vec3(0.8f, 0.78f, 0.72f) : glm::vec3(0.36f, 0.33f, 0.29f);
                     if (dead || sparse) {
                         std::vector<glm::vec3> tips;
@@ -724,8 +751,8 @@ TreeField::Chunk TreeField::build(i32 cx, i32 cz, bool far, bool leafy, WorldDat
                     } else {
                         const int nb = far ? 2 : (thin || birch ? 4 : 6) + (int)(rng.f() * 2.f);
                         for (int k = 0; k < nb; ++k) {
-                            const f32 a = rng.f() * 6.28f, d = (k == 0 ? 0.f : 0.55f + 0.35f * rng.f()) * cr;
-                            const f32 up = (k == 0 ? 0.5f : (rng.f() - 0.35f)) * cr;
+                            const f32 a = rng.f() * 6.28f, d = (k == 0 ? 0.f : 0.6f + 0.4f * rng.f()) * cr;
+                            const f32 up = (k == 0 ? 0.45f : (rng.f() - 0.45f) * 0.7f) * cr;   // flache Kuppel
                             const f32 rs = (k == 0 ? 1.f : 0.65f + 0.3f * rng.f()) * cr * (far ? 1.25f : 1.f);
                             blob(m, top + glm::vec3(std::cos(a) * d, up + cr * 0.4f, std::sin(a) * d),
                                  glm::vec3(rs, rs * (thin || birch ? 1.15f : 0.85f), rs), leaf * (0.9f + 0.2f * rng.f()), rng, !far,
@@ -735,6 +762,7 @@ TreeField::Chunk TreeField::build(i32 cx, i32 cz, bool far, bool leafy, WorldDat
                     ch.trunks.push_back({ x, z, tr + 0.1f });
                 }
                 }   // keine Palme
+                spherizeCrown(m, vStart);
                 // große Bäume: ganzes Modell um den Fußpunkt vergrößern (Blätter wachsen mit)
                 for (size_t i = vStart; i < m.v.size(); ++i) {
                     RockVertex& v = m.v[i];

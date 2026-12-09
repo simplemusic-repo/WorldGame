@@ -113,11 +113,9 @@ void main()
     // Licht: weich, mit Himmelsaufhellung von oben
     float ndl   = mix(dot(normalize(v_normal), L), dot(n, L), 0.35);   // Relief nur sanft (keine dunklen Körner)
     float sh    = wg_shadow(p);
-    float toon  = smoothstep(0.0, 0.25, ndl);
-    vec3  lit   = wg_shade(col, mix(toon, smoothstep(-0.25, 0.55, ndl), 0.4) * sh, n.y, u_lightColor);
-    // zarter heller Saum am Rand (BotW)
-    float ndv = max(dot(n, V), 0.0);
-    lit += smoothstep(0.7, 0.92, 1.0 - ndv) * step(0.0, ndl) * 0.08;
+    // BotW-Toon: klare Kante auf den Facetten, kühle Schattenfarbe, heller Saum
+    vec3  nT    = normalize(mix(normalize(v_normal), n, 0.35));
+    vec3  lit   = wg_toon(col, nT, V, L, sh, u_lightColor, 0.12, 0.5);
 
     // weiche dunkle Kontur an der Silhouette (Comic)
     lit = wg_wash(lit, 1.2);   // weich und leicht verwaschen wie in BotW

@@ -28,13 +28,8 @@ void main()
     float sh    = wg_shadow(v_worldPos);
     // Comic: zwei Töne mit weichem Übergang
     // Figur (BotW): zwei Töne mit harter, aber leicht weicher Grenze; Schatten kühl gefärbt
-    float toon  = smoothstep(0.02, 0.10, ndl) * mix(0.35, 1.0, sh);
-    vec3  lit   = wg_shade(col, toon, n.y, u_lightColor);
-
-    // breites Randlicht trennt die Figur vom Hintergrund (auf der Schattenseite dezent)
-    float ndv = max(dot(n, V), 0.0);
-    float rim = smoothstep(0.45, 0.85, 1.0 - ndv);
-    lit += rim * mix(0.06, 0.22, smoothstep(-0.2, 0.3, ndl)) * (u_lightColor.rgb + vec3_splat(u_lightColor.a) * 0.3);
+    // BotW-Toon: scharfe Kante, kühle Schattenfarbe, heller Saum an der Silhouette
+    vec3  lit   = wg_toonS(col, n, V, L, mix(0.35, 1.0, sh), u_lightColor, 0.06, 0.9, 0.62);
     lit = wg_wash(lit, 1.25);
     gl_FragColor = vec4(clamp(lit, 0.0, 1.0), 1.0);
 }

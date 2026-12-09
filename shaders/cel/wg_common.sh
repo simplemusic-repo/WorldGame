@@ -61,6 +61,30 @@ vec3 wg_shade(vec3 col, float f, float ny, vec4 lc)
     return col * mix(dark, bright, f);
 }
 
+// ── BotW-Toon (Prinzip des freien Godot-BotW-Shaders von NekotoArts, CC0) ──
+// scharfe Kante zwischen Licht und Schatten, Schatten mit eigener kühler Farbe
+// (nicht nur dunkler), im Licht ein leichter Verlauf, dazu ein heller Saum an der
+// Silhouette, der auf der Lichtseite leuchtet.
+// edge = Breite der Licht/Schatten-Kante (klein = scharf), rimAmt = Stärke des Saums
+// shadowLvl: wie viel Sonnenlicht im Schatten bleibt (Figuren heller, damit sie lesbar bleiben)
+vec3 wg_toonS(vec3 albedo, vec3 n, vec3 V, vec3 L, float sh, vec4 lc, float edge, float rimAmt, float shadowLvl)
+{
+    float ndl  = dot(n, L);
+    float lit  = smoothstep(0.0, edge, ndl) * sh;
+    vec3  sky  = vec3_splat(lc.a) * mix(vec3(0.26, 0.28, 0.24), vec3(0.38, 0.41, 0.46), n.y * 0.5 + 0.5);
+    vec3  shadowC = lc.rgb * shadowLvl * vec3(0.72, 0.84, 1.12) + sky * vec3(0.76, 0.90, 1.14);
+    vec3  lightC  = lc.rgb * (0.96 + 0.18 * smoothstep(0.15, 1.0, ndl)) + sky;
+    vec3  c = albedo * mix(shadowC, lightC, lit);
+    float fres = 1.0 - clamp(dot(n, V), 0.0, 1.0);
+    float rim  = smoothstep(0.68, 0.80, fres) * rimAmt;
+    c += albedo * lc.rgb * rim * (0.2 + 0.8 * lit);
+    return c;
+}
+vec3 wg_toon(vec3 albedo, vec3 n, vec3 V, vec3 L, float sh, vec4 lc, float edge, float rimAmt)
+{
+    return wg_toonS(albedo, n, V, L, sh, lc, edge, rimAmt, 0.36);
+}
+
 // Luftperspektive: mit der Entfernung heller und bläulicher (vor dem Dunst)
 vec3 wg_aerial(vec3 c, float dist, vec3 fogC)
 {
