@@ -83,18 +83,19 @@ struct Gen {
         (void)wf;
         Pond pd;
         if (S <= 2 && pondAt(*W, o, x, z, &pd)) wl = std::max(wl, pd.waterY);
-        // Wasser genau bis zum (auf Blöcke gerundeten) Spiegel: das Ufer liegt an einer Blockstufe
+        // Wasser füllt alle Blöcke bis zur Stufe des Spiegels; die Fläche liegt 10 % unter der Oberkante
+        // des Uferblocks (man kommt bequem heraus, das Ufer ist eine flache Kante statt einer Wand)
         if (wl != kNoWater) {
+            const i32 wt = (i32)std::floor(wl + 0.5f);          // Wasser in den Blöcken … wt-1, wt
+            const f32 surf = (f32)wt + 0.9f;                     // Wasseroberfläche (m)
             if (S == 1) {
-                const i32 wt = (i32)std::floor(wl + 0.5f);
-                // Boden genau auf Höhe des Spiegels: eine Stufe tiefer und fluten → das Wasser reicht
-                // bis an die Wand der nächsten Stufe (statt einen Block davor zu enden)
-                if (wt == c.top + 1) c.top -= 1;
-                if (wt > c.top + 1) { c.wtop = wt; c.wlv = (f32)wt; }
-            } else if (wl > (f32)(c.top + 1) * (f32)S + 0.05f * (f32)S) {
-                // grobe Stufe: nicht auf Blockgröße runden (sonst schwebt das Wasser bis zu S/2 zu hoch)
-                c.wtop = (i32)std::floor(wl / (f32)S) + 1;
-                c.wlv = wl;
+                if (wt > c.top) { c.wtop = wt + 1; c.wlv = surf; }
+            } else if (h < (f32)wt) {
+                // grobe Stufe: gleiche Uferlinie wie fein (Boden unter der Stufe = unter Wasser), Grund unter
+                // die Fläche drücken und die Fläche auf denselben Spiegel legen – nichts ragt fern heraus
+                c.top = std::min(c.top, (i32)std::floor(surf / (f32)S) - 1);
+                c.wtop = (i32)std::floor(surf / (f32)S) + 1;
+                c.wlv = surf;
             }
         }
 
@@ -1041,8 +1042,7 @@ VoxelWorld::Built VoxelWorld::build(const Job& job) const {
                             return cc.wtop > cc.top + 1 ? std::max(cc.wlv - (f32)(cc.top + 1) * fS, 0.05f) : 0.f;
                         };
                         const u32 i0 = (u32)out.wv.size();
-                        const f32 wy = fS > 1.f ? std::min(col.wlv, (f32)(y + 1) * fS) - 0.12f
-                                                : (f32)(y + 1) * fS - 0.12f * fS;
+                        const f32 wy = col.wlv;   // Spiegel (fein: 10 % unter der Blockoberkante)
                         for (i32 k = 0; k < 4; ++k) {
                             const i32 cx = (k == 1 || k == 2) ? 1 : 0, cz = (k >= 2) ? 1 : 0;
                             // Tiefe an der Ecke: Mittel der Wassersäulen; grenzt Land an, schmaler Uferschaum
@@ -1065,7 +1065,11 @@ VoxelWorld::Built VoxelWorld::build(const Job& job) const {
                 }
                 for (i32 f = 0; f < 6; ++f) {
                     const glm::ivec3 n = glm::ivec3(lx, y, lz) + kDir[f];
-                    if (solid(n.x, n.y, n.z)) {
+                    // Laub ist an den Rändern durchbrochen: Flächen dahinter (Boden, Nachbarblöcke) zeichnen,
+                    // nur Laub an Laub verdeckt sich gegenseitig
+                    const u8 nb = V.get(n.x, n.y, n.z);
+                    const bool behindLeaf = L <= 1 && isLeaf(nb) && !isLeaf(b);
+                    if (solid(n.x, n.y, n.z) && !behindLeaf) {
                         // Schürze am Rand: verdeckt Lücken zu gröberen/feineren Nachbarstücken
                         const bool border = (f == 0 && lx == C - 1) || (f == 1 && lx == 0) || (f == 4 && lz == C - 1) || (f == 5 && lz == 0);
                         if (border) {

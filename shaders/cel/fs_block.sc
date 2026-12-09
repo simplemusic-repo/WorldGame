@@ -74,7 +74,13 @@ void main()
         // Laub aus einzelnen gemalten Blättern (Alpha = Blatt), dunkle Lücken dazwischen;
         // an freien Kanten franst es blattförmig aus (keine harten Würfel)
         float needle = step(23.5, layer);
-        vec4  lt = texture2DArray(s_blocks, vec3(tuv * 1.4, layer));
+        // Wind: die Blätter verschieben sich in der Fläche (Block für Block etwas anders), die Würfelkanten bleiben stehen
+        vec3  bc = floor(p / S - n * 0.5);
+        float ph = dot(bc.xz, vec2(0.37, 0.29)) * S + bc.y * 0.21 * S;
+        float tt = u_cloudSh.z;
+        vec2  sway = vec2(sin(tt * 1.7 + ph), cos(tt * 1.3 + ph * 1.3)) * mix(0.035, 0.02, needle)
+                   + vec2(sin(tt * 3.1 + ph * 2.0 + tuv.y * 6.0), 0.0) * 0.008;
+        vec4  lt = texture2DArray(s_blocks, vec3(tuv * 1.4 + sway, layer));
         col = mix(lt.rgb * 0.42, lt.rgb, lt.a) * tint;
         float e  = mod(floor(v_flow.x + 0.5), 16.0);
         vec4  eb4 = vec4(bitOf(e, 1.0), bitOf(e, 2.0), bitOf(e, 4.0), bitOf(e, 8.0));

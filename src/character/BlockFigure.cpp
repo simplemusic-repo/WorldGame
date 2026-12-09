@@ -145,13 +145,13 @@ void BlockFigure::update(f32 dt, f32 fwd, f32 side, f32 runSpeed, bool airborne,
 
 glm::mat4 BlockFigure::partMatrix(int p) const {
     const f32 s = std::sin(m_phase), amp = std::min(m_amp, 1.f) * (0.75f + 0.25f * m_run);
-    const f32 bob = std::abs(std::cos(m_phase)) * 0.035f * std::min(m_amp, 1.f) * (1.f - m_swim);
     const f32 breathe = std::sin(m_time * 1.8f) * 0.008f * (1.f - std::min(m_amp, 1.f));
     const f32 lean = 0.16f * m_run + 0.95f * m_swim;
     const glm::vec3 hip(0.f, 11.f * kU, 0.f);
     // Oberkörper: wippt und neigt sich beim Rennen/Schwimmen um die Hüfte
-    const glm::mat4 upper = T(glm::vec3(0.f, bob, 0.f)) * T(hip) * Rx(lean) * T(-hip);
-    const glm::mat4 lower = T(glm::vec3(0.f, bob, 0.f));
+    // kein Wippen: die Figur bleibt beim Gehen auf derselben Höhe wie im Stehen
+    const glm::mat4 upper = T(hip) * Rx(lean) * T(-hip);
+    const glm::mat4 lower(1.f);
     const PartDef& d = kParts[p];
     const glm::vec3 pv = d.pivot * kU;
     const f32 swimT = m_time * 4.2f;

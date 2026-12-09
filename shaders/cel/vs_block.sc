@@ -10,8 +10,6 @@ $output v_normal, v_color0, v_info, v_worldPos, v_flow
 
 #include <bgfx_shader.sh>
 
-uniform vec4 u_time;
-
 void main()
 {
     vec4  t3   = floor(a_texcoord3 * 255.0 + 0.5);   // Bytes (normiert übertragen)
@@ -20,17 +18,7 @@ void main()
            : face < 2.5 ? vec3(0.0, 1.0, 0.0) : face < 3.5 ? vec3(0.0, -1.0, 0.0)
            : face < 4.5 ? vec3(0.0, 0.0, 1.0) : vec3(0.0, 0.0, -1.0);
     vec3 pos = a_position;
-    // Laub und Nadeln wiegen sanft im Wind (gleiche Bewegung für gemeinsame Ecken → keine Spalten)
-    float lf = mod(floor(t3.z / 2.0), 2.0);
-    if (lf > 0.5)
-    {
-        float needle = step(23.5, t3.x);   // Nadelebene (LNeedles) bewegt sich weniger
-        float k  = mix(1.0, 0.55, needle);
-        float ph = dot(pos.xz, vec2(0.37, 0.29)) + pos.y * 0.21;
-        float tt = u_time.x;
-        pos += (vec3(sin(tt * 1.7 + ph), 0.0, cos(tt * 1.3 + ph * 1.3)) * 0.05
-              + vec3(0.0, sin(tt * 2.3 + ph * 2.0) * 0.02, 0.0)) * k;
-    }
+    // (Laub wiegt im Fragment-Shader: nur die Blätter in der Fläche bewegen sich, Kanten bleiben fest)
     v_worldPos  = pos;
     v_normal    = n;
     v_color0    = a_color0;

@@ -125,7 +125,7 @@ int main(int /*argc*/, char** /*argv*/) {
             "......OOBBBBBO..",
             "........OOOOO...",
         };
-        constexpr int W = 16, H = 17, S = 8, T = 44;   // Kunstpixel, Unterteilung, Zielbreite
+        constexpr int W = 16, H = 17, S = 8, T = 33;   // Kunstpixel, Unterteilung, Zielbreite
         auto cell = [&](int x, int y) -> char {
             if (x < 0 || y < 0 || x >= W * S || y >= H * S) return '.';
             const char* r = kHand[y / S];
@@ -821,7 +821,7 @@ int main(int /*argc*/, char** /*argv*/) {
                 f32 uw[4] = { 0.f, 0.f, 0.f, 0.f };
                 if (voxels.blockAt(ix, iy, iz) == wg::BWater) {
                     while (iy < (i32)std::floor(c.y) + 400 && voxels.blockAt(ix, iy + 1, iz) == wg::BWater) ++iy;
-                    const f32 surf = (f32)(iy + 1) - 0.12f;
+                    const f32 surf = (f32)(iy + 1) - 0.10f;
                     uw[0] = 1.f; uw[1] = std::max(surf - c.y, 0.f); uw[2] = surf;
                 }
                 bgfx::setUniform(u_uw, uw);

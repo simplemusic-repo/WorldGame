@@ -93,7 +93,7 @@ void main()
     float c0   = floor(t * 0.2);
     float c1   = floor(t * 0.2 + 0.5);
     float wb   = abs(2.0 * ph0 - 1.0);           // Gewicht Phase 1
-    float riv  = 1.0 - seaW;                     // Meer: keine Phasen (nichts springt)
+    float riv  = (1.0 - seaW) * step(0.02, fsp); // nur fließendes Wasser hat Phasen; Seen und Meer treiben frei (nichts springt)
     vec2  r0   = vec2(hash12(vec2(c0, 3.7)), hash12(vec2(c0, 9.1))) * 400.0 * riv;
     vec2  r1   = vec2(hash12(vec2(c1, 5.3)), hash12(vec2(c1, 1.9))) * 400.0 * riv;
     vec2  o0   = -flow * ph0 * 5.0 + r0;
