@@ -165,10 +165,10 @@ void main()
         if (forF > 0.005)
         {
             float nd   = v_flow.y;
-            vec3  ft   = tq > 0.5 ? wg_forestTex(q, 1.6) : vec3(0.30, 0.23, 0.17);
+            vec3  ft   = tq > 0.5 ? wg_forestTex(q, 2.4) : vec3(0.30, 0.23, 0.17);
             vec3  favg = vec3(0.30, 0.23, 0.17);
             // verwaschen und etwas heller (gemalt statt Foto)
-            ft = mix(ft, favg, 0.42) * 1.25;
+            ft = mix(ft, favg, 0.65) * 1.22;   // dezent: wenig Kontrast
             vec3  needleC = ft * vec3(1.02, 1.0, 0.92);
             vec3  leafC   = ft * vec3(1.18, 0.98, 0.72);          // Laub: wärmer
             vec3  litter  = mix(leafC, needleC, nd);
@@ -203,10 +203,10 @@ void main()
             col = mix(col, floorC, edge * 0.92);
             // Zweige und Nadeln heben sich ab, Steine ragen heraus
             // Relief aus einer weicheren Stufe der Textur (kein Flimmern)
-            float fl = tq > 0.5 ? dot(wg_forestTex(q, 2.4), vec3(0.333)) : 0.25;
+            float fl = tq > 0.5 ? dot(wg_forestTex(q, 3.0), vec3(0.333)) : 0.25;
             fl *= (1.0 - mossZ * 0.6) * (1.0 - fg * 0.5);
-            hb  = mix(hb, fl * 1.6 + stn * dot(slbC, vec3(0.333)) * 0.8, edge);
-            bumpK = max(bumpK, 1.0 + 1.3 * edge);
+            hb  = mix(hb, fl * 0.8 + stn * dot(slbC, vec3(0.333)) * 0.8, edge);
+            bumpK = max(bumpK, 1.0 + 0.5 * edge);
         }
     }
 
@@ -327,8 +327,17 @@ void main()
         col *= 1.0 - 0.22 * wet;
         // Schnee, rutscht an Steilwänden ab, Rand ausgefranst
         float s = smoothstep(snow - 80.0, snow + 80.0, h + wob2 * 150.0) * (1.0 - smoothstep(0.50, 0.70, slope + wob2 * 0.1));
-        col = mix(col, vec3(0.78, 0.82, 0.89) * (0.93 + 0.10 * mid), s);   // nicht überstrahlt
-        hb  = mix(hb, mid * 0.5, s);   // Schnee: nur sanfte Wellen
+        // Schnee ist nicht nur weiß: sanfte Verwehungen, kühles Blau in den Mulden,
+        // leicht körnig, ganz selten ein Glitzern – alles dezent
+        float sd   = wg_fbm(q * 0.045 + vec2(5.0, 1.0)) * 0.55 + wg_fbm(q * 0.16 + vec2(2.0, 9.0)) * 0.35
+                   + wg_noise(q * 1.7) * 0.10;
+        vec3  snowC = mix(vec3(0.70, 0.76, 0.87), vec3(0.86, 0.89, 0.93), smoothstep(0.30, 0.70, sd));
+        snowC *= 0.98 + 0.03 * wg_noise(q * 2.5) * nearW;                      // feines Korn
+        float glint = step(0.993, fract(sin(dot(floor(q * 5.0), vec2(12.9898, 78.233))) * 43758.5453))
+                    * (1.0 - smoothstep(8.0, 30.0, dist));
+        snowC += vec3(0.10, 0.10, 0.12) * glint;
+        col = mix(col, snowC, s);   // nicht überstrahlt
+        hb  = mix(hb, sd * 1.1, s); // Verwehungen als Relief
         snowA = s;   // nicht überstrahlt → Schatten bleiben sichtbar
     }
     // Ufer: nasser, dunklerer Sand knapp über dem Wasser, darunter Seegrund
@@ -342,7 +351,7 @@ void main()
     // kleine Buckel und Mulden (feiner als das Bodennetz), im Wald mehr
     hb += (wg_fbm(q * 0.42 + vec2(3.0, 7.0)) - 0.5) * (0.7 + 0.8 * v_flow.x) * (1.0 - snowA);
     // Relief aus den Texturen (nah stark, fern aus → kein Flimmern)
-    if (tq > 0.5) n = wg_bump(n, v_worldPos, hb, (0.28 * nearW + 0.10 * midW) * bumpK * (1.0 - snowA * 0.8) * min(tq * 0.5, 1.0));
+    if (tq > 0.5) n = wg_bump(n, v_worldPos, hb, (0.28 * nearW + 0.10 * midW) * bumpK * (1.0 - snowA * 0.35) * min(tq * 0.5, 1.0));
 
     // Licht: weich (umhüllend), dazu Himmelslicht von oben und Schatten
     vec3  L     = normalize(-u_lightDir.xyz);
