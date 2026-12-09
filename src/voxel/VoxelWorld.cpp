@@ -632,7 +632,9 @@ void VoxelWorld::refine(i32 L, i32 cx, i32 cz, const glm::vec3& f, f32 hMin, f32
     const f32 dx = std::max({ x0 - f.x, 0.f, f.x - (x0 + size) });
     const f32 dz = std::max({ z0 - f.z, 0.f, f.z - (z0 + size) });
     // echte Entfernung, auch in der Höhe: das Tal tief unter einem Berg ist weit weg (grob, schnell gebaut)
-    const f32 dy = hMin <= hMax ? std::max({ hMin - f.y, 0.f, f.y - hMax }) : 0.f;
+    // Höhe vorerst nicht berücksichtigen (Test: WG_LOD3D=1) – mit Höhe fehlten Teile des Geländes
+    static const bool lod3d = std::getenv("WG_LOD3D") != nullptr;
+    const f32 dy = (hMin <= hMax && lod3d) ? std::max({ hMin - f.y, 0.f, f.y - hMax }) : 0.f;
     const f32 d = std::sqrt(dx * dx + dz * dz + dy * dy);
     if (d > m_maxDist) return;
     // Teilungsabstand je Stufe: Ring jeder Stufe mindestens 1,5 Chunks breit
@@ -743,6 +745,12 @@ void VoxelWorld::rebuildDrawList() {
         }
     }
     m_tris = tris;
+    if (std::getenv("WG_LODDBG")) {   // Test
+        size_t ready = 0; for (u64 k : m_desired) { auto it = m_chunks.find(k); if (it != m_chunks.end() && it->second.ready) ++ready; }
+        int lv[9] = {}; for (u64 k : m_desired) ++lv[std::min((int)(k >> 58), 8)];
+        std::printf("LV %d %d %d %d %d %d %d %d %d\n", lv[0], lv[1], lv[2], lv[3], lv[4], lv[5], lv[6], lv[7], lv[8]);
+        std::printf("LOD desired %zu ready %zu draw %zu chunks %zu jobs %d\n", m_desired.size(), ready, m_drawList.size(), m_chunks.size(), m_pendingJobs.load());
+    }
 }
 
 void VoxelWorld::update(const glm::vec3& focus) {
@@ -1350,7 +1358,8 @@ bool VoxelWorld::raycast(const glm::vec3& o, const glm::vec3& dir, f32 maxD, Ray
     }
     glm::ivec3 n(0);
     f32 t = 0.f;
-    for (int k = 0; k < 400 && t <= maxD; ++k) {
+    const int steps = (int)(maxD * 3.f) + 8;   // je Block bis zu drei Schritte (x, y, z)
+    for (int k = 0; k < steps && t <= maxD; ++k) {
         const u8 id = blockAt(b.x, b.y, b.z);
         if (isSolid(id)) { hit.block = b; hit.normal = n; hit.dist = t; hit.id = id; return true; }
         int ax = tMax.x < tMax.y ? (tMax.x < tMax.z ? 0 : 2) : (tMax.y < tMax.z ? 1 : 2);

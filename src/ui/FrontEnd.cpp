@@ -17,7 +17,7 @@ enum : int { BLogin = 1, BQuit, BBack, BEnter, BCreate, BDelete, BLeft, BRight, 
              BGnom, BGnomin, BMake, BCancel, BSlot0 = 100 };
 
 const glm::vec4 kTextLight(0.94f, 0.98f, 1.f, 1.f);
-const glm::vec4 kTeal(0.56f, 0.93f, 0.95f, 1.f);
+const glm::vec4 kTeal(0.48f, 0.70f, 1.f, 1.f);   // Akzent: leuchtendes Himmelblau
 const glm::vec4 kMuted(0.66f, 0.76f, 0.86f, 1.f);
 
 bool inside(const glm::vec4& r, f32 x, f32 y) { return x >= r.x && x <= r.x + r.z && y >= r.y && y <= r.y + r.w; }
@@ -176,12 +176,12 @@ void FrontEnd::drawButton(UiRenderer& ui, int id, const glm::vec4& r, const std:
     const glm::vec4 g(r.x - r.z * (grow - 1.f) * 0.5f, r.y - r.w * (grow - 1.f) * 0.5f, r.z * grow, r.w * grow);
     if (h > 0.01f || primary)
         ui.nineSlice(g.x - 16 * s, g.y - 16 * s, g.z + 32 * s, g.w + 32 * s, m_menu->glowTex(), { 128, 64 }, 30.f, 30.f * s,
-                     { 0.45f, 0.88f, 0.95f, (0.25f * (primary ? 1.f : 0.f) + 0.5f * h) * a });
+                     { 0.95f, 0.22f, 0.26f, (0.25f * (primary ? 1.f : 0.f) + 0.5f * h) * a });
     const f32 lit = enabled ? 1.f + 0.16f * h : 0.45f;
     ui.nineSlice(g.x, g.y, g.z, g.w, m_menu->buttonTex(), { 256, 96 }, 40.f, 26.f * s, { lit, lit, lit, a });
     TextStyle t;
     t.color = enabled ? glm::vec4(0.94f, 0.98f, 1.f, a) : glm::vec4(0.60f, 0.66f, 0.72f, a);
-    t.outline = { 0.03f, 0.10f, 0.14f, 0.95f * a };
+    t.outline = { 0.18f, 0.02f, 0.05f, 0.95f * a };
     t.outlineWidth = 0.16f;
     t.shadowOffset = { 0.f, 2.f * s };
     m_menu->textFont().drawCentered(ui, g.x + g.z * 0.5f, g.y + g.w * 0.5f, px * grow, label, t);
@@ -220,7 +220,7 @@ void FrontEnd::draw(UiRenderer& ui, u32 sw, u32 sh, bool worldReady, f32 loadPro
         ui.image({ W * 0.5f + 330.f * s, ty }, glm::vec2(112.f * s), -m_time * 0.30f * 150.f / 112.f + 0.13f, m_menu->gearTex(), { 1, 1, 1, a });
         TextStyle title;
         title.color = { 0.90f, 0.96f, 1.f, a };
-        title.outline = { 0.05f, 0.18f, 0.24f, 0.95f * a };
+        title.outline = { 0.30f, 0.03f, 0.08f, 0.95f * a };
         title.outlineWidth = 0.20f;
         title.shadowOffset = { 0.f, 5.f * s };
         title.shadow = { 0.f, 0.f, 0.f, 0.5f * a };
@@ -274,10 +274,10 @@ void FrontEnd::draw(UiRenderer& ui, u32 sw, u32 sh, bool worldReady, f32 loadPro
             const bool sel = i == ch.selected;
             const f32 h = m_hover.count(BSlot0 + i) ? m_hover[BSlot0 + i] : 0.f;
             if (sel) ui.nineSlice(r.x - 12 * s, r.y - 12 * s, r.z + 24 * s, r.w + 24 * s, m_menu->glowTex(), { 128, 64 }, 30.f, 26.f * s,
-                                  { 0.40f, 0.85f, 0.92f, 0.65f * ca });
-            ui.rect(r.x, r.y, r.z, r.w, sel ? glm::vec4(0.45f, 0.82f, 0.88f, ca) : glm::vec4(0.30f, 0.38f, 0.46f, (0.55f + 0.3f * h) * ca));
+                                  { 0.95f, 0.22f, 0.26f, 0.65f * ca });
+            ui.rect(r.x, r.y, r.z, r.w, sel ? glm::vec4(0.95f, 0.25f, 0.30f, ca) : glm::vec4(0.30f, 0.38f, 0.46f, (0.55f + 0.3f * h) * ca));
             ui.rect(r.x + 2 * s, r.y + 2 * s, r.z - 4 * s, r.w - 4 * s,
-                    sel ? glm::vec4(0.10f, 0.20f, 0.27f, 0.95f * ca) : glm::vec4(0.05f + 0.04f * h, 0.08f + 0.05f * h, 0.12f + 0.06f * h, 0.9f * ca));
+                    sel ? glm::vec4(0.22f, 0.05f, 0.12f, 0.95f * ca) : glm::vec4(0.05f + 0.04f * h, 0.08f + 0.05f * h, 0.12f + 0.06f * h, 0.9f * ca));
             TextStyle nm = label;
             nm.color = sel ? kTeal : kTextLight; nm.color.a = ca;
             xf.draw(ui, r.x + 16.f * s, r.y + 8.f * s, 28.f * s, c.name, nm);
@@ -339,7 +339,7 @@ void FrontEnd::draw(UiRenderer& ui, u32 sw, u32 sh, bool worldReady, f32 loadPro
         xf.draw(ui, px + 44.f * s, py + 196.f * s, 24.f * s, "Name", label);
         const glm::vec4 box(px + 44.f * s, py + 232.f * s, pw - 88.f * s, 52.f * s);
         ui.rect(box.x, box.y, box.z, box.w, { 0.03f, 0.05f, 0.08f, 0.9f * ca });
-        ui.rect(box.x, box.y + box.w - 2.f * s, box.z, 2.f * s, { 0.45f, 0.85f, 0.90f, 0.9f * ca });
+        ui.rect(box.x, box.y + box.w - 2.f * s, box.z, 2.f * s, { 0.95f, 0.25f, 0.30f, 0.9f * ca });
         std::string shown = m_name;
         if (std::fmod(m_time, 1.0f) < 0.55f) shown += "|";
         xf.draw(ui, box.x + 14.f * s, box.y + 10.f * s, 26.f * s, shown, label);

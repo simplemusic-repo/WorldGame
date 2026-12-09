@@ -724,6 +724,20 @@ int main(int /*argc*/, char** /*argv*/) {
             if (control) player.update(window, dt, world, origin);
             // kein Bauspiel: Blöcke werden weder abgebaut noch gesetzt
             (void)mapTraveled; (void)dropOf; (void)pick; (void)clk;
+            // Doppelklick in die Welt: dorthin springen. Oberseite getroffen → darauf stehen;
+            // Seite (Hang, Wand) getroffen → einen Block davor auf dem Boden landen
+            if (control && window.doubleClicked()) {
+                f32 mx = 0.f, my = 0.f;
+                window.mousePosPixels(mx, my);
+                glm::vec3 ro, rd;
+                mouseRay(mx, my, ro, rd);
+                wg::RayHit h;
+                if (voxels.raycast(ro, rd, 900.f, h) && h.normal.y >= 0) {
+                    const glm::ivec3 col = h.normal.y > 0 ? h.block : h.block + h.normal;
+                    placeAt((f32)col.x + 0.5f, (f32)col.z + 0.5f, player.heading());
+                    player.applyCamera(camera, world, origin);
+                }
+            }
             if (control && !player.airborne() && !player.swimming() && player.speed() > 0.5f) {
                 double fla, flo; origin.toLatLon(player.position(), fla, flo);
                 footpaths.step(fla, flo, dt);
@@ -825,6 +839,15 @@ int main(int /*argc*/, char** /*argv*/) {
             bgfx::setUniform(u_sunDir, sd);
             bgfx::setUniform(u_moonDir, md);
             bgfx::setUniform(u_skyParams, sp);
+            {   // Wolken im Himmel: Licht, Kamera, Muster (vor dem Himmel setzen)
+                const f32 dimS = gfx.clouds ? clouds.sunDim() : 1.f;
+                const float lcS[4] = { dayNight.lightColor.r * dimS, dayNight.lightColor.g * dimS, dayNight.lightColor.b * dimS, dayNight.ambient };
+                bgfx::setUniform(u_lightColor, lcS);
+                const glm::vec3 cp = camera.position();
+                const float cpos[4] = { cp.x, cp.y, cp.z, 0.f };
+                bgfx::setUniform(u_camPos, cpos);
+                clouds.setShadeUniforms(u_cloud, u_cloudSh, timeSec, gfx.clouds != 0);
+            }
             bgfx::setVertexBuffer(0, skyVb);
             if (bgfx::isValid(moonTex)) bgfx::setTexture(0, s_moonTex, moonTex);
             if (bgfx::isValid(starTex)) bgfx::setTexture(1, s_starTex, starTex);
@@ -934,7 +957,7 @@ int main(int /*argc*/, char** /*argv*/) {
             auto skipped = [&](const char* n) { return skip && std::strstr(skip, n); };
             if (!skipped("vox")) voxels.draw(VIEW_FAR, blockProgram, frFar, cp, kSplit * 0.98f, farEnd);
             if (!skipped("water")) voxels.drawWater(VIEW_FAR, waterProgram, frFar, cp, kSplit * 0.98f, farEnd);
-            if (gfx.clouds && !skipped("cloud")) clouds.draw(VIEW_FAR, cloudProgram, u_cloud, camera.position());
+            // (die flache Wolkenfläche ist ersetzt durch Wolken mit Volumen in Himmel, Blöcken und Wasser)
             if (!skipped("vox")) voxels.draw(VIEW_NEAR, blockProgram, frNear, cp, 0.f, kSplit);
             if (!skipped("fig") && ((!player.firstPerson && !fe) || front.showFigure())) figure.draw(VIEW_NEAR, figureProgram, figMat);   // Ich-Sicht: Figur unsichtbar (Schatten bleibt)
             if (!skipped("water")) voxels.drawWater(VIEW_NEAR, waterProgram, frNear, cp, 0.f, kSplit);   // durchsichtig: zuletzt
@@ -1038,7 +1061,7 @@ int main(int /*argc*/, char** /*argv*/) {
                 };
                 auto drawSlot = [&](int i, f32 x, f32 y, f32 sz, bool sel) {
                     const f32 b = sel ? std::round(sz * 0.09f) : std::round(sz * 0.05f);
-                    ui.rect(x - b, y - b, sz + 2.f * b, sz + 2.f * b, sel ? glm::vec4(0.50f, 0.90f, 0.92f, 1.f) : glm::vec4(0.08f, 0.11f, 0.15f, 0.85f));
+                    ui.rect(x - b, y - b, sz + 2.f * b, sz + 2.f * b, sel ? glm::vec4(0.95f, 0.25f, 0.30f, 1.f) : glm::vec4(0.08f, 0.11f, 0.15f, 0.85f));
                     ui.rect(x, y, sz, sz, glm::vec4(0.30f, 0.25f, 0.21f, 0.75f));
                     if (mx >= x && mx < x + sz && my >= y && my < y + sz) hover = i;
                     drawItem(x, y, sz, inv.slot[i]);
@@ -1048,7 +1071,7 @@ int main(int /*argc*/, char** /*argv*/) {
                     const f32 x = x0 + (f32)i * (slot + gap);
                     const bool lit = actionFlash[i] > 0.f;
                     const f32 b = std::round(slot * 0.05f);
-                    ui.rect(x - b, y0 - b, slot + 2.f * b, slot + 2.f * b, lit ? glm::vec4(0.50f, 0.90f, 0.92f, 1.f) : glm::vec4(0.08f, 0.11f, 0.15f, 0.85f));
+                    ui.rect(x - b, y0 - b, slot + 2.f * b, slot + 2.f * b, lit ? glm::vec4(0.95f, 0.25f, 0.30f, 1.f) : glm::vec4(0.08f, 0.11f, 0.15f, 0.85f));
                     ui.rect(x, y0, slot, slot, lit ? glm::vec4(0.55f, 0.45f, 0.30f, 0.85f) : glm::vec4(0.30f, 0.25f, 0.21f, 0.75f));
                     if (uiFont.valid()) {
                         wg::TextStyle ts; ts.outlineWidth = 0.22f; ts.color = glm::vec4(0.92f, 0.97f, 1.f, 0.9f);

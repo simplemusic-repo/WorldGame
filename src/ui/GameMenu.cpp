@@ -116,11 +116,11 @@ bgfx::TextureHandle makePanel() {
                 c = glm::vec3(0.04f, 0.06f, 0.09f);
             } else {                                  // Fläche: dunkles Schieferblau
                 const f32 grain = vnoise(x * 0.35f, y * 0.35f) * 0.6f + vnoise(x * 0.09f, y * 0.09f) * 0.4f;
-                c = glm::vec3(0.13f, 0.17f, 0.23f) * (0.86f + 0.22f * grain);
+                c = glm::vec3(0.09f, 0.09f, 0.25f) * (0.86f + 0.22f * grain);   // tiefes Indigo
                 c *= 0.72f + 0.28f * smooth(-18.f, -48.f, sd);    // zum Rand dunkler
                 // Ziernaht
                 const f32 seam = 1.f - smooth(0.6f, 1.6f, std::abs(sd + 28.f));
-                c = glm::mix(c, glm::vec3(0.50f, 0.66f, 0.76f), seam * 0.65f);
+                c = glm::mix(c, glm::vec3(0.55f, 0.58f, 0.90f), seam * 0.65f);
             }
             glm::vec3 rc; f32 ra;
             for (glm::vec2 rp : { glm::vec2(-N * 0.5f + 30, -N * 0.5f + 30), glm::vec2(N * 0.5f - 30, -N * 0.5f + 30),
@@ -144,11 +144,11 @@ bgfx::TextureHandle makeButton() {
             glm::vec3 c;
             if (sd > -6.f) c = brass((-sd) / 6.f, top);
             else {
-                // Türkis wie das Haar des Gnoms, oben hell, unten tief
-                c = glm::mix(glm::vec3(0.36f, 0.80f, 0.80f), glm::vec3(0.07f, 0.34f, 0.40f), smooth(0.05f, 0.95f, v));
+                // kräftiges Rot (wie WoW-Knöpfe), oben hell, unten tief
+                c = glm::mix(glm::vec3(0.93f, 0.20f, 0.22f), glm::vec3(0.40f, 0.02f, 0.06f), smooth(0.05f, 0.95f, v));   // sattes Rubinrot
                 c *= 0.80f + 0.20f * smooth(-6.f, -16.f, sd);               // Schatten unter dem Rand
                 const f32 gloss = smooth(0.42f, 0.30f, v) * smooth(-8.f, -16.f, sd);
-                c = glm::mix(c, glm::vec3(0.82f, 0.98f, 0.96f), gloss * 0.28f);  // Glanz
+                c = glm::mix(c, glm::vec3(1.0f, 0.82f, 0.82f), gloss * 0.28f);  // Glanz
                 c *= 0.95f + 0.08f * vnoise(x * 0.3f, y * 0.3f);
             }
             img.set(x, y, c, alpha);
@@ -507,7 +507,7 @@ void GameMenu::draw(UiRenderer& ui, u32 sw, u32 sh) {
     const f32 ca = a * m_pageFade;   // Inhalt blendet beim Seitenwechsel
     TextStyle label;
     label.color = { 0.94f, 0.98f, 1.f, ca };
-    label.outline = { 0.05f, 0.16f, 0.18f, 0.95f };
+    label.outline = { 0.10f, 0.03f, 0.08f, 0.95f };
     label.outlineWidth = 0.16f;
     label.shadowOffset = { 0.f, 2.5f * s };
     label.shadow = { 0.f, 0.f, 0.f, 0.35f };
@@ -520,20 +520,20 @@ void GameMenu::draw(UiRenderer& ui, u32 sw, u32 sh) {
             const glm::vec4 r = cardRect(i, px, py, pw, s);
             const bool sel = (int)i == m_cardSel;
             if (sel) ui.nineSlice(r.x - 12 * s, r.y - 12 * s, r.z + 24 * s, r.w + 24 * s, m_glow, { 128, 64 }, 30.f, 30.f * s,
-                                  { 0.40f, 0.85f, 0.92f, 0.85f * ca });
-            if (sel) ui.rect(r.x - 4 * s, r.y - 4 * s, r.z + 8 * s, r.w + 8 * s, { 0.42f, 0.86f, 0.88f, ca });   // türkiser Rahmen
+                                  { 0.95f, 0.22f, 0.26f, 0.85f * ca });
+            if (sel) ui.rect(r.x - 4 * s, r.y - 4 * s, r.z + 8 * s, r.w + 8 * s, { 0.95f, 0.25f, 0.30f, ca });   // roter Rahmen
             ui.rect(r.x, r.y, r.z, r.w, { 0.10f, 0.07f, 0.05f, 0.75f * ca });
             ui.rect(r.x + 4 * s, r.y + 4 * s, r.z - 8 * s, r.w - 8 * s, { 0.34f, 0.47f, 0.52f, 0.55f * ca });   // Himmel-Hintergrund
             ui.rect(r.x + 4 * s, r.y + r.w * 0.72f, r.z - 8 * s, r.w * 0.28f - 4 * s, { 0.30f, 0.42f, 0.20f, 0.55f * ca });   // Wiese
             TextStyle nm = label;
-            nm.color = sel ? glm::vec4(0.56f, 0.93f, 0.95f, ca) : glm::vec4(0.94f, 0.98f, 1.f, ca);
+            nm.color = sel ? glm::vec4(0.48f, 0.70f, 1.f, ca) : glm::vec4(0.94f, 0.98f, 1.f, ca);
             m_text.drawCentered(ui, r.x + r.z * 0.5f, r.y + r.w + 26.f * s, 24.f * s, m_charNames[i], nm);
         }
     }
 
     if (m_page == Page::Keys) {
         TextStyle k = label;
-        k.color = { 0.56f, 0.93f, 0.95f, ca };
+        k.color = { 0.48f, 0.70f, 1.f, ca };
         k.outline = { 0.03f, 0.06f, 0.10f, 0.9f };
         k.shadowOffset = { 0, 0 };
         TextStyle d = k;
@@ -554,7 +554,7 @@ void GameMenu::draw(UiRenderer& ui, u32 sw, u32 sh) {
         const glm::vec4 g(r.x - r.z * (grow - 1.f) * 0.5f, r.y - r.w * (grow - 1.f) * 0.5f, r.z * grow, r.w * grow);
         if (h > 0.01f)   // goldener Schein beim Darüberfahren
             ui.nineSlice(g.x - 16 * s, g.y - 16 * s, g.z + 32 * s, g.w + 32 * s, m_glow, { 128, 64 }, 30.f, 30.f * s,
-                         { 0.45f, 0.88f, 0.95f, 0.55f * h * ca });
+                         { 0.95f, 0.22f, 0.26f, 0.55f * h * ca });
         const f32 lit = 1.f + 0.16f * h;
         ui.nineSlice(g.x, g.y, g.z, g.w, m_button, { 256, 96 }, 40.f, 26.f * s, { lit, lit, lit, ca });
         std::string text = b[i].label;
@@ -563,7 +563,7 @@ void GameMenu::draw(UiRenderer& ui, u32 sw, u32 sh) {
         const bool chosenFig = false;
         if (chosenFig) {   // gewählte Figur: goldener Rahmen
             ui.nineSlice(g.x - 7 * s, g.y - 7 * s, g.z + 14 * s, g.w + 14 * s, m_glow, { 128, 64 }, 30.f, 22.f * s,
-                         { 0.40f, 0.85f, 0.92f, 0.9f * ca });
+                         { 0.95f, 0.22f, 0.26f, 0.9f * ca });
             text = "· " + text + " ·";
         }
         m_text.drawCentered(ui, g.x + g.z * 0.5f, g.y + g.w * 0.5f, 26.f * s * grow, text, label);
@@ -639,7 +639,7 @@ void GameMenu::drawGraphics(UiRenderer& ui, f32 px, f32 py, f32 pw, f32 s, f32 c
     lab.outline = { 0.03f, 0.06f, 0.10f, 0.9f };
     lab.outlineWidth = 0.14f;
     TextStyle val = lab;
-    val.color = { 0.56f, 0.93f, 0.95f, ca };
+    val.color = { 0.48f, 0.70f, 1.f, ca };
 
     // Qualitätsregler (10 Stufen)
     {
@@ -647,14 +647,14 @@ void GameMenu::drawGraphics(UiRenderer& ui, f32 px, f32 py, f32 pw, f32 s, f32 c
         const f32 h = m_gHover[0];
         if (h > 0.01f)
             ui.nineSlice(r.x - 10 * s, r.y - 4 * s, r.z + 20 * s, r.w + 8 * s, m_glow, { 128, 64 }, 30.f, 26.f * s,
-                         { 0.45f, 0.88f, 0.95f, 0.35f * h * ca });
+                         { 0.95f, 0.22f, 0.26f, 0.35f * h * ca });
         m_text.draw(ui, r.x + 6 * s, r.y + 6 * s, 25.f * s, "Grafikqualität", lab);
         const std::string q = g.preset > 0 ? "Stufe " + std::to_string(g.preset) : std::string("Eigene");
         m_text.draw(ui, r.x + r.z - 6 * s - m_text.measure(q, 25.f * s), r.y + 6 * s, 25.f * s, q, val);
         const f32 tx0 = r.x + 30.f * s, tx1 = r.x + r.z - 30.f * s, ty = r.y + r.w * 0.62f;
         // Schiene aus Messing, Kerben je Stufe
         ui.rect(tx0, ty - 4 * s, tx1 - tx0, 8 * s, { 0.05f, 0.08f, 0.12f, 0.9f * ca });
-        ui.rect(tx0, ty - 2 * s, tx1 - tx0, 3 * s, { 0.40f, 0.78f, 0.82f, 0.9f * ca });
+        ui.rect(tx0, ty - 2 * s, tx1 - tx0, 3 * s, { 0.95f, 0.25f, 0.28f, 0.9f * ca });
         for (int k = 0; k < 10; ++k) {
             const f32 x = tx0 + (tx1 - tx0) * (f32)k / 9.f;
             ui.rect(x - 1.5f * s, ty - 10 * s, 3 * s, 20 * s, { 0.62f, 0.70f, 0.78f, 0.8f * ca });
@@ -671,7 +671,7 @@ void GameMenu::drawGraphics(UiRenderer& ui, f32 px, f32 py, f32 pw, f32 s, f32 c
         const f32 h = m_gHover[i + 1];
         if (h > 0.01f)
             ui.nineSlice(r.x - 10 * s, r.y, r.z + 20 * s, r.w, m_glow, { 128, 64 }, 30.f, 22.f * s,
-                         { 0.45f, 0.88f, 0.95f, 0.35f * h * ca });
+                         { 0.95f, 0.22f, 0.26f, 0.35f * h * ca });
         const f32 cy = r.y + r.w * 0.5f - 12.f * s;
         m_text.draw(ui, r.x + 6 * s, cy, 23.f * s, row.name, lab);
         const int v = std::clamp(g.*(row.val), 0, (int)row.opts.size() - 1);

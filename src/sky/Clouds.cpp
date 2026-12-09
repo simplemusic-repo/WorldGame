@@ -77,7 +77,7 @@ void Clouds::draw(bgfx::ViewId view, bgfx::ProgramHandle program, bgfx::UniformH
 
 void Clouds::setShadeUniforms(bgfx::UniformHandle u_cloud, bgfx::UniformHandle u_cloudSh, f32 time, bool on) const {
     const float cp[4] = { m_wind.x, m_wind.y, coverage, kRadius };
-    const float sh[4] = { m_height, on ? 0.36f : 0.f, time, 0.f };
+    const float sh[4] = { kBase, on ? 0.36f : 0.f, time, kThick };
     bgfx::setUniform(u_cloud, cp);
     bgfx::setUniform(u_cloudSh, sh);
 }

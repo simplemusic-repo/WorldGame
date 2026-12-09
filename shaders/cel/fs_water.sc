@@ -12,6 +12,8 @@ $input v_info, v_worldPos, v_flow
 // ─────────────────────────────────────────────────────────────
 
 #include <bgfx_shader.sh>
+uniform vec4 u_time;
+#include "wg_clouds.sh"
 
 uniform vec4 u_lightDir;
 uniform vec4 u_lightColor;
@@ -19,7 +21,6 @@ uniform vec4 u_camPos;
 uniform vec4 u_fogColor;
 uniform vec4 u_fogParams;
 uniform vec4 u_holeRect;
-uniform vec4 u_time;
 uniform vec4 u_skyZenith;
 uniform vec4 u_uw;          // Kamera unter Wasser: x = an, y = Tiefe der Kamera, z = Höhe des Spiegels
 uniform vec4 u_player;      // xyz = Figur (Schaumringe beim Schwimmen)
@@ -219,6 +220,11 @@ void main()
     alpha = mix(alpha, 1.0, fres * 0.35);
 
     float dist = length(v_worldPos - u_camPos.xyz);
+    {   // Wolken zwischen Auge und Wasser
+        vec4 cl = wg_cloudVolume(u_camPos.xyz, (v_worldPos - u_camPos.xyz) / max(dist, 0.01), dist, L, u_lightColor.rgb, u_lightColor.a);
+        col = col * (1.0 - cl.a) + cl.rgb;
+        alpha = mix(alpha, 1.0, cl.a);
+    }
     // Dunst: setzt früh und ganz sanft ein, wird zum Horizont dicht
     float ft   = clamp((dist - u_fogParams.x) / (u_fogParams.y - u_fogParams.x), 0.0, 1.0);
     float fog  = (1.0 - exp(-3.0 * ft)) / (1.0 - exp(-3.0)) * u_fogParams.z;

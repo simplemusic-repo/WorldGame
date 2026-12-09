@@ -12,7 +12,11 @@ uniform vec4 u_fogColor;     // rgb = Himmel am Horizont
 uniform vec4 u_sunDir;       // xyz = Richtung zur Sonne, w = Sichtbarkeit
 uniform vec4 u_moonDir;      // xyz = Richtung zum Mond, w = Sichtbarkeit
 uniform vec4 u_skyParams;    // x = Sterne (0..1), y = Abendrot (0..1), z = Sternzeit (rad)
-uniform vec4 u_skyPole;      // xyz = Richtung zum Himmelsnordpol (hängt vom Breitengrad ab)
+uniform vec4 u_skyPole;
+uniform vec4 u_lightColor;  // Licht für die Wolken (rgb Sonne/Mond, a = Umgebung)
+uniform vec4 u_camPos;
+uniform vec4 u_time;
+#include "wg_clouds.sh"
 
 SAMPLER2D(s_moonTex, 0);     // Mondfoto (Norden oben)
 SAMPLER2D(s_starTex, 1);     // echter Sternenhimmel (Rektaszension × Deklination)
@@ -80,5 +84,10 @@ void main()
     }
     col += pow(max(cm, 0.0), 600.0) * 0.35 * u_moonDir.w * vec3(0.8, 0.85, 1.0);   // Mondhof
 
+    // Wolkenschicht (bis 60 km; von oben auf einem hohen Berg: Wolkenmeer unter einem)
+    {
+        vec4 cl = wg_cloudVolume(u_camPos.xyz, d, 60000.0, S, u_lightColor.rgb, u_lightColor.a);
+        col = col * (1.0 - cl.a) + cl.rgb;
+    }
     gl_FragColor = vec4(col, 1.0);
 }

@@ -157,6 +157,10 @@ void main()
     }
     c = wg_wash(c, 1.0);
     c = wg_aerial(c, dist, u_fogColor.rgb);
+    {   // Wolken zwischen Auge und Punkt (nie durch Fels oder Wände)
+        vec4 cl = wg_cloudVolume(u_camPos.xyz, (p - u_camPos.xyz) / max(dist, 0.01), dist, L, u_lightColor.rgb, u_lightColor.a);
+        c = c * (1.0 - cl.a) + cl.rgb;
+    }
     c = mix(c, u_fogColor.rgb, smoothstep(u_fogParams.x, u_fogParams.y, dist));
     // unter Wasser: Sicht nur wenige Meter, je tiefer desto dunkler
     if (u_uw.x > 0.001)

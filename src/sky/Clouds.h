@@ -18,6 +18,8 @@ namespace wg {
 class Clouds {
 public:
     static constexpr f32 kRadius = 150000.f;   // m, Ausdehnung der Schicht
+    // Wolken mit Volumen: Untergrenze ~1.800 m echte Höhe (×1,5 Überhöhung), gut 500 m dick
+    static constexpr f32 kBase = 2700.f, kThick = 800.f;
 
     ~Clouds();
     void init();

@@ -485,7 +485,7 @@ void WorldMap::drawMinimap(UiRenderer& ui, u32 sw, u32 sh, f64 lat, f64 lon, f32
     } else {
         ui.rect(x, y, size, size, { 0.25f, 0.45f, 0.30f, 1.f });
     }
-    ui.arrow({ x + size * 0.5f, y + size * 0.5f }, ang, 9.f * s, { 0.55f, 0.95f, 0.98f, 1 }, { 0.04f, 0.08f, 0.12f, 1 });
+    ui.arrow({ x + size * 0.5f, y + size * 0.5f }, ang, 9.f * s, { 1.f, 0.30f, 0.32f, 1 }, { 0.20f, 0.02f, 0.05f, 1 });
     // Norden-Markierung
     ui.triangle({ x + size * 0.5f, y + 4 * s }, { x + size * 0.5f - 6 * s, y + 14 * s },
                 { x + size * 0.5f + 6 * s, y + 14 * s }, { 0.85f, 0.2f, 0.15f, 1 });
@@ -633,7 +633,7 @@ void WorldMap::drawMap(UiRenderer& ui, u32 sw, u32 sh, f64 lat, f64 lon, f32 ang
     // Figur auf der Karte
     f32 px, py;
     if (latLonToScreen(lat, lon, px, py) && px >= x && px <= x + w && py >= y && py <= y + h)
-        ui.arrow({ px, py }, ang, 10.f * s, { 0.55f, 0.95f, 0.98f, 1 }, { 0.04f, 0.08f, 0.12f, 1 });
+        ui.arrow({ px, py }, ang, 10.f * s, { 1.f, 0.30f, 0.32f, 1 }, { 0.20f, 0.02f, 0.05f, 1 });
 }
 
 } // namespace wg
