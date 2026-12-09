@@ -76,8 +76,8 @@ private:
     bgfx::TextureHandle m_worldTex = BGFX_INVALID_HANDLE, m_miniTex = BGFX_INVALID_HANDLE;
     bool m_miniValid = false, m_miniPending = false;
     f64  m_miniLat = 0, m_miniLon = 0;          // Mitte des aktuellen Minikarten-Bildes
-    f64  m_miniKm = 24.0;                       // angezeigter Ausschnitt (km)
-    f64  m_miniKmTarget = 24.0;                 // Ziel beim weichen Zoomen
+    f64  m_miniKm = 8.0;                       // angezeigter Ausschnitt (km)
+    f64  m_miniKmTarget = 8.0;                 // Ziel beim weichen Zoomen
     f64  m_miniPaintKm = 0.0;                   // Ausschnitt des gemalten Bildes (km)
     f64  m_miniPendingKm = 0.0;
     void minimapRect(u32 sw, u32 sh, f32& x, f32& y, f32& size) const;

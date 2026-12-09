@@ -50,6 +50,7 @@ public:
     [[nodiscard]] bool blocked(f32 x, f32 z, f32 pad, glm::vec2* push = nullptr) const;
 
     f32 density = 1.f;   // Grafikeinstellung (0 … 1)
+    void printStats() const;   // Test: Dreiecke je Stufe
 
 private:
     struct Trunk { f32 x, z, r; };
@@ -59,6 +60,7 @@ private:
         glm::vec3 mn{ 0.f }, mx{ 0.f };
         std::vector<Trunk> trunks;
         bool leafy = false;
+        u32 tris = 0;   // Messung
     };
     static i64 key(i32 cx, i32 cz) { return ((i64)cx << 32) ^ (u32)cz; }
     Chunk build(i32 cx, i32 cz, bool far, bool leafy, WorldData& world, const WorldOrigin& origin) const;

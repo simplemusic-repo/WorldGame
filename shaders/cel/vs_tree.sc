@@ -23,7 +23,12 @@ void main()
 
     float d    = length(base.xz - u_player.xz);
     float nearVis = 1.0 - smoothstep(u_treeLod.y - 24.0, u_treeLod.y, d);
-    float vis  = u_treeLod.x < 0.5 ? nearVis : (1.0 - nearVis) * (1.0 - smoothstep(u_treeLod.z - 200.0, u_treeLod.z, d));
+    // Ferne: Baum für Baum ausdünnen (jeder Baum hat seine eigene Grenze, kurz weich
+    // ausgeblendet) – nach und nach statt einer harten Kante am Ende der Sichtweite
+    float treeR   = fract(sin(dot(floor(base.xz * 2.0), vec2(12.9898, 78.233))) * 43758.5453);
+    float farKeep = 1.0 - smoothstep(u_treeLod.z * 0.58, u_treeLod.z - 60.0, d);
+    float farVis  = clamp((farKeep - treeR * 0.92) * 7.0 + 0.5, 0.0, 1.0);
+    float vis  = u_treeLod.x < 0.5 ? nearVis : (1.0 - nearVis) * farVis;
     // Tafelberge gibt es nur in der fernen Stufe: nie gerastert ausblenden (sonst Pünktchen)
     if (part > 3.5 && part < 4.5) vis = u_treeLod.x < 0.5 ? 0.0 : 1.0;
 

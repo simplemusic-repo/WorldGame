@@ -23,7 +23,8 @@ struct GraphicsSettings {
     int water      = 2;   // Wasser: 0 einfach, 1 mittel, 2 hoch
     int view       = 2;   // Sichtweite: 0 nah, 1 mittel, 2 weit, 3 sehr weit
     int clouds     = 1;   // 0 aus, 1 an
-    int aa         = 1;   // Kantenglättung: 0 aus, 1 2×, 2 4×
+    int aa         = 2;   // Kantenglättung: 0 aus, 1 weich (FXAA), 2 weich + 2×, 3 weich + 4× (MSAA)
+    int scale      = 0;   // Auflösung: 0 auto, 1 50 %, 2 67 %, 3 75 %, 4 85 %, 5 100 %
     int vsync      = 1;   // 0 aus, 1 an
 
     // eine Stufe übernehmen (setzt alle Einzelwerte)
@@ -34,7 +35,11 @@ struct GraphicsSettings {
     [[nodiscard]] f32 grassDensity() const;              // 0 … 1
     [[nodiscard]] int grassRadius() const;               // Stücke je Richtung
     [[nodiscard]] f32 viewDistance() const;              // m
-    [[nodiscard]] u32 resetFlags() const;                // bgfx: VSync, Kantenglättung
+    [[nodiscard]] u32 resetFlags() const;                // bgfx: VSync (Bildschirm ohne MSAA)
+    [[nodiscard]] u64 msaaTextureFlags() const;          // MSAA für das Szenenbild
+    [[nodiscard]] bool fxaa() const { return aa >= 1; }
+    // Anteil der Bildschirmauflösung, in der die Szene gerechnet wird
+    [[nodiscard]] f32 renderScale(u32 w, u32 h) const;
 
     bool load();
     void save() const;

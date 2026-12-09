@@ -170,7 +170,7 @@ if(WG_COMPILE_SHADERS)
     include(${bgfx_cmake_SOURCE_DIR}/cmake/bgfxToolUtils.cmake)
     set(WG_SHADER_OUT ${CMAKE_BINARY_DIR}/shaders_gen)
     bgfx_compile_shaders(TYPE VERTEX
-        SHADERS ${WG_SHADER_SRC}/vs_terrain.sc ${WG_SHADER_SRC}/vs_char.sc ${WG_SHADER_SRC}/vs_grass.sc ${WG_SHADER_SRC}/vs_ui.sc ${WG_SHADER_SRC}/vs_water.sc ${WG_SHADER_SRC}/vs_rock.sc ${WG_SHADER_SRC}/vs_cloud.sc ${WG_SHADER_SRC}/vs_skin.sc ${WG_SHADER_SRC}/vs_sky.sc ${WG_SHADER_SRC}/vs_tree.sc ${WG_SHADER_SRC}/vs_plant.sc
+        SHADERS ${WG_SHADER_SRC}/vs_terrain.sc ${WG_SHADER_SRC}/vs_char.sc ${WG_SHADER_SRC}/vs_grass.sc ${WG_SHADER_SRC}/vs_ui.sc ${WG_SHADER_SRC}/vs_water.sc ${WG_SHADER_SRC}/vs_rock.sc ${WG_SHADER_SRC}/vs_cloud.sc ${WG_SHADER_SRC}/vs_skin.sc ${WG_SHADER_SRC}/vs_sky.sc ${WG_SHADER_SRC}/vs_tree.sc ${WG_SHADER_SRC}/vs_plant.sc ${WG_SHADER_SRC}/vs_post.sc
         VARYING_DEF ${WG_SHADER_SRC}/varying.def.sc
         INCLUDE_DIRS ${WG_SHADER_SRC}
         OUTPUT_DIR ${WG_SHADER_OUT}
@@ -178,7 +178,7 @@ if(WG_COMPILE_SHADERS)
         OUT_FILES_VAR WG_VS_FILES
         AS_HEADERS)
     bgfx_compile_shaders(TYPE FRAGMENT
-        SHADERS ${WG_SHADER_SRC}/fs_terrain.sc ${WG_SHADER_SRC}/fs_char.sc ${WG_SHADER_SRC}/fs_grass.sc ${WG_SHADER_SRC}/fs_ui.sc ${WG_SHADER_SRC}/fs_water.sc ${WG_SHADER_SRC}/fs_cloud.sc ${WG_SHADER_SRC}/fs_map.sc ${WG_SHADER_SRC}/fs_skin.sc ${WG_SHADER_SRC}/fs_rock.sc ${WG_SHADER_SRC}/fs_text.sc ${WG_SHADER_SRC}/fs_sky.sc ${WG_SHADER_SRC}/fs_shadow_rock.sc ${WG_SHADER_SRC}/fs_shadow_skin.sc ${WG_SHADER_SRC}/fs_tree.sc ${WG_SHADER_SRC}/fs_shadow_tree.sc ${WG_SHADER_SRC}/fs_plant.sc
+        SHADERS ${WG_SHADER_SRC}/fs_terrain.sc ${WG_SHADER_SRC}/fs_char.sc ${WG_SHADER_SRC}/fs_grass.sc ${WG_SHADER_SRC}/fs_ui.sc ${WG_SHADER_SRC}/fs_water.sc ${WG_SHADER_SRC}/fs_cloud.sc ${WG_SHADER_SRC}/fs_map.sc ${WG_SHADER_SRC}/fs_skin.sc ${WG_SHADER_SRC}/fs_rock.sc ${WG_SHADER_SRC}/fs_text.sc ${WG_SHADER_SRC}/fs_sky.sc ${WG_SHADER_SRC}/fs_shadow_rock.sc ${WG_SHADER_SRC}/fs_shadow_skin.sc ${WG_SHADER_SRC}/fs_tree.sc ${WG_SHADER_SRC}/fs_shadow_tree.sc ${WG_SHADER_SRC}/fs_plant.sc ${WG_SHADER_SRC}/fs_post.sc
         VARYING_DEF ${WG_SHADER_SRC}/varying.def.sc
         INCLUDE_DIRS ${WG_SHADER_SRC}
         OUTPUT_DIR ${WG_SHADER_OUT}

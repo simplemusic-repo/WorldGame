@@ -81,6 +81,8 @@ static std::vector<std::string> worldCandidates() {
 }
 
 // ─────────────────────────────────────────────────────────────
+static double g_updMs = 0.0;   // Test: Zeit für Gelände-/Pflanzen-Aktualisierung
+
 int main(int /*argc*/, char** /*argv*/) {
     WG_LOG_INFO("WorldGame startet auf %s", WG_PLATFORM_NAME);
     curl_global_init(CURL_GLOBAL_DEFAULT);
@@ -269,6 +271,53 @@ int main(int /*argc*/, char** /*argv*/) {
         wg::setShadowMap(s_shadowMap, shadowTex);
     };
     makeShadowMap(gfx.shadowMapSize());
+
+    // Szenenbild: die Welt wird in ein eigenes Bild gerechnet (je nach Einstellung
+    // mit MSAA und in geringerer Auflösung), dann weich geglättet auf den Bildschirm
+    bgfx::FrameBufferHandle sceneFb = BGFX_INVALID_HANDLE;
+    bgfx::TextureHandle sceneColor = BGFX_INVALID_HANDLE;
+    u16 sceneW = 0, sceneH = 0;
+    int sceneAa = -1, sceneScale = -1;
+    u32 sceneForW = 0, sceneForH = 0;
+    auto makeSceneFb = [&]() {
+        const u32 w = renderer.width(), h = renderer.height();
+        if (bgfx::isValid(sceneFb) && sceneForW == w && sceneForH == h && sceneAa == gfx.aa && sceneScale == gfx.scale) return;
+        if (bgfx::isValid(sceneFb)) bgfx::destroy(sceneFb);   // zerstört auch die Texturen
+        const f32 sc = std::getenv("WG_SCALE") ? (f32)std::atof(std::getenv("WG_SCALE")) : gfx.renderScale(w, h);
+        sceneW = (u16)std::max(16.f, std::round(w * sc));
+        sceneH = (u16)std::max(16.f, std::round(h * sc));
+        u64 msaa = gfx.msaaTextureFlags();
+        const u64 clampF = BGFX_SAMPLER_U_CLAMP | BGFX_SAMPLER_V_CLAMP;
+        // MSAA nicht möglich? dann ohne (FXAA bleibt)
+        if (msaa != BGFX_TEXTURE_RT && !bgfx::isTextureValid(0, false, 1, bgfx::TextureFormat::BGRA8, msaa | clampF))
+            msaa = BGFX_TEXTURE_RT;
+        sceneColor = bgfx::createTexture2D(sceneW, sceneH, false, 1, bgfx::TextureFormat::BGRA8, msaa | clampF);
+        const u64 msaaD = (msaa & ~BGFX_TEXTURE_RT) | BGFX_TEXTURE_RT_WRITE_ONLY;
+        // Tiefenformat, das die Grafikkarte kann (Apple Silicon: kein D24S8)
+        bgfx::TextureFormat::Enum dfmt = bgfx::TextureFormat::D24S8;
+        for (auto f : { bgfx::TextureFormat::D32F, bgfx::TextureFormat::D24S8, bgfx::TextureFormat::D24, bgfx::TextureFormat::D16 })
+            if (bgfx::isTextureValid(0, false, 1, f, msaaD | clampF)) { dfmt = f; break; }
+        bgfx::TextureHandle depth = bgfx::createTexture2D(sceneW, sceneH, false, 1, dfmt, msaaD | clampF);
+        bgfx::TextureHandle att[2] = { sceneColor, depth };
+        sceneFb = bgfx::createFrameBuffer(2, att, true);
+        sceneForW = w; sceneForH = h; sceneAa = gfx.aa; sceneScale = gfx.scale;
+    };
+    makeSceneFb();
+    bgfx::ProgramHandle postProgram = wg::createPostProgram();
+    auto s_scene = bgfx::createUniform("s_scene", bgfx::UniformType::Sampler);
+    auto u_post  = bgfx::createUniform("u_post", bgfx::UniformType::Vec4);
+    bgfx::VertexLayout postLayout;
+    postLayout.begin().add(bgfx::Attrib::Position, 3, bgfx::AttribType::Float)
+                      .add(bgfx::Attrib::TexCoord0, 2, bgfx::AttribType::Float).end();
+    bgfx::VertexBufferHandle postVb = BGFX_INVALID_HANDLE;
+    {   // ein Dreieck, das den ganzen Bildschirm bedeckt
+        const bool bl = bgfx::getCaps()->originBottomLeft;
+        const f32 v0 = bl ? 0.f : 1.f, v1 = bl ? 2.f : -1.f;   // uv.y am unteren bzw. oberen Rand
+        const float tri[15] = { -1.f, -1.f, 0.f, 0.f, v0,
+                                 3.f, -1.f, 0.f, 2.f, v0,
+                                -1.f,  3.f, 0.f, 0.f, v1 };
+        postVb = bgfx::createVertexBuffer(bgfx::copy(tri, sizeof(tri)), postLayout);
+    }
     // gemalte Felstextur (Steine und Felswände)
     auto s_rockTex = bgfx::createUniform("s_rockTex", bgfx::UniformType::Sampler);
     bgfx::TextureHandle rockTex = wg::loadTextureMipmapped(assets + "/textures/rock.jpg");
@@ -393,6 +442,19 @@ int main(int /*argc*/, char** /*argv*/) {
             if (std::abs(dt - dtAvg) < dtAvg * 0.3f) dt = dtAvg;
         }
         fpsSmooth = fpsSmooth * 0.95f + (dt > 0.f ? 1.f / dt : 60.f) * 0.05f;
+        {   // Test (WG_FPSLOG=1): Bildrate alle 3 s ins Log
+            static const bool fpsLog = std::getenv("WG_FPSLOG") != nullptr;
+            static f32 acc = 0.f; static i32 nfr = 0;
+            if (fpsLog) { acc += dt; ++nfr; if (acc > 3.f) {
+                const bgfx::Stats* st = bgfx::getStats();
+                const f64 cms = 1000.0 / (f64)st->cpuTimerFreq, gms = 1000.0 / (f64)std::max<i64>(st->gpuTimerFreq, 1);
+                std::printf("FPS %.1f  cpu %.2f ms  gpu %.2f ms  waitRender %.2f  waitSubmit %.2f  draws %u  prims %u  upd %.2f ms\n",
+                            nfr / acc, (st->cpuTimeEnd - st->cpuTimeBegin) * cms, (st->gpuTimeEnd - st->gpuTimeBegin) * gms,
+                            st->waitRender * cms, st->waitSubmit * cms, st->numDraw,
+                            st->numPrims[bgfx::Topology::TriList], g_updMs);
+                trees.printStats();
+                std::fflush(stdout); acc = 0.f; nfr = 0; } }
+        }
         timeSec += dt;
         const u32 sw = renderer.width(), sh = renderer.height();
 
@@ -564,12 +626,14 @@ int main(int /*argc*/, char** /*argv*/) {
         if (worldReady && !flying) {
             const bool control = !worldMap.isOpen() && !uiBlocks;
             if (control) worldMap.handleMinimapInput(window, sw, sh);
+            const u64 tUpd0 = SDL_GetPerformanceCounter();
             detail.update(player.position(), world, origin);
             grass.update(player.position(), world, origin);
             plants.update(player.position(), world, origin);
             ponds.update(player.position(), world, origin);
             rocks.update(player.position(), world, origin);
             trees.update(player.position(), world, origin);
+            g_updMs = g_updMs * 0.9 + 0.1 * 1000.0 * (f64)(SDL_GetPerformanceCounter() - tUpd0) / (f64)SDL_GetPerformanceFrequency();
             if (control) player.update(window, dt, world, origin);
             const f32 moving = control ? player.speed() : 0.f;
             gnome.update(dt, moving, player.airborne());
@@ -621,7 +685,11 @@ int main(int /*argc*/, char** /*argv*/) {
         // 600 km) und nah (Figur + Boden bis 4 km). So flackert weder die
         // Ferne noch die 1 m kleine Figur direkt vor der Kamera.
         const bgfx::ViewId VIEW_SHADOW = 0, VIEW_FAR = 1, VIEW_NEAR = 2;
-        const u16 vw = (u16)renderer.width(), vh = (u16)renderer.height();
+        makeSceneFb();   // Größe/Einstellung geändert? neu anlegen
+        const u16 vw = sceneW, vh = sceneH;
+        const bgfx::ViewId VIEW_POST = 3;
+        bgfx::setViewFrameBuffer(VIEW_FAR, sceneFb);
+        bgfx::setViewFrameBuffer(VIEW_NEAR, sceneFb);
         auto proj = [&](f32 n, f32 f) { camera.nearPlane = n; camera.farPlane = f; return camera.projectionMatrix(); };
         const glm::mat4 view = camera.viewMatrix();
 
@@ -698,7 +766,7 @@ int main(int /*argc*/, char** /*argv*/) {
                 bgfx::setViewClear(VIEW_SHADOW, BGFX_CLEAR_DEPTH, 0, 1.f, 0);
                 bgfx::setViewTransform(VIEW_SHADOW, &lv[0][0], &lp[0][0]);
                 bgfx::touch(VIEW_SHADOW);
-                if (shadowAmount > 0.f && !std::getenv("WG_NOCASTERS")) {
+                if (shadowAmount > 0.f && !std::getenv("WG_NOCASTERS")) {   // (WG_NOCASTERS: Messung ohne Schattenwerfer)
                     wg::enableShadowBinding(false);
                     const float up[4] = { pp.x, pp.y, pp.z, 0.9f };
                     const float rf[4] = { wg::RockField::fadeStart(), wg::RockField::fadeEnd(), 0, 0 };
@@ -736,8 +804,10 @@ int main(int /*argc*/, char** /*argv*/) {
             const float tm[4] = { timeSec, 0, 0, 0 };
             bgfx::setUniform(u_time, tm);
             // Ferne: Landschaft, Wasser, darüber die Wolken
-            tiles.drawAll(terrainProgram, VIEW_FAR);
-            if (bgfx::isValid(waterProgram)) tiles.drawWaterAll(waterProgram, VIEW_FAR);
+            static const char* skip = std::getenv("WG_SKIP");   // Test: Teile weglassen (Messung)
+            auto skipped = [&](const char* n) { return skip && std::strstr(skip, n); };
+            if (!skipped("far")) tiles.drawAll(terrainProgram, VIEW_FAR);
+            if (!skipped("water") && bgfx::isValid(waterProgram)) tiles.drawWaterAll(waterProgram, VIEW_FAR);
             if (gfx.clouds) clouds.draw(VIEW_FAR, cloudProgram, u_cloud, camera.position());
 
             // Nähe: grobe Kacheln (mit Loch für den feinen Boden)
@@ -745,11 +815,11 @@ int main(int /*argc*/, char** /*argv*/) {
                 const glm::vec4 hr = detail.holeRect();
                 bgfx::setUniform(u_holeRect, &hr[0]);
             }
-            tiles.drawNear(terrainProgram, VIEW_NEAR, camLat, camLon);
+            if (!skipped("near")) tiles.drawNear(terrainProgram, VIEW_NEAR, camLat, camLon);
             if (bgfx::isValid(waterProgram)) tiles.drawWaterNear(waterProgram, VIEW_NEAR, camLat, camLon);
             if (!flying) {
                 bgfx::setUniform(u_holeRect, noHole);
-                detail.draw(VIEW_NEAR, terrainProgram);
+                if (!skipped("detail")) detail.draw(VIEW_NEAR, terrainProgram);
                 const glm::vec3 pp = player.position();
                 const float up[4] = { pp.x, pp.y, pp.z, 0.9f };
                 const float gf[4] = { 0.f, grass.fadeEnd(), 0, 0 };
@@ -757,10 +827,10 @@ int main(int /*argc*/, char** /*argv*/) {
                 bgfx::setUniform(u_player, up);
                 bgfx::setUniform(u_grassFade, gf);
                 bgfx::setUniform(u_rockFade, rf);
-                if (bgfx::isValid(grassProgram)) grass.draw(VIEW_NEAR, grassProgram);
-                if (bgfx::isValid(plantProgram) && bgfx::isValid(plantTex)) plants.draw(VIEW_NEAR, plantProgram, s_plantTex, plantTex);
-                if (bgfx::isValid(rockProgram))  rocks.draw(VIEW_NEAR, rockProgram);
-                if (bgfx::isValid(treeProgram)) {   // Bäume: nah fein, fern schlicht (gegenläufig überblendet)
+                if (!skipped("grass") && bgfx::isValid(grassProgram)) grass.draw(VIEW_NEAR, grassProgram);
+                if (!skipped("plants") && bgfx::isValid(plantProgram) && bgfx::isValid(plantTex)) plants.draw(VIEW_NEAR, plantProgram, s_plantTex, plantTex);
+                if (!skipped("rocks") && bgfx::isValid(rockProgram))  rocks.draw(VIEW_NEAR, rockProgram);
+                if (!skipped("trees") && bgfx::isValid(treeProgram)) {   // Bäume: nah fein, fern schlicht (gegenläufig überblendet)
                     const f32 farEnd = wg::TreeField::kFarRadius * wg::TreeField::kFarChunk - 40.f;
                     const float tn[4] = { 0.f, wg::TreeField::nearEnd(), farEnd, 0.f };
                     bgfx::setUniform(u_treeLod, tn);
@@ -773,8 +843,26 @@ int main(int /*argc*/, char** /*argv*/) {
                     hero.draw(VIEW_NEAR, skinProgram, charProgram, player.worldMatrix(), player.floorY());
                 else if (bgfx::isValid(charProgram))
                     gnome.draw(VIEW_NEAR, charProgram, player.worldMatrix(), player.floorY());
-                if (bgfx::isValid(waterProgram)) detail.drawWater(VIEW_NEAR, waterProgram);   // durchsichtig: zuletzt
+                if (!skipped("water") && bgfx::isValid(waterProgram)) detail.drawWater(VIEW_NEAR, waterProgram);   // durchsichtig: zuletzt
                 if (bgfx::isValid(waterProgram)) ponds.draw(VIEW_NEAR, waterProgram);
+            }
+        }
+
+        // ── Szenenbild → Bildschirm (Kantenglättung, beim Hochskalieren nachschärfen)
+        {
+            bgfx::setViewFrameBuffer(VIEW_POST, BGFX_INVALID_HANDLE);
+            bgfx::setViewRect(VIEW_POST, 0, 0, (u16)renderer.width(), (u16)renderer.height());
+            bgfx::setViewClear(VIEW_POST, BGFX_CLEAR_NONE);
+            bgfx::touch(VIEW_POST);
+            if (bgfx::isValid(postProgram)) {
+                const f32 up = (f32)renderer.width() / (f32)std::max<u16>(sceneW, 1);
+                const float pp[4] = { 1.f / sceneW, 1.f / sceneH, gfx.fxaa() ? 1.f : 0.f,
+                                      std::clamp((up - 1.f) * 0.9f, 0.f, 0.45f) };
+                bgfx::setUniform(u_post, pp);
+                bgfx::setTexture(0, s_scene, sceneColor);
+                bgfx::setVertexBuffer(0, postVb);
+                bgfx::setState(BGFX_STATE_WRITE_RGB | BGFX_STATE_WRITE_A);
+                bgfx::submit(VIEW_POST, postProgram);
             }
         }
 
@@ -783,12 +871,12 @@ int main(int /*argc*/, char** /*argv*/) {
             worldMap.update(pLat, pLon, dt);
             const f32 hd = player.heading();
             const f32 mapAngle = std::atan2(std::sin(hd), -std::cos(hd));   // 0 = Norden, im Uhrzeigersinn
-            ui.begin(3, sw, sh);
+            ui.begin(4, sw, sh);
             if (worldMap.isOpen()) worldMap.drawMap(ui, sw, sh, pLat, pLon, mapAngle);
             else                   worldMap.drawMinimap(ui, sw, sh, pLat, pLon, mapAngle);
         }
         if (menu.visible()) {
-            if (!worldReady) ui.begin(3, sw, sh);
+            if (!worldReady) ui.begin(4, sw, sh);
             menu.draw(ui, sw, sh);
             // Figurenauswahl: jede Figur stehend in ihrer Karte (eigene Ansicht je Karte)
             f32 cardA = 0.f;
@@ -895,6 +983,9 @@ int main(int /*argc*/, char** /*argv*/) {
     if (bgfx::isValid(depthTex)) bgfx::destroy(depthTex);
     for (auto t : { rockTex, mountainTex, grassTex, waterTex, moonTex, starTex, macroTex, screeTex, slabTex, gravelTex, foamTex, barkGreyTex, barkMossTex, barkBrownTex, barkLightTex }) if (bgfx::isValid(t)) bgfx::destroy(t);
     if (bgfx::isValid(shadowFb)) bgfx::destroy(shadowFb);   // zerstört auch die Schattentextur
+    if (bgfx::isValid(sceneFb)) bgfx::destroy(sceneFb);
+    if (bgfx::isValid(postProgram)) bgfx::destroy(postProgram);
+    bgfx::destroy(postVb); bgfx::destroy(s_scene); bgfx::destroy(u_post);
     renderer.shutdown();
     window.shutdown();
     curl_global_cleanup();

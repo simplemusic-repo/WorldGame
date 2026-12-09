@@ -121,8 +121,12 @@ void PlayerController::update(Window& win, f32 dt, WorldData& world, const World
     }
     const glm::vec3 vel = (m_pos - before) / std::max(dt, 1e-4f);
     m_speed     = glm::length(glm::vec2(vel.x, vel.z));
-    m_fwdSpeed  = glm::dot(vel, fwd);
-    m_sideSpeed = glm::dot(vel, left);
+    // Animation relativ zur Körperrichtung: die Figur dreht sich in die
+    // Laufrichtung, also läuft sie seitwärts/schräg ganz normal vorwärts
+    const glm::vec3 bodyFwd (std::sin(m_bodyYaw), 0.f,  std::cos(m_bodyYaw));
+    const glm::vec3 bodyLeft(std::cos(m_bodyYaw), 0.f, -std::sin(m_bodyYaw));
+    m_fwdSpeed  = glm::dot(vel, bodyFwd);
+    m_sideSpeed = glm::dot(vel, bodyLeft);
 
     // Kamera folgt beim Laufen und Drehen sanft hinter die Figur (wie in WoW);
     // 5.0 = halb so viel Nachziehen wie zuvor (2.5)

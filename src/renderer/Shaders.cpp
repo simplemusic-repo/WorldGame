@@ -32,6 +32,8 @@
 #include "fs_shadow_tree.sc.bin.h"
 #include "vs_plant.sc.bin.h"
 #include "fs_plant.sc.bin.h"
+#include "vs_post.sc.bin.h"
+#include "fs_post.sc.bin.h"
 
 #if WG_MACOS
     #define WG_SHADER(name) name##_mtl
@@ -219,6 +221,11 @@ bgfx::ProgramHandle createTreeProgram() {
 bgfx::ProgramHandle createPlantProgram() {
     bgfx::ShaderHandle vs = make(WG_SHADER(vs_plant), sizeof(WG_SHADER(vs_plant)), "vs_plant");
     bgfx::ShaderHandle fs = make(WG_SHADER(fs_plant), sizeof(WG_SHADER(fs_plant)), "fs_plant");
+    return bgfx::createProgram(vs, fs, true);
+}
+bgfx::ProgramHandle createPostProgram() {
+    bgfx::ShaderHandle vs = make(WG_SHADER(vs_post), sizeof(WG_SHADER(vs_post)), "vs_post");
+    bgfx::ShaderHandle fs = make(WG_SHADER(fs_post), sizeof(WG_SHADER(fs_post)), "fs_post");
     return bgfx::createProgram(vs, fs, true);
 }
 bgfx::ProgramHandle createShadowTreeProgram() {

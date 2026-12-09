@@ -3,6 +3,7 @@
 #include <SDL.h>
 #include <bgfx/bgfx.h>
 #include <algorithm>
+#include <cmath>
 #include <cstdio>
 #include <cstring>
 
@@ -12,15 +13,15 @@ namespace {
 // Stufen 1 … 10:            Schatten Gras Reichw. Boden Wasser Sicht Wolken AA
 constexpr int kPresets[10][8] = {
     { 0, 0, 0, 0, 0, 0, 0, 0 },   // 1  sehr schnell
-    { 0, 1, 0, 0, 0, 0, 1, 0 },   // 2
-    { 1, 1, 0, 0, 1, 1, 1, 0 },   // 3
-    { 1, 2, 1, 1, 1, 1, 1, 0 },   // 4
+    { 0, 1, 0, 0, 0, 0, 1, 1 },   // 2
+    { 1, 1, 0, 0, 1, 1, 1, 1 },   // 3
+    { 1, 2, 1, 1, 1, 1, 1, 1 },   // 4
     { 2, 2, 1, 1, 1, 1, 1, 1 },   // 5
     { 2, 3, 1, 1, 2, 2, 1, 2 },   // 6
-    { 2, 3, 2, 2, 2, 2, 1, 2 },   // 7  ausgewogen (4× Kantenglättung)
-    { 3, 3, 2, 2, 2, 2, 1, 2 },   // 8
-    { 3, 4, 2, 2, 2, 3, 1, 2 },   // 9
-    { 4, 4, 2, 2, 2, 3, 1, 2 },   // 10 alles auf Maximum
+    { 2, 3, 2, 2, 2, 2, 1, 2 },   // 7  ausgewogen (weich + 2×)
+    { 3, 3, 2, 2, 2, 2, 1, 3 },   // 8
+    { 3, 4, 2, 2, 2, 3, 1, 3 },   // 9
+    { 4, 4, 2, 2, 2, 3, 1, 3 },   // 10 alles auf Maximum
 };
 } // namespace
 
@@ -53,10 +54,22 @@ f32 GraphicsSettings::viewDistance() const {
 }
 
 u32 GraphicsSettings::resetFlags() const {
-    u32 f = vsync ? BGFX_RESET_VSYNC : BGFX_RESET_NONE;
-    if (aa == 1) f |= BGFX_RESET_MSAA_X2;
-    if (aa == 2) f |= BGFX_RESET_MSAA_X4;
-    return f;
+    return vsync ? BGFX_RESET_VSYNC : BGFX_RESET_NONE;   // MSAA steckt im Szenenbild, nicht im Bildschirm
+}
+
+u64 GraphicsSettings::msaaTextureFlags() const {
+    if (aa == 2) return BGFX_TEXTURE_RT_MSAA_X2;
+    if (aa >= 3) return BGFX_TEXTURE_RT_MSAA_X4;
+    return BGFX_TEXTURE_RT;
+}
+
+f32 GraphicsSettings::renderScale(u32 w, u32 h) const {
+    static const f32 s[] = { 0.f, 0.5f, 0.67f, 0.75f, 0.85f, 1.f };
+    if (scale >= 1 && scale <= 5) return s[scale];
+    // Auto: Retina-Bildschirme nicht in voller Pixelzahl rechnen (sieht kaum
+    // anders aus, kostet aber das Doppelte); bis ~2,8 Mio. Pixel voll
+    const f64 px = (f64)std::max(w, 1u) * (f64)std::max(h, 1u);
+    return (f32)std::clamp(std::sqrt(2.8e6 / px), 0.62, 1.0);
 }
 
 std::string GraphicsSettings::path() {
@@ -82,19 +95,23 @@ bool GraphicsSettings::load() {
         else if (!std::strcmp(key, "clouds"))     clouds = val;
         else if (!std::strcmp(key, "aa"))         aa = val;
         else if (!std::strcmp(key, "vsync"))      vsync = val;
+        else if (!std::strcmp(key, "scale"))      scale = val;
         else if (!std::strcmp(key, "cfgver"))     ver = val;
     }
     std::fclose(f);
     // ältere Einstellungen: Kantenglättung auf den neuen Stufenwert anheben
-    if (ver < 2 && preset >= 1 && preset <= 10) aa = std::max(aa, kPresets[preset - 1][7]);
+    if (ver < 2 && preset >= 1 && preset <= 10) aa = 2;
+    // bis Version 2: 0 aus, 1 2×, 2 4× → jetzt immer mit weicher Kantenglättung darüber
+    else if (ver < 3) aa = aa == 0 ? 1 : aa + 1;
+    aa = std::clamp(aa, 0, 3); scale = std::clamp(scale, 0, 5);
     return true;
 }
 
 void GraphicsSettings::save() const {
     FILE* f = std::fopen(path().c_str(), "w");
     if (!f) return;
-    std::fprintf(f, "cfgver 2\npreset %d\nshadows %d\ngrass %d\ngrassRange %d\nterrain %d\nwater %d\nview %d\nclouds %d\naa %d\nvsync %d\n",
-                 preset, shadows, grass, grassRange, terrain, water, view, clouds, aa, vsync);
+    std::fprintf(f, "cfgver 3\npreset %d\nshadows %d\ngrass %d\ngrassRange %d\nterrain %d\nwater %d\nview %d\nclouds %d\naa %d\nvsync %d\nscale %d\n",
+                 preset, shadows, grass, grassRange, terrain, water, view, clouds, aa, vsync, scale);
     std::fclose(f);
 }
 

@@ -14,7 +14,19 @@ void main()
     vec4 tex = texture2D(s_plantTex, v_info);
     if (tex.a < 0.08) discard;
     float a = smoothstep(0.25, 0.6, tex.a);   // weiche Kanten (Alpha-to-Coverage mit Kantenglättung)
-    vec3  col = tex.rgb * v_color0.rgb;
+    // Farbe: v_color0.rgb = Bodenfarbe am Standort, a = Helligkeit (1.0 = Seerose, ungetönt)
+    vec3  col = tex.rgb;
+    if (v_color0.a < 0.99)
+    {
+        vec3  gnd    = v_color0.rgb;
+        float gAvg   = max((gnd.r + gnd.g + gnd.b) / 3.0, 0.01);
+        float bright = 0.9 + (v_color0.a - 0.45) * 0.6;
+        col *= mix(vec3_splat(1.0), gnd / gAvg * 0.95, 0.28) * bright;
+        // Fuß geht in den Boden über (wie gewachsen statt hingestellt)
+        float lv  = fract(v_info.y * 8.0);   // 0 oben … 1 unten in der Atlas-Zelle
+        float foot = smoothstep(0.62, 0.97, lv);
+        col = mix(col, gnd * 0.82, foot * 0.6);
+    }
     float sh  = wg_shadow(v_worldPos);
     vec3  lit = wg_shade(col, mix(0.8, 1.0, sh), 1.0, u_lightColor);
     lit = wg_wash(lit, 0.6);

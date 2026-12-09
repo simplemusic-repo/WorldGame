@@ -286,7 +286,8 @@ void GnomeModel::update(f32 dt, f32 fwdSpeed, f32 sideSpeed, f32 runSpeed, bool 
     f32 bob   = fw * bobGait + sw * bobSide - fw * 0.01f * run
                     + id * (0.004f * breathe - 0.012f * is.bounceAmp * bounce - 0.006f) - a * 0.02f;
     const f32 uphill = std::clamp((m_gPitchL + m_gPitchR) * 0.5f, -0.6f, 0.6f);   // bergauf vorbeugen
-    f32 lean  = w * uphill * 0.45f + fw * (0.05f + 0.13f * run + 0.10f * std::max(0.f, m_pace - 1.f) + gaitRad(kWalk_lean, kJog_lean, p, run)) * (1.f - 2.f * m_backward) + a * jr(gait::kJump_lean);
+    // aufrecht gehen/joggen, erst beim Rennen (Shift) nach vorn gelehnt
+    f32 lean  = w * uphill * 0.45f + fw * (0.01f + 0.03f * run + 0.24f * smoothstepf(1.05f, 1.45f, m_pace) + gaitRad(kWalk_lean, kJog_lean, p, run) * (0.5f + 0.5f * smoothstepf(1.05f, 1.45f, m_pace))) * (1.f - 2.f * m_backward) + a * jr(gait::kJump_lean);
     const f32 twist = fw * gaitRad(kWalk_twist, kJog_twist, p, run) + id * 0.05f * std::sin(t * is.swayFreq * 0.6f);
     // Hüfte senkt sich zur Schwungbeinseite, Oberkörper pendelt zum Standbein
     const f32 sway  = id * (is.swayAmp * std::sin(t * is.swayFreq) + is.swayAmp * 0.8f * shift)

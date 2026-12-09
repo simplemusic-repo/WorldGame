@@ -74,18 +74,22 @@ PlantField::Chunk PlantField::build(i32 cx, i32 cz, WorldData& world, const Worl
 
     // Grunddichte je Landschaft (Pflanzen je m², vor der Gruppierung)
     const Vegetation veg = vegetationAt(world, lat, lon);
-    const f32 base = kind == Kind::Meadow ? 0.10f : kind == Kind::Forest ? 0.07f
+    const f32 base = kind == Kind::Meadow ? 0.13f : kind == Kind::Forest ? 0.09f
                    : kind == Kind::Dry ? (veg == Vegetation::Desert ? 0.004f : 0.035f) : 0.03f;
     const i32 tries = (i32)(kChunk * kChunk * base * 5.5f * density);
     std::vector<GrassVertex> v;
     std::vector<u32> idx;
     v.reserve(tries * 8); idx.reserve(tries * 12);
     Rng rng((u32)(cx * 73856093) ^ (u32)(cz * 19349663) ^ 0x71a3f2u);
+    // Tümpel in der Nähe (für feuchte Ufer)
+    std::vector<Pond> ponds;
+    for (i32 gz = (i32)std::floor((z0 - 40.f) / 180.f); gz <= (i32)std::floor((z0 + kChunk + 40.f) / 180.f); ++gz)
+        for (i32 gx = (i32)std::floor((x0 - 40.f) / 180.f); gx <= (i32)std::floor((x0 + kChunk + 40.f) / 180.f); ++gx) {
+            const Pond pd = pondInCell(world, o, gx, gz);
+            if (pd.ok) ponds.push_back(pd);
+        }
     for (i32 i = 0; i < tries; ++i) {
         const f32 x = x0 + rng.f() * kChunk, z = z0 + rng.f() * kChunk;
-        // Gruppen: Blumenwiesen und Kräuterinseln, dazwischen fast nichts
-        const f32 grp = gradientNoise(x / 18.0 + 3.0, z / 18.0 - 11.0) + 0.5f * gradientNoise(x / 6.0 - 7.0, z / 6.0 + 2.0);
-        if (rng.f() > sstep(-0.05f, 0.55f, grp) * 0.9f + 0.03f) continue;
         if (pathAt(x, z) > 0.3f) continue;   // nicht auf Pfaden
         if (pondAt(world, o, x, z)) continue; // nicht im Tümpel
         const f32 y = detailedHeight(world, o, x, z, 1.f, nullptr);
@@ -93,39 +97,70 @@ PlantField::Chunk PlantField::build(i32 cx, i32 cz, WorldData& world, const Worl
         const f32 gx = detailedHeight(world, o, x + 0.6f, z, 1.f, nullptr) - y;
         const f32 gz = detailedHeight(world, o, x, z + 0.6f, 1.f, nullptr) - y;
         if (std::sqrt(gx * gx + gz * gz) > 0.55f) continue;   // nicht an steilen Hängen
-        // Art wählen: in einer Gruppe meist dieselbe Sorte (wie gepflanzt)
+
+        // ── Lebensraum: Pflanzen wachsen dort, wo es zu ihnen passt ──
+        // Waldrand (halb offen), Mulden und Ufer (feucht), Fuß von Felsen und
+        // kahlen Stellen, Wegränder; auf offener Wiese nur selten ein Grüppchen
+        f64 pla, plo;
+        o.toLatLon({ x, 0.f, z }, pla, plo);
+        const f32 ff   = forestFloorAt(world, pla, plo, x, z);
+        const f32 edge = std::clamp(ff * (1.f - ff) * 4.f, 0.f, 1.f);
+        const f32 hol  = (detailedHeight(world, o, x + 4.f, z, 1.f, nullptr) + detailedHeight(world, o, x - 4.f, z, 1.f, nullptr)
+                        + detailedHeight(world, o, x, z + 4.f, 1.f, nullptr) + detailedHeight(world, o, x, z - 4.f, 1.f, nullptr)) * 0.25f - y;
+        f32 wet = sstep(0.05f, 0.45f, hol);                                   // Mulde
+        if (waterY != kNoWater) wet = std::max(wet, 1.f - sstep(0.3f, 3.0f, y - waterY));   // Ufer
+        for (const Pond& pd : ponds) {
+            const f32 d = std::hypot(x - pd.cx, z - pd.cz) - pd.R;
+            wet = std::max(wet, 1.f - sstep(0.f, 7.f, d));
+        }
+        const f32 rp = rockPeekAt(x, z), mb = meadowBareAt(x, z);
+        const f32 rockE = std::max(rp * (1.f - rp), mb * (1.f - mb)) * 4.f;   // Rand von Fels und kahlen Flecken
+        const f32 pa = pathAt(x, z), pathE = sstep(0.04f, 0.14f, pa) * (1.f - sstep(0.2f, 0.3f, pa));
+        const f32 deep = sstep(0.7f, 0.95f, ff);                               // tief im Wald: wenig
+        f32 hab = std::max({ edge * 0.95f, wet, rockE * 0.75f, pathE * 0.6f, 0.06f });
+        hab *= 1.f - 0.6f * deep;
+        if (kind == Kind::Dry || kind == Kind::Winter) hab = std::max(hab, 0.25f);   // karge Länder: Büschel überall verstreut
+
+        // enge Grüppchen einer Sorte; in gutem Lebensraum größer, sonst winzig/selten
+        const f32 clumpN = gradientNoise(x / 7.0 + 3.0, z / 7.0 - 11.0) * 0.7f + gradientNoise(x / 2.6 - 7.0, z / 2.6 + 2.0) * 0.3f + 0.5f;
+        const f32 thr  = 0.78f - 0.42f * hab;
+        const f32 inC  = sstep(thr, thr + 0.12f, clumpN);
+        if (rng.f() > inC * (0.35f + 0.65f * hab)) continue;
+        const f32 edgeShrink = 0.55f + 0.45f * sstep(thr + 0.05f, thr + 0.2f, clumpN);   // am Rand der Gruppe kleiner
+
+        // Art wählen: in einer Gruppe meist dieselbe Sorte (wie gewachsen)
         const f32 sortN = gradientNoise(x / 9.0 + 41.0, z / 9.0 - 5.0) * 0.5f + 0.5f;
         i32 cell;
         f32 size;
-        if (kind == Kind::Meadow) {
-            const bool flower = rng.f() < 0.62f;
-            cell = flower ? (i32)(std::clamp(sortN + (rng.f() - 0.5f) * 0.25f, 0.f, 0.999f) * 17.f)
-                          : 17 + (i32)(rng.f() * 14.99f);
-            size = flower ? 0.55f + 0.35f * rng.f() : 0.7f + 0.5f * rng.f();
-        } else if (kind == Kind::Forest) {
-            const bool flower = rng.f() < 0.2f;
-            cell = flower ? (i32)(rng.f() * 16.99f) : 17 + (i32)(std::clamp(sortN + (rng.f() - 0.5f) * 0.4f, 0.f, 0.999f) * 15.f);
-            size = 0.7f + 0.6f * rng.f();
+        if (kind == Kind::Meadow || kind == Kind::Forest) {
+            // feucht und offen: Blumen; Waldrand, Fels, Wegrand: Kräuter und Büschel
+            const f32 flowerP = std::clamp(wet * 0.8f + (1.f - ff) * 0.35f - rockE * 0.3f - edge * 0.25f, 0.05f, 0.85f)
+                              * (kind == Kind::Forest ? 0.5f : 1.f);
+            const bool flower = (gradientNoise(x / 5.0 - 13.0, z / 5.0 + 29.0) * 0.5f + 0.5f) < flowerP;
+            cell = flower ? (i32)(std::clamp(sortN + (rng.f() - 0.5f) * 0.15f, 0.f, 0.999f) * 17.f)
+                          : 17 + (i32)(std::clamp(sortN + (rng.f() - 0.5f) * 0.2f, 0.f, 0.999f) * 14.99f);
+            size = (flower ? 0.5f + 0.3f * rng.f() : 0.65f + 0.45f * rng.f()) * (0.85f + 0.3f * wet);
         } else if (kind == Kind::Dry) {
-            cell = 32 + (i32)(std::clamp(sortN + (rng.f() - 0.5f) * 0.5f, 0.f, 0.999f) * 16.f);
+            cell = 32 + (i32)(std::clamp(sortN + (rng.f() - 0.5f) * 0.3f, 0.f, 0.999f) * 16.f);
             size = 0.7f + 0.6f * rng.f();
         } else {
-            cell = 48 + (i32)(std::clamp(sortN + (rng.f() - 0.5f) * 0.5f, 0.f, 0.999f) * 14.f);
+            cell = 48 + (i32)(std::clamp(sortN + (rng.f() - 0.5f) * 0.3f, 0.f, 0.999f) * 14.f);
             size = 0.55f + 0.45f * rng.f();
         }
+        size *= edgeShrink;
         const f32 u0 = (f32)(cell % 8) / 8.f, v0 = (f32)(cell / 8) / 8.f, du = 1.f / 8.f;
-        // Farbe: Bild leicht an die Umgebung angepasst, jede Pflanze etwas anders
-        const glm::vec3 tint = glm::mix(glm::vec3(1.f), gnd / std::max(0.01f, (gnd.r + gnd.g + gnd.b) / 3.f) * 0.95f, 0.30f)
-                             * (0.9f + 0.2f * rng.f());
-        const u32 abgr = 0xFF000000u | (u32)(std::clamp(tint.b, 0.f, 1.f) * 255.f) << 16
-                       | (u32)(std::clamp(tint.g, 0.f, 1.f) * 255.f) << 8 | (u32)(std::clamp(tint.r, 0.f, 1.f) * 255.f);
+        // Farbe: Bodenfarbe (der Shader färbt damit den Fuß und tönt leicht),
+        // Alpha = Helligkeit dieser Pflanze
+        const glm::vec3 g = glm::clamp(gnd, glm::vec3(0.f), glm::vec3(1.f));
+        const u32 abgr = (u32)(std::clamp(0.45f + 0.35f * rng.f(), 0.f, 1.f) * 255.f) << 24
+                       | (u32)(g.b * 255.f) << 16 | (u32)(g.g * 255.f) << 8 | (u32)(g.r * 255.f);
         const f32 rot = rng.f() * 3.1416f;
         for (int q = 0; q < 2; ++q) {   // zwei gekreuzte Karten
             const f32 a = rot + q * 1.5708f;
             const glm::vec3 side(std::cos(a) * size * 0.5f, 0.f, std::sin(a) * size * 0.5f);
             const u32 b = (u32)v.size();
             auto put = [&](glm::vec3 off, f32 uu, f32 vv) {
-                v.push_back({ x, y - 0.03f, z, off.x, off.y, off.z, abgr, u0 + uu * du, v0 + vv * du });
+                v.push_back({ x, y - 0.05f, z, off.x, off.y, off.z, abgr, u0 + uu * du, v0 + vv * du });
             };
             put(-side,                          0.02f, 0.99f);
             put( side,                          0.98f, 0.99f);

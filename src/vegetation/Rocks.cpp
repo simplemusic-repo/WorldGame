@@ -59,7 +59,8 @@ u32 pack(const glm::vec3& c) {
 RockField::Collider addRock(std::vector<RockVertex>& v, std::vector<u16>& idx, Rng& rng,
                             const glm::vec3& base, f32 size, const glm::vec3& col, f32 moss,
                             glm::vec2 grad = { 0.f, 0.f }, f32 sink = 0.f) {
-    constexpr int R = 12, S = 20;
+    // Auflösung nach Größe: Kiesel brauchen kein feines Netz (spart viele Dreiecke)
+    const int R = size < 0.4f ? 6 : size < 0.9f ? 9 : 12, S = size < 0.4f ? 10 : size < 0.9f ? 15 : 20;
     const bool big = size > 0.8f;
     const glm::vec3 scale(size * (0.85f + 0.3f * rng.f()),
                           size * (big ? 0.72f + 0.25f * rng.f() : 0.45f + 0.3f * rng.f()),
