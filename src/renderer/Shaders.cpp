@@ -91,6 +91,8 @@ void setStageTexture(uint8_t stage, bgfx::UniformHandle sampler, bgfx::TextureHa
 bgfx::UniformHandle g_forestSampler = BGFX_INVALID_HANDLE;
 bgfx::TextureHandle g_forestTex = BGFX_INVALID_HANDLE;
 void setForestFloorTexture(bgfx::UniformHandle sampler, bgfx::TextureHandle tex) { g_forestSampler = sampler; g_forestTex = tex; }
+bgfx::UniformHandle g_canyonSampler = BGFX_INVALID_HANDLE;
+bgfx::TextureHandle g_canyonTex = BGFX_INVALID_HANDLE;
 bgfx::UniformHandle g_sandSampler = BGFX_INVALID_HANDLE, g_crackSampler = BGFX_INVALID_HANDLE;
 bgfx::TextureHandle g_sandTex = BGFX_INVALID_HANDLE, g_crackTex = BGFX_INVALID_HANDLE;
 void setDesertTextures(bgfx::UniformHandle sandS, bgfx::TextureHandle sand, bgfx::UniformHandle crackS, bgfx::TextureHandle crack) {
@@ -104,9 +106,9 @@ void bindForestFloor() {
     if (bgfx::isValid(g_snowSampler) && bgfx::isValid(g_snowTex)) bgfx::setTexture(13, g_snowSampler, g_snowTex);
     if (bgfx::isValid(g_sandSampler) && bgfx::isValid(g_sandTex)) bgfx::setTexture(14, g_sandSampler, g_sandTex);
     if (bgfx::isValid(g_crackSampler) && bgfx::isValid(g_crackTex)) bgfx::setTexture(15, g_crackSampler, g_crackTex);
+    static bgfx::UniformHandle s_canyonWall = bgfx::createUniform("s_canyonWall", bgfx::UniformType::Sampler);
+    if (bgfx::isValid(g_canyonTex)) bgfx::setTexture(0, s_canyonWall, g_canyonTex);
 }
-bgfx::UniformHandle g_canyonSampler = BGFX_INVALID_HANDLE;
-bgfx::TextureHandle g_canyonTex = BGFX_INVALID_HANDLE;
 void setCanyonTexture(bgfx::UniformHandle sampler, bgfx::TextureHandle tex) { g_canyonSampler = sampler; g_canyonTex = tex; }
 void bindCanyon() {
     if (bgfx::isValid(g_canyonSampler) && bgfx::isValid(g_canyonTex)) bgfx::setTexture(6, g_canyonSampler, g_canyonTex);

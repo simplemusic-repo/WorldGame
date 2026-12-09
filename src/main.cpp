@@ -459,7 +459,10 @@ int main(int /*argc*/, char** /*argv*/) {
         }
         if (worldReady && !playerPlaced) {
             detail.update({ 0.f, 0.f, 0.f }, world, origin);
-            player.place({ 0.f, standY(0.f, 0.f), 0.f }, 0.f);   // Blick nach Süden (+z) zu den Alpen
+            player.place({ 0.f, standY(0.f, 0.f), 0.f }, std::getenv("WG_HEADING") ? (f32)std::atof(std::getenv("WG_HEADING")) : 0.f);
+            if (std::getenv("WG_HPROFILE"))
+                for (f32 dx = -600.f; dx <= 600.f; dx += 50.f)
+                    SDL_Log("Profil x=%.0f: %.1f", dx, wg::detailedHeight(world, origin, dx, 0.f, 1.f, nullptr));   // Blick nach Süden (+z) zu den Alpen
             player.applyCamera(camera, world, origin);
             clouds.update(0.f, camera.position(), player.position().y, true);
             playerPlaced = true;

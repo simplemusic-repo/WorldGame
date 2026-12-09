@@ -101,6 +101,29 @@ f32 desertWeight(const WorldData& world, f64 lat, f64 lon) {
     return (a + (b - a) * u) + ((c + (d - c) * u) - (a + (b - a) * u)) * v;
 }
 
+// Tafelberg- und Canyon-Landschaft (wie im Südwesten der USA): in großen
+// trockenen Gebieten zusammenhängende Hochflächen mit steilen, gestuften
+// Wänden, dazwischen Schluchten und Täler – nicht einzelne Berge.
+// Ergebnis in Höhen-Dateneinheiten (wie smoothHeightAt).
+f32 mesaAt(const WorldData& world, f64 lat, f64 lon) {
+    const f32 dry = desertWeight(world, lat, lon);
+    if (dry < 0.02f) return 0.f;
+    const f64 z = -lat * 111320.0, x = lon * 111320.0 * std::cos(lat * 3.14159265358979 / 180.0);
+    // ganze Regionen (Dutzende km) sind Canyon-Land, andere bleiben Sand
+    const f32 region = std::clamp((noise2(x / 26000.0 + 17.0, z / 26000.0 - 41.0) + 0.05f) * 3.0f, 0.f, 1.f) * std::min(1.f, dry * 1.4f);
+    if (region < 0.01f) return 0.f;
+    // Form der Hochflächen: groß und verzweigt, mit Schluchten
+    const f64 wx = noise2(x / 5000.0 + 3.0, z / 5000.0) * 900.0, wz = noise2(x / 5000.0, z / 5000.0 + 7.0) * 900.0;
+    const f32 m = noise2((x + wx) / 2600.0 - 5.0, (z + wz) / 2600.0 + 9.0) * 0.75f
+                + noise2((x + wx) / 800.0 + 13.0, (z + wz) / 800.0 - 2.0) * 0.25f;
+    auto cliff = [](f32 a, f32 b, f32 v) { const f32 t = std::clamp((v - a) / (b - a), 0.f, 1.f); return t * t * (3.f - 2.f * t); };
+    const f32 lvl1 = cliff(0.040f, 0.050f, m);        // erste Wand (steil)
+    const f32 lvl2 = cliff(0.300f, 0.310f, m) * 0.55f;  // obere Stufe
+    const f32 talus = cliff(0.00f, 0.045f, m) * 0.12f; // Schuttfuß
+    const f32 H = 55.f + 30.f * (noise2(x / 9000.0 - 7.0, z / 9000.0 + 3.0) + 0.7f);
+    return region * H * (lvl1 * 0.88f + talus + lvl2);
+}
+
 // Sandverwehungen: geschwungene Dünenrücken quer zum Wind (sanfte Luv-,
 // etwas steilere Leeseite, Kamm weich gerundet), nur hier und da
 f32 duneAt(f64 x, f64 z) {
@@ -115,13 +138,10 @@ f32 duneAt(f64 x, f64 z) {
     // Stärke wechselt großflächig: viele Flächen fast flach, manche Felder hoch
     const f32 patch = std::clamp((noise2(x / 420.0 - 11.0, z / 420.0 + 5.0) + 0.45f) * 1.6f, 0.f, 1.f);
     const f32 len = 0.6f + 0.4f * (noise2(x / 90.0 + 41.0, z / 90.0 - 2.0) + 0.7f) / 1.4f;   // Kämme mal kürzer
-    // dazu kleinere Sandwellen (~18 m), nur hier und da, mit eigener Richtung
-    const f64 warp2 = noise2(x / 120.0 - 5.0, z / 120.0 + 2.0) * 25.0;
-    const f64 a2 = (x * 0.80 + z * 0.60 + warp2) / 18.0;
-    f32 f2 = (f32)(a2 - std::floor(a2));
-    const f32 r2 = f2 < 0.72f ? f2 / 0.72f : (1.f - f2) / 0.28f;
+    // dazu unregelmäßige kleine Sandbuckel (verzweigte Kämme, keine Parallelen)
+    const f32 rg = 1.f - std::abs(noise2(x / 22.0 - 5.0, z / 22.0 + 2.0) * 1.4f);
     const f32 patch2 = std::clamp((noise2(x / 160.0 + 23.0, z / 160.0 - 17.0) - 0.05f) * 2.5f, 0.f, 1.f);
-    return prof * patch * len * 6.0f + r2 * r2 * (3.f - 2.f * r2) * patch2 * 0.45f;   // bis ~5 m hoch
+    return prof * patch * len * 6.0f + rg * rg * rg * patch2 * 0.5f;   // bis ~5 m hoch
 }
 
 f32 groundBumpsAt(WorldData& world, f64 lat, f64 lon, f32 smoothM) {
@@ -130,7 +150,7 @@ f32 groundBumpsAt(WorldData& world, f64 lat, f64 lon, f32 smoothM) {
         const f32 dw = desertWeight(world, lat, lon);
         if (dw > 0.001f) {
             const f64 z = -lat * 111320.0, x = lon * 111320.0 * std::cos(lat * 3.14159265358979 / 180.0);
-            gd += duneAt(x, z) * dw;
+            gd += duneAt(x, z) * dw * (mesaAt(world, lat, lon) > 2.f ? 0.15f : 1.f);
         }
         // kleines Relief je nach Boden: Wiesen leicht buckelig, Wälder mit Hügelchen
         // und Wurzelbuckeln, alles mal ruhiger, mal unruhiger (nie gleichförmig)
@@ -193,7 +213,7 @@ f32 smoothHeightAt(WorldData& world, f64 lat, f64 lon) {
         for (int j = 0; j < 4; ++j) sampleGround(world, r - 1 + i, c - 1 + j, h[j], l, w);
         rows[i] = catmull(h[0], h[1], h[2], h[3], u);
     }
-    return catmull(rows[0], rows[1], rows[2], rows[3], v);
+    return catmull(rows[0], rows[1], rows[2], rows[3], v) + mesaAt(world, lat, lon);
 }
 
 f32 detailedHeight(WorldData& world, const WorldOrigin& o, f32 x, f32 z, f32 weight, bool* waterOut) {

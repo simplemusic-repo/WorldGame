@@ -393,7 +393,16 @@ f32 coverAt(f32 cover, f32 x, f32 z) {
 
 } // namespace
 
+f32 mesaAt(const WorldData& world, f64 lat, f64 lon);
 void forestStats(const WorldData& world) {
+    if (std::getenv("WG_MESASCAN")) {
+        int found = 0;
+        for (f64 la = 34.0; la > 15.0 && found < 6; la -= 0.37)
+            for (f64 lo = -10.0; lo < 30.0 && found < 6; lo += 0.41) {
+                const f32 mv = mesaAt(world, la, lo);
+                if (mv > 50.f) { SDL_Log("Tafelberg: %.2f,%.2f  %.0f", la, lo, mv); ++found; }
+            }
+    }
     // Prüfung: welcher Anteil der Landfläche wird im Spiel zu Wald?
     Rng rng(12345);
     int land = 0, forest = 0, hasData = 0, anyT = 0;
@@ -676,7 +685,7 @@ TreeField::Chunk TreeField::build(i32 cx, i32 cz, bool far, bool leafy, WorldDat
         }
 
     // ── Wüste: Tafelberge und Felsnadeln (Raster 640 m, selten) ──
-    if (sp.desert) {
+    if (false && sp.desert) {   // ersetzt durch zusammenhängendes Canyon-Land im Gelände (mesaAt)
         constexpr f32 kB = 640.f;
         const i64 bx0 = (i64)std::floor(x0 / kB), bz0 = (i64)std::floor(z0 / kB);
         const i64 bx1 = (i64)std::floor((x0 + size) / kB), bz1 = (i64)std::floor((z0 + size) / kB);

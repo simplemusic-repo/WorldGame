@@ -49,7 +49,7 @@ const glm::vec3 kClimateColor[(int)Climate::Count] = {
     { 86, 146,  62},   // Gemäßigt
     {156, 168,  84},   // Mediterran
     {176, 184, 102},   // Steppe
-    {224, 198, 150},   // Wüste
+    {214, 194, 162},   // Wüste
     {196, 176,  92},   // Savanne
     { 34, 112,  50},   // Regenwald
 };
@@ -90,7 +90,7 @@ const glm::vec3 kVegColor[(int)Vegetation::Count] = {
     {136, 188,  74},   // Grasland / Steppe
     {196, 176,  92},   // Savanne
     {176, 160,  96},   // Trockenbusch
-    {224, 198, 150},   // Wüste
+    {214, 194, 162},   // Wüste
     { 40, 128,  56},   // tropischer Regenwald
     {120, 150,  64},   // tropischer Trockenwald
     {118, 174,  70},   // lichter Wald
@@ -235,6 +235,8 @@ f32 cellHeightAt(WorldData& world, f64 lat, f64 lon, bool* water) {
 }
 
 // Weiche Höhe an einer (gebrochenen) Zellkoordinate: Catmull-Rom über 4×4 Zellen
+f32 mesaAt(const WorldData& world, f64 lat, f64 lon);   // DetailPatch.cpp
+
 f32 smoothCellHeight(WorldData& world, f64 fr, f64 fc) {
     const i64 r = (i64)std::floor(fr), c = (i64)std::floor(fc);
     const f32 v = (f32)(fr - r), u = (f32)(fc - c);
@@ -244,7 +246,8 @@ f32 smoothCellHeight(WorldData& world, f64 fr, f64 fc) {
         for (int j = 0; j < 4; ++j) sampleGround(world, r - 1 + i, c - 1 + j, h[j], l, w);
         rows[i] = catmullRom(h[0], h[1], h[2], h[3], u);
     }
-    return catmullRom(rows[0], rows[1], rows[2], rows[3], v);
+    const f64 deg = world.info().cellDeg;
+    return catmullRom(rows[0], rows[1], rows[2], rows[3], v) + mesaAt(world, 90.0 - (fr + 0.5) * deg, -180.0 + (fc + 0.5) * deg);
 }
 
 // Exakt die Oberfläche der Gelände-Kacheln (weiche Punkte im 1/S-Raster, dazwischen Dreiecke)
@@ -291,6 +294,7 @@ void TerrainTile::build(WorldData& world, const WorldOrigin& o) {
     auto cellL = [&](i32 ci, i32 cj) { return lvl[(size_t)(std::clamp(ci, -B, N + B) + B) * G + (std::clamp(cj, -B, N + B) + B)]; };
     // weiche Höhe an gebrochener Zellkoordinate (relativ zu row0/col0)
     auto smoothAt = [&](f32 fr, f32 fc) {
+        const f32 mesa = mesaAt(world, 90.0 - (row0 + fr + 0.5) * deg, -180.0 + (col0 + fc + 0.5) * deg);
         const i32 r = (i32)std::floor(fr), c = (i32)std::floor(fc);
         const f32 v = fr - r, u = fc - c;
         f32 rows[4];
@@ -299,7 +303,7 @@ void TerrainTile::build(WorldData& world, const WorldOrigin& o) {
             rows[i] = catmullRom(cellH(ri, std::clamp(c - 1, -B, N + B)), cellH(ri, std::clamp(c, -B, N + B)),
                                  cellH(ri, std::clamp(c + 1, -B, N + B)), cellH(ri, std::clamp(c + 2, -B, N + B)), u);
         }
-        return catmullRom(rows[0], rows[1], rows[2], rows[3], v);
+        return catmullRom(rows[0], rows[1], rows[2], rows[3], v) + mesa;
     };
 
     const f32 s   = o.heightScale;

@@ -27,6 +27,7 @@ SAMPLER2D(s_forestTex, 12);  // Waldboden (Nadelstreu)
 SAMPLER2D(s_snowTex, 13);    // gemalter Schnee (Tileset)
 SAMPLER2D(s_sandTex, 14);    // gemalter Wüstensand (Tileset)
 SAMPLER2D(s_crackTex, 15);   // rissige trockene Erde (Tileset)
+SAMPLER2D(s_canyonWall, 0);  // Canyon-Wand (Tileset) für Steilhänge im Trockenland
 
 // Waldboden ohne sichtbare Wiederholung: zwei gedrehte Lagen, weich gemischt
 vec3 wg_forestTex(vec2 q, float bias)
@@ -111,7 +112,7 @@ void main()
             vec3  cp  = texture2DBias(s_crackTex, rq * 0.12, 0.8).rgb / vec3(0.939, 0.727, 0.470);
             float crk = smoothstep(0.55, 0.75, wg_noise(q * 0.008 + vec2(7.0, 3.0)) * 0.8 + wg_noise(q * 0.05) * 0.2);
             vec3  dp  = mix(sp, cp, max(crk * sandE * 0.3, dryE * (0.3 + 0.6 * crk)));
-            dp  = mix(dp, vec3_splat(dot(dp, vec3(0.333))), 0.45);   // Sand nicht zitronengelb
+            dp  = mix(dp, vec3_splat(dot(dp, vec3(0.333))), 0.6);   // Sand nicht zitronengelb
             pat = mix(pat, dp, clamp(sandE + dryE * 0.8, 0.0, 1.0));
         }
         vec3  tinted = pat * v_color0.rgb;
@@ -134,24 +135,23 @@ void main()
                     * smoothstep(-0.03, 0.03, v_color0.r - v_color0.g);   // weich, sonst Kanten entlang der Dreiecke
         if (sandW > 0.001)
         {
-            // Rippeln: schiefes Profil (flach hoch, steil ab), Richtung durch Verbiegen wechselnd,
-            // nur hier und da deutlich – dazwischen glatter Sand
-            vec2  wd  = vec2(0.93, 0.37);
-            float ph  = dot(q, wd) + wg_noise(q * 0.004 + vec2(3.0, 8.0)) * 60.0 + wg_noise(q * 0.045) * 9.0
-                      + wg_noise(q * 0.21 + vec2(4.0, 1.0)) * 1.4;
-            float w1  = fract(ph / 0.9);
-            float w2  = fract((ph + wg_noise(q * 0.012) * 30.0) / 3.2);
-            float p1  = w1 < 0.7 ? smoothstep(0.0, 0.7, w1) : 1.0 - smoothstep(0.7, 1.0, w1);
-            float p2  = w2 < 0.7 ? smoothstep(0.0, 0.7, w2) : 1.0 - smoothstep(0.7, 1.0, w2);
-            float patchA = smoothstep(0.42, 0.70, wg_noise(q * 0.008 + vec2(9.0, 2.0)) * 0.7 + wg_noise(q * 0.03 + vec2(1.0, 7.0)) * 0.3);
-            float patchB = smoothstep(0.58, 0.80, wg_noise(q * 0.005 + vec2(-4.0, 13.0)) * 0.8 + wg_noise(q * 0.04 + vec2(6.0, 2.0)) * 0.2);
-            float brk    = smoothstep(0.25, 0.65, wg_noise(q * 0.06 + vec2(2.0, -9.0)));   // Kämme laufen aus
-            float near1 = 1.0 - smoothstep(15.0, 50.0, dist);
+            // Sand wie in BotW: feine Windrippeln (~35 cm), wellig verbogen, mal
+            // unterbrochen, Richtung wechselt großräumig – dazu weiche verzweigte Kämme.
+            // Wirkt durch das Relief (Licht/Schatten), nicht durch Farbe.
+            vec2  wq   = q + vec2(wg_noise(q * 0.012), wg_noise(q * 0.012 + vec2(5.3, 1.7))) * 55.0
+                           + vec2(wg_noise(q * 0.21), wg_noise(q * 0.21 + vec2(2.1, 7.4))) * 1.2;
+            float ph   = dot(wq, vec2(0.93, 0.37)) / 0.30 + wg_noise(q * 0.9) * 1.5;   // Kämme wackeln, gabeln sich
+            float fr   = fract(ph);
+            float prof = fr < 0.68 ? smoothstep(0.0, 0.68, fr) : 1.0 - smoothstep(0.68, 1.0, fr);   // flach hoch, steil ab
+            float brk  = smoothstep(0.35, 0.75, wg_noise(q * 0.35 + vec2(1.0, 4.0))) * (0.6 + 0.4 * wg_noise(q * 1.3));             // Rippeln laufen aus
+            float nearR = 1.0 - smoothstep(8.0, 35.0, dist);
+            float patchA = smoothstep(0.30, 0.60, wg_noise(q * 0.006 + vec2(9.0, 2.0)));
+            float r1  = 1.0 - abs(wg_noise(wq * 0.09) * 2.0 - 1.0);
             float near2 = 1.0 - smoothstep(40.0, 160.0, dist);
-            float rip  = (p1 * patchA * near1 * 0.6 + p2 * patchB * near2 * 0.7) * (0.35 + 0.65 * brk);
+            float rip  = prof * brk * nearR * (0.55 + 0.45 * patchA) + r1 * r1 * r1 * patchA * near2 * 0.5;
             col *= 1.0 - 0.05 * rip * sandW;     // kaum Farbe – das Relief macht die Wellen
-            hb  += 0.32 * rip * sandW;
-            bumpK = max(bumpK, 1.0 + 1.2 * sandW * max(patchA, patchB));
+            hb  += 0.16 * rip * sandW;
+            bumpK = max(bumpK, 1.0 + 1.3 * sandW * nearR);
         }
     }
     // Wiesen: hier und da große kahle Stellen (Erde, Kies, Felsplatten) und
@@ -376,6 +376,23 @@ void main()
 
     // kleine Buckel und Mulden (feiner als das Bodennetz), im Wald mehr
     hb += (wg_fbm(q * 0.42 + vec2(3.0, 7.0)) - 0.5) * (0.7 + 0.8 * v_flow.x) * (1.0 - snowA);
+    // Trockenland: Steilwände der Tafelberge und Schluchten in Canyon-Schichten
+    {
+        float desC = smoothstep(0.08, 0.20, v_color0.r - v_color0.b) * smoothstep(-0.03, 0.03, v_color0.r - v_color0.g);
+        float sl0  = mix(0.16, 0.05, smoothstep(250.0, 600.0, dist));   // fern: Wände sind grob → früher Schichten
+        float cw   = desC * smoothstep(sl0, sl0 + 0.2, slope + (mid - 0.5) * 0.1);
+        if (cw > 0.01 && tq > 0.5)
+        {
+            float vv = v_worldPos.y / 60.0 + wg_noise(q * 0.004) * 0.15;
+            vec3  ca = texture2DBias(s_canyonWall, vec2(v_worldPos.z / 80.0, vv), 1.0).rgb;
+            vec3  cb = texture2DBias(s_canyonWall, vec2(v_worldPos.x / 80.0, vv), 1.0).rgb;
+            float wx = abs(n.x), wz = abs(n.z);
+            vec3  cc = (ca * wx + cb * wz) / (wx + wz + 1e-3);
+            col = mix(col, cc * 1.02, cw);
+            hb  = mix(hb, dot(cc, vec3(0.333)) * 1.3, cw);
+            bumpK = max(bumpK, 1.0 + cw);
+        }
+    }
     vec3 nGeo = n;   // Form ohne Relief: bestimmt Licht/Schatten-Grenze (sonst dunkle Körner)
     // Relief aus den Texturen (nah stark, fern aus → kein Flimmern)
     if (tq > 0.5) n = wg_bump(n, v_worldPos, hb, (0.28 * nearW + 0.10 * midW) * bumpK * (1.0 - snowA * 0.35) * min(tq * 0.5, 1.0));
