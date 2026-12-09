@@ -139,12 +139,15 @@ void main()
             // unterbrochen, Richtung wechselt großräumig – dazu weiche verzweigte Kämme.
             // Wirkt durch das Relief (Licht/Schatten), nicht durch Farbe.
             vec2  wq   = q + vec2(wg_noise(q * 0.012), wg_noise(q * 0.012 + vec2(5.3, 1.7))) * 55.0
+                           + vec2(wg_noise(q * 0.07 + vec2(3.3, 0.4)), wg_noise(q * 0.07 + vec2(8.1, 2.2))) * 4.0
                            + vec2(wg_noise(q * 0.21), wg_noise(q * 0.21 + vec2(2.1, 7.4))) * 1.2;
-            float ph   = dot(wq, vec2(0.93, 0.37)) / 0.30 + wg_noise(q * 0.9) * 1.5;   // Kämme wackeln, gabeln sich
+            float lam  = 0.24 + 0.22 * wg_noise(q * 0.05 + vec2(6.0, 3.0));                    // Abstand wechselt
+            float ph   = dot(wq, vec2(0.93, 0.37)) / lam + wg_noise(q * 0.9) * 1.8;   // Kämme wackeln, gabeln sich
             float fr   = fract(ph);
             float prof = fr < 0.68 ? smoothstep(0.0, 0.68, fr) : 1.0 - smoothstep(0.68, 1.0, fr);   // flach hoch, steil ab
-            float brk  = smoothstep(0.35, 0.75, wg_noise(q * 0.35 + vec2(1.0, 4.0))) * (0.6 + 0.4 * wg_noise(q * 1.3));             // Rippeln laufen aus
-            float nearR = 1.0 - smoothstep(8.0, 35.0, dist);
+            float brk  = smoothstep(0.38, 0.72, wg_noise(q * 0.35 + vec2(1.0, 4.0))) * smoothstep(0.2, 0.6, wg_noise(q * 0.09 + vec2(4.0, 9.0)))
+                       * (0.5 + 0.5 * wg_noise(q * 1.3));             // Rippeln laufen aus
+            float nearR = 1.0 - smoothstep(6.0, 24.0, dist);
             float patchA = smoothstep(0.30, 0.60, wg_noise(q * 0.006 + vec2(9.0, 2.0)));
             float r1  = 1.0 - abs(wg_noise(wq * 0.09) * 2.0 - 1.0);
             float near2 = 1.0 - smoothstep(40.0, 160.0, dist);
