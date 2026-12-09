@@ -49,8 +49,12 @@ void PlayerController::update(Window& win, f32 dt, WorldData& world, const World
     if (rmb) m_heading = m_camYaw;   // Figur schaut dahin, wohin die Kamera schaut
 
     // Zoom (WoW: Mausrad) – weich zum Ziel gleiten statt springen
-    if (win.mouseWheel() != 0.f)
-        m_camDistTarget = std::clamp(m_camDistTarget * std::pow(0.865f, win.mouseWheel()), 1.2f, maxCamDist);   // 10 % langsamer
+    // Zoom: Strg + Mausrad oder +/− (das Mausrad allein wählt das Feld der Leiste)
+    f32 zoom = (SDL_GetModState() & KMOD_CTRL) ? win.mouseWheel() : 0.f;
+    if (win.keyDown(SDL_SCANCODE_KP_PLUS) || win.keyDown(SDL_SCANCODE_EQUALS) || win.keyDown(SDL_SCANCODE_RIGHTBRACKET)) zoom += dt * 4.f;
+    if (win.keyDown(SDL_SCANCODE_KP_MINUS) || win.keyDown(SDL_SCANCODE_MINUS)) zoom -= dt * 4.f;
+    if (zoom != 0.f)
+        m_camDistTarget = std::clamp(m_camDistTarget * std::pow(0.865f, zoom), 1.2f, maxCamDist);
     m_camDist += (m_camDistTarget - m_camDist) * (1.f - std::exp(-dt * 6.f));   // weicher
 
     // ── Tastatur ──────────────────────────────────────────────
@@ -67,8 +71,7 @@ void PlayerController::update(Window& win, f32 dt, WorldData& world, const World
     const bool s = win.keyDown(SDL_SCANCODE_S) || win.keyDown(SDL_SCANCODE_DOWN);
     const bool a = win.keyDown(SDL_SCANCODE_A) || win.keyDown(SDL_SCANCODE_LEFT);
     const bool d = win.keyDown(SDL_SCANCODE_D) || win.keyDown(SDL_SCANCODE_RIGHT);
-    const bool q = win.keyDown(SDL_SCANCODE_Q);
-    const bool e = win.keyDown(SDL_SCANCODE_E);
+    const bool q = false, e = false;   // E öffnet jetzt die Tasche (seitwärts: rechte Maustaste + A/D)
 
     f32 strafe = 0.f;   // + = links
     if (rmb) { strafe += a ? 1.f : 0.f; strafe -= d ? 1.f : 0.f; }

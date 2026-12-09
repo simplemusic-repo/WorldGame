@@ -21,6 +21,8 @@
 #include "sky/DayNight.h"
 #include "voxel/VoxelWorld.h"
 #include "core/Theme.h"
+#include "game/Inventory.h"
+#include "ui/Font.h"
 #include "world/WorldData.h"
 #include "world/WorldDownloader.h"
 
@@ -155,10 +157,19 @@ int main(int /*argc*/, char** /*argv*/) {
         wg::bindShadowTexture();
         wg::bindWear();
     };
-    // Symbole für den Schnellwahl-Balken (gleiche Tilesets)
-    bgfx::TextureHandle hotIcon[9];
-    for (auto& t : hotIcon) t = BGFX_INVALID_HANDLE;
-    int hotSel = 0;
+    // Symbole für Leiste und Tasche: je Texturebene ein Bild (gleiche Tilesets)
+    bgfx::TextureHandle layerIcon[wg::LCount];
+    for (auto& t : layerIcon) t = BGFX_INVALID_HANDLE;
+    wg::Inventory inv;   // leere Hände am Anfang; abgebaute Blöcke kommen hinein
+    inv.load();
+    bool bagOpen = false;
+    // was ein Block beim Abbauen ergibt (Gras/Waldboden → Erde, Stein → Steinplatten)
+    auto dropOf = [](u8 b) -> u8 {
+        if (b == wg::BGrass || b == wg::BForest || b == wg::BPath) return wg::BDirt;
+        if (b == wg::BStone) return wg::BCobble;
+        if (b == wg::BWater) return 0;
+        return b;
+    };
 
     // Figuren: Gnom und Gnomin aus Blöcken (Haut-Tileset)
     struct Hero { int skin; const char* name; };
@@ -179,13 +190,9 @@ int main(int /*argc*/, char** /*argv*/) {
             layerFiles.push_back(p);
         }
         blockTex = wg::loadTextureArray(layerFiles);
-        for (int i = 0; i < 9; ++i) {
-            if (bgfx::isValid(hotIcon[i])) bgfx::destroy(hotIcon[i]);
-            const wg::BlockInfo& bi = wg::kBlocks[wg::kHotbar[i]];
-            std::string ip = wg::Theme::file(std::string("textures/") + wg::kBlockLayerFiles[bi.top == wg::LGrass ? wg::LGrass : bi.side]);
-            std::error_code ec;
-            if (!fs::exists(ip, ec)) ip = wg::Theme::file("textures/grass.jpg");
-            hotIcon[i] = wg::loadTextureMipmapped(ip);
+        for (int i = 0; i < wg::LCount; ++i) {
+            if (bgfx::isValid(layerIcon[i])) bgfx::destroy(layerIcon[i]);
+            layerIcon[i] = wg::loadTextureMipmapped(layerFiles[(size_t)i]);
         }
         const std::string skins = wg::Theme::file("skins/gnome_skins.jpg");
         figure.load(skins, heroSkin, true);
@@ -196,6 +203,8 @@ int main(int /*argc*/, char** /*argv*/) {
         starTex = wg::loadTextureMipmapped(wg::Theme::file("textures/stars.png"), BGFX_SAMPLER_V_CLAMP);
     };
     loadThemeTextures();
+    wg::Font uiFont;   // Zahlen und Namen in Leiste und Tasche
+    uiFont.load(wg::Theme::file("fonts/Sniglet-ExtraBold.ttf"), 48.f);
 
     wg::GameMenu menu;
     menu.init(assets);
@@ -395,7 +404,8 @@ int main(int /*argc*/, char** /*argv*/) {
         const u32 sw = renderer.width(), sh = renderer.height();
 
         if (window.keyPressed(SDL_SCANCODE_ESCAPE)) {
-            if (worldMap.isOpen()) worldMap.setOpen(false, 0, 0);
+            if (bagOpen) { bagOpen = false; inv.returnHeld(); }
+            else if (worldMap.isOpen()) worldMap.setOpen(false, 0, 0);
             else if (menu.isOpen()) menu.close();
             else { menu.open(); SDL_SetRelativeMouseMode(SDL_FALSE); }
         }
@@ -450,6 +460,12 @@ int main(int /*argc*/, char** /*argv*/) {
             player.applyCamera(camera, world, origin);
             clouds.update(0.f, camera.position(), player.position().y, true);
             playerPlaced = true;
+            if (const char* ut = std::getenv("WG_UITEST")) {   // Test: Tasche/Karte offen, ein paar Blöcke
+                inv.add(wg::BDirt, 40); inv.add(wg::BLogOak, 12); inv.add(wg::BCobble, 64); inv.add(wg::BCobble, 9); inv.add(wg::BLeafOak, 5);
+                inv.add(wg::BSand, 3); inv.add(wg::BSnow, 1); inv.add(wg::BGravel, 20); inv.add(wg::BLogBirch, 7); inv.add(wg::BScree, 2);
+                if (!std::strcmp(ut, "bag")) bagOpen = true;
+                if (!std::strcmp(ut, "map")) { double la, lo; origin.toLatLon(player.position(), la, lo); worldMap.setOpen(true, la, lo); }
+            }
         }
 
         // ── Steuerung ────────────────────────────────────────
@@ -478,9 +494,20 @@ int main(int /*argc*/, char** /*argv*/) {
             showStats = !showStats;
             bgfx::setDebug(BGFX_DEBUG_TEXT | (showStats ? BGFX_DEBUG_STATS : 0));
         }
-        for (int i = 0; i < 9; ++i)   // Schnellwahl 1–9
-            if (!uiBlocks && window.keyPressed((SDL_Scancode)(SDL_SCANCODE_1 + i))) hotSel = i;
-        if (!uiBlocks && worldMap.isOpen() == false && window.keyPressed(SDL_SCANCODE_KP_MULTIPLY)) {}
+        // Leiste: Tasten 1–9 und Mausrad; Tasche: E
+        if (!uiBlocks && worldReady && !worldMap.isOpen()) {
+            for (int i = 0; i < 9; ++i)
+                if (window.keyPressed((SDL_Scancode)(SDL_SCANCODE_1 + i))) inv.selected = i;
+            const f32 wh = window.mouseWheel();
+            if (wh != 0.f && !(SDL_GetModState() & KMOD_CTRL) && !bagOpen)
+                inv.selected = ((inv.selected - (wh > 0.f ? 1 : -1)) % 9 + 9) % 9;
+            if (window.keyPressed(SDL_SCANCODE_E) && !flying) {
+                bagOpen = !bagOpen;
+                if (!bagOpen) inv.returnHeld();
+                SDL_SetRelativeMouseMode(SDL_FALSE);
+            }
+        }
+        if (uiBlocks && bagOpen) { bagOpen = false; inv.returnHeld(); }
 
         // Strahl durch den Mauszeiger (für Markieren, Abbauen, Setzen)
         auto mouseRay = [&](f32 mx, f32 my, glm::vec3& ro, glm::vec3& rd) {
@@ -503,7 +530,7 @@ int main(int /*argc*/, char** /*argv*/) {
         f32 hl[4] = { 0.f, 0.f, 0.f, 0.f };
 
         if (worldReady && !flying) {
-            const bool control = !worldMap.isOpen() && !uiBlocks;
+            const bool control = !worldMap.isOpen() && !uiBlocks && !bagOpen;
             if (control) worldMap.handleMinimapInput(window, sw, sh);
             if (control) player.update(window, dt, world, origin);
             // Abbauen (linke Maus) / Setzen (rechte Maus): kurzer Klick ohne Ziehen
@@ -523,14 +550,15 @@ int main(int /*argc*/, char** /*argv*/) {
                             if (pick(c.x, c.y, hit)) {
                                 if (b == 0) {
                                     voxels.setBlock(hit.block.x, hit.block.y, hit.block.z, wg::BAir);
+                                    inv.add(dropOf(hit.id));
                                     figure.swing();
-                                } else {
+                                } else if (inv.selectedId() != 0) {
                                     const glm::ivec3 p = hit.block + hit.normal;
                                     const glm::vec3 pp = player.position();
                                     const bool inside = p.x + 1 > pp.x - 0.3f && p.x < pp.x + 0.3f && p.z + 1 > pp.z - 0.3f
                                                      && p.z < pp.z + 0.3f && p.y + 1 > pp.y && p.y < pp.y + 1.3f;
                                     if (!inside && !voxels.solidAt(p.x, p.y, p.z)) {
-                                        voxels.setBlock(p.x, p.y, p.z, wg::kHotbar[hotSel]);
+                                        voxels.setBlock(p.x, p.y, p.z, inv.takeSelected());
                                         figure.swing();
                                     }
                                 }
@@ -573,7 +601,7 @@ int main(int /*argc*/, char** /*argv*/) {
         if (worldReady) {
             voxels.update(flying ? camera.position() : player.position());
             editSaveT += dt;
-            if (editSaveT > 30.0) { editSaveT = 0.0; voxels.saveEdits(); }
+            if (editSaveT > 30.0) { editSaveT = 0.0; voxels.saveEdits(); if (inv.dirty) inv.save(); }
         }
 
         double camLat = 0, camLon = 0;
@@ -758,18 +786,57 @@ int main(int /*argc*/, char** /*argv*/) {
             if (worldMap.isOpen()) worldMap.drawMap(ui, sw, sh, pLat, pLon, mapAngle);
             else {
                 worldMap.drawMinimap(ui, sw, sh, pLat, pLon, mapAngle);
-                // Schnellwahl-Balken unten in der Mitte
+                // Leiste unten in der Mitte, darüber (E) die Tasche
                 const f32 slot = std::round(std::clamp((f32)sh * 0.055f, 40.f, 76.f)), gap = std::round(slot * 0.12f);
                 const f32 total = 9.f * slot + 8.f * gap, x0 = std::round(((f32)sw - total) * 0.5f), y0 = (f32)sh - slot - std::round(slot * 0.35f);
-                for (int i = 0; i < 9; ++i) {
-                    const f32 x = x0 + (f32)i * (slot + gap);
-                    const bool sel = i == hotSel;
-                    const f32 b = sel ? std::round(slot * 0.09f) : std::round(slot * 0.05f);
-                    ui.rect(x - b, y0 - b, slot + 2.f * b, slot + 2.f * b, sel ? glm::vec4(1.f, 0.93f, 0.55f, 1.f) : glm::vec4(0.12f, 0.10f, 0.09f, 0.85f));
-                    const u8 id = wg::kHotbar[i];
+                f32 mx = 0.f, my = 0.f;
+                window.mousePosPixels(mx, my);
+                int hover = -1;
+                auto drawItem = [&](f32 x, f32 y, f32 sz, const wg::ItemStack& st) {
+                    if (st.empty()) return;
+                    const wg::BlockInfo& bi = wg::kBlocks[st.id];
+                    const u8 layer = wg::isLog(st.id) ? bi.side : bi.top;
                     glm::vec4 tint(1.f);
-                    if (wg::isLeaf(id)) tint = glm::vec4(0.55f, 0.75f, 0.45f, 1.f);
-                    ui.rect(x, y0, slot, slot, tint, hotIcon[i]);
+                    if (wg::isLeaf(st.id)) tint = st.id == wg::BLeafAutumn ? glm::vec4(1.f, 0.62f, 0.25f, 1.f) : glm::vec4(0.62f, 0.80f, 0.48f, 1.f);
+                    const f32 pad = std::round(sz * 0.08f);
+                    ui.rect(x + pad, y + pad, sz - 2.f * pad, sz - 2.f * pad, tint, layerIcon[layer]);
+                    if (st.count > 1 && uiFont.valid()) {
+                        wg::TextStyle ts; ts.outlineWidth = 0.22f;
+                        const std::string n = std::to_string(st.count);
+                        const f32 px = std::round(sz * 0.36f);
+                        uiFont.draw(ui, x + sz - uiFont.measure(n, px) - pad * 0.6f, y + sz - px * 1.05f, px, n, ts);
+                    }
+                };
+                auto drawSlot = [&](int i, f32 x, f32 y, f32 sz, bool sel) {
+                    const f32 b = sel ? std::round(sz * 0.09f) : std::round(sz * 0.05f);
+                    ui.rect(x - b, y - b, sz + 2.f * b, sz + 2.f * b, sel ? glm::vec4(1.f, 0.93f, 0.55f, 1.f) : glm::vec4(0.12f, 0.10f, 0.09f, 0.85f));
+                    ui.rect(x, y, sz, sz, glm::vec4(0.30f, 0.25f, 0.21f, 0.75f));
+                    if (mx >= x && mx < x + sz && my >= y && my < y + sz) hover = i;
+                    drawItem(x, y, sz, inv.slot[i]);
+                };
+                for (int i = 0; i < 9; ++i) drawSlot(i, x0 + (f32)i * (slot + gap), y0, slot, i == inv.selected);
+                if (bagOpen) {
+                    const f32 bs = std::round(slot * 1.1f), bg = std::round(bs * 0.12f);
+                    const f32 bw = 4.f * bs + 3.f * bg, bx = std::round(((f32)sw - bw) * 0.5f), by = std::round((f32)sh * 0.5f - bw * 0.62f);
+                    const f32 frame = std::round(bs * 0.35f);
+                    ui.rect(bx - frame, by - frame * 1.9f, bw + 2.f * frame, bw + frame * 2.9f, glm::vec4(0.36f, 0.25f, 0.16f, 0.94f));
+                    ui.rect(bx - frame * 0.6f, by - frame * 0.4f, bw + frame * 1.2f, bw + frame * 0.8f, glm::vec4(0.22f, 0.15f, 0.10f, 0.9f));
+                    if (uiFont.valid()) {
+                        wg::TextStyle ts; ts.color = glm::vec4(1.f, 0.92f, 0.70f, 1.f); ts.outlineWidth = 0.18f;
+                        uiFont.drawCentered(ui, (f32)sw * 0.5f, by - frame * 1.15f, std::round(bs * 0.42f), "Tasche", ts);
+                    }
+                    for (int k = 0; k < wg::Inventory::kBag; ++k)
+                        drawSlot(wg::Inventory::kHotbar + k, bx + (f32)(k % 4) * (bs + bg), by + (f32)(k / 4) * (bs + bg), bs, false);
+                    if (window.leftClicked() && hover >= 0)
+                        inv.click(hover, (SDL_GetModState() & KMOD_SHIFT) != 0);
+                    if (hover >= 0 && !inv.slot[hover].empty() && inv.held.empty() && uiFont.valid()) {   // Name des Blocks
+                        wg::TextStyle ts; ts.outlineWidth = 0.22f;
+                        uiFont.draw(ui, mx + 14.f, my - 10.f, std::round(slot * 0.34f), wg::kBlocks[inv.slot[hover].id].name, ts);
+                    }
+                    drawItem(mx - slot * 0.5f, my - slot * 0.5f, slot, inv.held);   // gehaltener Stapel am Zeiger
+                } else if (!inv.slot[inv.selected].empty() && uiFont.valid()) {
+                    wg::TextStyle ts; ts.outlineWidth = 0.22f; ts.color = glm::vec4(1.f, 1.f, 1.f, 0.9f);
+                    uiFont.drawCentered(ui, (f32)sw * 0.5f, y0 - slot * 0.55f, std::round(slot * 0.34f), wg::kBlocks[inv.selectedId()].name, ts);
                 }
             }
         }
@@ -825,14 +892,14 @@ int main(int /*argc*/, char** /*argv*/) {
             bgfx::dbgTextPrintf(1, 1, 0x0f, "%s | %.0f fps | %.3f N  %.3f E | %02d:%02d Uhr | Block: %s | Stuecke %zu",
                 renderer.backendName(), fpsSmooth, camLat, camLon,
                 (int)dayNight.hours(), (int)(std::fmod(dayNight.hours(), 1.f) * 60.f),
-                wg::kBlocks[wg::kHotbar[hotSel]].name, voxels.chunkCount());
+                inv.selectedId() ? wg::kBlocks[inv.selectedId()].name : "-", voxels.chunkCount());
             if (worldMap.isOpen())
                 bgfx::dbgTextPrintf(1, 2, 0x0e, "WELTKARTE%s | Mausrad: Zoom | Ziehen: verschieben | Doppelklick: dorthin reisen | M/ESC: schliessen",
                     worldMap.worldReady() ? "" : " (wird erstellt ...)");
             else if (flying)
                 bgfx::dbgTextPrintf(1, 2, 0x07, "FLUG: WASD | Q/E runter/hoch | Shift schnell | Maus halten: umsehen | F landen");
             else
-                bgfx::dbgTextPrintf(1, 2, 0x07, "Klick links: abbauen | Klick rechts: setzen | 1-9: Block | Leertaste: springen | ESC: Menue | M: Karte");
+                bgfx::dbgTextPrintf(1, 2, 0x07, "Klick links: abbauen | Klick rechts: setzen | Mausrad/1-9: Leiste | E: Tasche | Strg+Mausrad: Zoom | ESC: Menue | M: Karte");
             break;
         }
 
@@ -857,7 +924,10 @@ int main(int /*argc*/, char** /*argv*/) {
                     u_skyPole, s_moonTex, s_starTex, s_scene, u_post, s_blur, u_grade })
         bgfx::destroy(u);
     for (auto t : { blockTex, moonTex, starTex }) if (bgfx::isValid(t)) bgfx::destroy(t);
-    for (auto t : hotIcon) if (bgfx::isValid(t)) bgfx::destroy(t);
+    for (auto t : layerIcon) if (bgfx::isValid(t)) bgfx::destroy(t);
+    inv.returnHeld();
+    inv.save();
+    uiFont.release();
     bgfx::destroy(skyVb);
     bgfx::destroy(postVb);
     if (bgfx::isValid(shadowFb)) bgfx::destroy(shadowFb);

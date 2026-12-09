@@ -113,7 +113,7 @@ void main()
     vec4  ln  = vec4_splat(1.0) - smoothstep(vec4(fw.x, fw.x, fw.y, fw.y) * 0.6, vec4(fw.x, fw.x, fw.y, fw.y) * 1.6, d);
     vec4  eb  = vec4(bitOf(edges, 1.0), bitOf(edges, 2.0), bitOf(edges, 4.0), bitOf(edges, 8.0));
     float strong = max(max(ln.x * eb.x, ln.y * eb.y), max(ln.z * eb.z, ln.w * eb.w));
-    float soft   = max(max(ln.x, ln.y), max(ln.z, ln.w)) * (1.0 - leaf) * 0.16;
+    float soft   = 0.0;   // keine Linien zwischen aneinanderliegenden Blöcken, nur an freien Kanten
     float dist   = length(p - u_camPos.xyz);
     float lineFade = 1.0 - smoothstep(35.0 * S, 100.0 * S, dist);
     c = mix(c, c * 0.28, max(strong * 0.62, soft) * lineFade);

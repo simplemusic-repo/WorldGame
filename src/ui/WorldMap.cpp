@@ -200,6 +200,35 @@ WorldMap::Image WorldMap::paint(WorldData* world, f64 lat0, f64 lon0, f64 lat1, 
             img.px[k] = rgba(c);
         }
     });
+
+    // ── Blockkarte (wie in Minecraft): je B × B Pixel ein Feld mit einer Farbe,
+    // abgestufte Farben, Höhenstufen hell/dunkel im Vergleich zum Feld nördlich davon
+    {
+        const u32 B = fine ? 4u : 3u;
+        const u32 nbx = (w + B - 1) / B, nby = (h + B - 1) / B;
+        std::vector<u32> src = img.px;
+        auto center = [&](u32 bx, u32 by) { return (size_t)std::min(by * B + B / 2, h - 1) * w + std::min(bx * B + B / 2, w - 1); };
+        parallelRows(nby, [&](u32 by) {
+            for (u32 bx = 0; bx < nbx; ++bx) {
+                const size_t ck = center(bx, by);
+                const u32 v = src[ck];
+                glm::vec3 c((f32)(v & 255), (f32)((v >> 8) & 255), (f32)((v >> 16) & 255));
+                const bool water = depth[ck] >= 0.f;
+                if (!water && by > 0) {
+                    const f32 dh = hgt[ck] - hgt[center(bx, by - 1)];
+                    const f32 step = fine ? 6.f : 60.f;   // so viel Höhe macht eine Stufe
+                    c *= dh > step ? 1.10f : (dh < -step ? 0.86f : 1.f);
+                }
+                for (int ch = 0; ch < 3; ++ch) c[ch] = std::round(c[ch] / 20.f) * 20.f;   // Farbstufen
+                for (u32 y = by * B; y < std::min(by * B + B, h); ++y)
+                    for (u32 x = bx * B; x < std::min(bx * B + B, w); ++x) {
+                        // feiner dunkler Rand unten/rechts: jedes Feld wirkt wie ein Block
+                        const bool edge = (y == by * B + B - 1 || x == bx * B + B - 1) && fine;
+                        img.px[(size_t)y * w + x] = rgba(edge ? c * 0.93f : c);
+                    }
+            }
+        });
+    }
     return img;
 }
 
@@ -213,14 +242,14 @@ void WorldMap::update(f64 lat, f64 lon, f32 dt) {
         Image img = m_worldJob.get();
         // Ost-West wiederholt sich (die Erde ist rund), Nord-Süd nicht
         m_worldTex = bgfx::createTexture2D((u16)img.w, (u16)img.h, false, 1, bgfx::TextureFormat::RGBA8,
-                                           BGFX_SAMPLER_V_CLAMP,
+                                           BGFX_SAMPLER_V_CLAMP | BGFX_SAMPLER_POINT,
                                            bgfx::copy(img.px.data(), (u32)(img.px.size() * 4)));
     }
     if (ready(m_miniJob)) {
         Image img = m_miniJob.get();
         if (bgfx::isValid(m_miniTex)) bgfx::destroy(m_miniTex);
         m_miniTex = bgfx::createTexture2D((u16)img.w, (u16)img.h, false, 1, bgfx::TextureFormat::RGBA8,
-                                          BGFX_SAMPLER_U_CLAMP | BGFX_SAMPLER_V_CLAMP,
+                                          BGFX_SAMPLER_U_CLAMP | BGFX_SAMPLER_V_CLAMP | BGFX_SAMPLER_POINT,
                                           bgfx::copy(img.px.data(), (u32)(img.px.size() * 4)));
         m_miniLat = img.lat; m_miniLon = img.lon;
         m_miniPaintKm = m_miniPendingKm;
@@ -233,7 +262,7 @@ void WorldMap::update(f64 lat, f64 lon, f32 dt) {
         if (bgfx::isValid(m_detPrevTex)) bgfx::destroy(m_detPrevTex);
         m_detPrevTex = m_detTex; m_detPrev = m_det;
         m_detTex = bgfx::createTexture2D((u16)img.w, (u16)img.h, false, 1, bgfx::TextureFormat::RGBA8,
-                                         BGFX_SAMPLER_U_CLAMP | BGFX_SAMPLER_V_CLAMP,
+                                         BGFX_SAMPLER_U_CLAMP | BGFX_SAMPLER_V_CLAMP | BGFX_SAMPLER_POINT,
                                          bgfx::copy(img.px.data(), (u32)(img.px.size() * 4)));
         img.px.clear(); img.px.shrink_to_fit();
         m_det = std::move(img);
@@ -340,7 +369,7 @@ void WorldMap::serviceTiles(f32 dt) {
         auto [key, img] = m_tileJob.get();
         MapTile t;
         t.tex = bgfx::createTexture2D((u16)img.w, (u16)img.h, false, 1, bgfx::TextureFormat::RGBA8,
-                                      BGFX_SAMPLER_U_CLAMP | BGFX_SAMPLER_V_CLAMP,
+                                      BGFX_SAMPLER_U_CLAMP | BGFX_SAMPLER_V_CLAMP | BGFX_SAMPLER_POINT,
                                       bgfx::copy(img.px.data(), (u32)(img.px.size() * 4)));
         t.lastUse = m_frame;
         m_tiles[key] = t;

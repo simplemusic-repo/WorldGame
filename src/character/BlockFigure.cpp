@@ -42,14 +42,14 @@ const PartDef kParts[6] = {
     { { 0, 11, 0 }, { -4, 0, -2 }, { 4, 10, 2 },
       { { 256, 435, 306, 575 }, { 88, 435, 139, 575 }, { 139, 383, 256, 435 }, { 150, 585, 245, 600 },
         { 139, 435, 256, 601 }, { 306, 435, 424, 575 } } },
-    // rechter Arm (−x)
+    // rechter Arm (−x): Vorderansicht aus dem linken Arm-Kreuz, Rücken aus der Rückansicht (gespiegelt)
     { { -5.75f, 20.5f, 0 }, { -1.75f, -9.f, -1.75f }, { 1.75f, 0.5f, 1.75f },
       { { 127, 639, 178, 765 }, { 25, 639, 76, 765 }, { 76, 589, 127, 639 }, { 80, 750, 123, 764 },
-        { 76, 639, 127, 765 }, { 178, 639, 229, 765 } } },
-    // linker Arm (+x)
+        { 76, 639, 127, 765 }, { 461, 639, 410, 765 } } },
+    // linker Arm (+x): Spiegelbild des rechten (x0 > x1 = gespiegelt), Rücken aus der Rückansicht
     { { 5.75f, 20.5f, 0 }, { -1.75f, -9.f, -1.75f }, { 1.75f, 0.5f, 1.75f },
-      { { 359, 639, 410, 765 }, { 257, 639, 308, 765 }, { 308, 589, 359, 639 }, { 312, 750, 355, 764 },
-        { 308, 639, 359, 765 }, { 410, 639, 461, 765 } } },
+      { { 76, 639, 25, 765 }, { 178, 639, 127, 765 }, { 127, 589, 76, 639 }, { 123, 750, 80, 764 },
+        { 127, 639, 76, 765 }, { 410, 639, 461, 765 } } },
     // rechtes Bein (−x): vorn aus der Vorderansicht, hinten aus der Rückansicht
     { { -2, 11, 0 }, { -2, -11, -2 }, { 2, 0, 2 },
       { { 410, 833, 461, 997 }, { 25, 833, 76, 997 }, { 76, 782, 127, 833 }, { 80, 985, 123, 996 },
@@ -64,7 +64,10 @@ void addBox(std::vector<FigVertex>& v, const PartDef& p, f32 xoff) {
     const glm::vec3 a = p.mn * kU, b = p.mx * kU;
     auto uv = [&](const Rect& r, f32 s, f32 t) {
         const f32 in = 2.f;   // Rand der Felder (Kontur) knapp mitnehmen
-        return glm::vec2((r.x0 + in + xoff + (r.x1 - r.x0 - 2.f * in) * s) / kTex, (r.y0 + in + (r.y1 - r.y0 - 2.f * in) * t) / kTex);
+        const f32 lo = std::min(r.x0, r.x1), hi = std::max(r.x0, r.x1);
+        const f32 u = r.x1 < r.x0 ? hi - in - (hi - lo - 2.f * in) * s    // gespiegeltes Feld
+                                  : lo + in + (hi - lo - 2.f * in) * s;
+        return glm::vec2((u + xoff) / kTex, (r.y0 + in + (r.y1 - r.y0 - 2.f * in) * t) / kTex);
     };
     auto quad = [&](const glm::vec3& n, const Rect& r, glm::vec3 c0, glm::vec3 c1, glm::vec3 c2, glm::vec3 c3) {
         const glm::vec3 cs[4] = { c0, c1, c2, c3 };
