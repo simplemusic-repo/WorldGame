@@ -44,9 +44,13 @@ void PlayerController::update(Window& win, f32 dt, WorldData& world, const World
     win.mouseRelMotion(mdx, mdy);
     if (lmb || rmb) {
         m_camYaw   -= (f32)mdx * mouseSens;
-        m_camPitch  = std::clamp(m_camPitch + (f32)mdy * mouseSens, -0.95f, 1.45f);
+        m_camPitch  = std::clamp(m_camPitch + (f32)mdy * mouseSens, -0.95f, firstPerson ? 1.9f : 1.45f);
     }
     if (rmb) m_heading = m_camYaw;   // Figur schaut dahin, wohin die Kamera schaut
+    if (firstPerson) {   // Ich-Sicht: Blick und Körper sind eins (beide Maustasten drehen, A/D drehen den Blick)
+        if (lmb || rmb) m_heading = m_camYaw;
+        else            m_camYaw  = m_heading;
+    }
 
     // Zoom (WoW: Mausrad) – weich zum Ziel gleiten statt springen
     // Zoom (wie in WoW): Mausrad oder +/−
@@ -294,6 +298,13 @@ void PlayerController::applyCamera(Camera& cam, WorldData& world, const WorldOri
         const glm::vec3 fw(std::sin(m_camYaw), 0.f, std::cos(m_camYaw));
         const glm::vec3 eye = m_pos + glm::vec3(0.f, hh, 0.f) - fw * hh * 0.5f;
         cam.lookAt(eye, eye + glm::normalize(fw * std::cos(pt) - glm::vec3(0.f, std::sin(pt), 0.f)));
+        return;
+    }
+    if (firstPerson) {   // Ich-Sicht: Augen im Kopf der Figur, Neigung 0,35 = waagerecht
+        const f32 pt = m_camPitch - 0.35f;
+        const glm::vec3 dir(std::sin(m_camYaw) * std::cos(pt), -std::sin(pt), std::cos(m_camYaw) * std::cos(pt));
+        const glm::vec3 eye = visualPos() + glm::vec3(0.f, 1.12f, 0.f) + glm::vec3(dir.x, 0.f, dir.z) * 0.08f;
+        cam.lookAt(eye, eye + dir);
         return;
     }
     const glm::vec3 target = visualPos() + glm::vec3(0.f, voxels ? 1.15f : 0.75f, 0.f);

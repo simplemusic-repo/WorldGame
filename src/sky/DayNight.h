@@ -16,8 +16,11 @@ namespace wg {
 class DayNight {
 public:
     f32 dayLength = 3600.f;   // Sekunden pro Tag
-    f32 time = 0.36f;         // 0 = Mitternacht, 0.25 = Sonnenaufgang, 0.5 = Mittag
+    f32 time = 0.45f;         // ORTSZEIT des Spielers: 0 = Mitternacht, 0.5 = Mittag (Startwert = Ortszeit beim Start)
     f64 latitude = 47.75;     // Breitengrad des Beobachters (Sonnenbahn, Sterne, Mond)
+    f64 longitude = 9.6;      // Längengrad: die Ortszeit folgt der Weltzeit (Philippinen ≈ 8 h vor Deutschland)
+    bool placed = false;      // Spieler steht in der Welt (erst dann Ortszeit → Weltzeit festlegen)
+    f64 dayOfYear = -1.0;     // Jahrestag (Jahreszeit: Tageslänge, Sonnenhöhe); < 0 = heutiges Datum
 
     void update(f32 dt);
 
@@ -34,6 +37,10 @@ public:
     f32 siderealAngle = 0.f;   // rad
 
     [[nodiscard]] f32 hours() const { return time * 24.f; }
+
+private:
+    f64  m_utc = 0.0;      // Weltzeit in Tagen seit Spielstart (Mitternacht am Nullmeridian = ganze Zahl)
+    bool m_init = false;
 };
 
 } // namespace wg

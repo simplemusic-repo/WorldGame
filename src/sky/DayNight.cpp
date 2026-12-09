@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <ctime>
 
 namespace wg {
 
@@ -11,12 +12,29 @@ f32 sstep(f32 a, f32 b, f32 x) { const f32 t = std::clamp((x - a) / (b - a), 0.f
 } // namespace
 
 void DayNight::update(f32 dt) {
-    time += dt / dayLength;
-    time -= std::floor(time);
+    // Weltzeit läuft überall gleich; die Ortszeit (Sonnenstand) hängt vom Längengrad ab
+    if (!m_init && !placed) { time += dt / dayLength; time -= std::floor(time); }
+    else if (!m_init) {
+        m_init = true;
+        m_utc = (f64)time - longitude / 360.0;   // Startwert von time = Ortszeit am Startpunkt
+        if (dayOfYear < 0.0) {
+            const std::time_t now = std::time(nullptr);
+            const std::tm* tmv = std::localtime(&now);
+            dayOfYear = tmv ? (f64)tmv->tm_yday : 172.0;
+        }
+    }
+    if (m_init) {
+        m_utc += (f64)dt / (f64)dayLength;
+        const f64 local = m_utc + longitude / 360.0;
+        time = (f32)(local - std::floor(local));
+    }
+    // Jahreszeit: Deklination der Sonne (Winter auf der Nordhalbkugel: Sonne tief, Tage kurz)
+    const f64 doy = dayOfYear + std::floor(m_utc);
+    const f64 decl = -23.44 * kPi / 180.0 * std::cos(2.0 * kPi * (doy + 10.0) / 365.0);
 
     // Himmelskugel für den Ort auf der Erde: Breite φ, Stundenwinkel H,
     // Deklination δ → lokale Richtung (x = Osten, y = oben, z = Süden).
-    // Die Sonne steht (vereinfacht, Tagundnachtgleiche) auf δ = 0, der Mond
+    // Die Sonne steht je nach Jahreszeit auf δ (Wendekreise ±23,4°), der Mond
     // ihr gegenüber (Vollmond). Dieselbe Drehung gilt für die Sterne.
     const f64 phi = latitude * kPi / 180.0;
     auto sky = [&](f64 H, f64 dec) {
@@ -27,8 +45,8 @@ void DayNight::update(f32 dt) {
     };
     const f64 Hsun = 2.0 * kPi * (time - 0.5);          // Mittag: Sonne im Meridian
     siderealAngle = (f32)Hsun;                          // Sonne bei Rektaszension 0
-    sunDir  = sky(Hsun, 0.0);
-    moonDir = sky(Hsun - kPi, 0.09);                    // gegenüber, leicht versetzt
+    sunDir  = sky(Hsun, decl);
+    moonDir = sky(Hsun - kPi, -decl + 0.09);            // gegenüber, leicht versetzt
     celestialPole = glm::normalize(glm::vec3(0.f, (f32)std::sin(phi), (f32)-std::cos(phi)));
 
     const f32 se = sunDir.y, me = moonDir.y;

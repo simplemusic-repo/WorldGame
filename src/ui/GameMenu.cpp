@@ -335,6 +335,7 @@ const std::vector<GRow>& gRows() {
     builtFor = g_themeNames.size();
     rows = {
         { "Thema",         themes,                                              &GraphicsSettings::theme },
+        { "Ansicht (F3)",  { "Hinter der Figur", "Ich-Sicht" },                 &GraphicsSettings::firstPerson },
         { "Schatten",      { "Aus", "Niedrig", "Mittel", "Hoch", "Sehr hoch" }, &GraphicsSettings::shadows },
         { "Nebel",         { "Aus", "Leicht", "Mittel", "Dicht" },             &GraphicsSettings::fog },
         { "Sichtweite",    { "Nah", "Mittel", "Weit", "Sehr weit" },            &GraphicsSettings::view },
@@ -625,7 +626,7 @@ GameMenu::Action GameMenu::graphicsInput(Window& win, f32 mx, f32 my, f32 px, f3
         int& v = g.*(row.val);
         const int n = (int)row.opts.size();
         const int nv = std::clamp(v + step, 0, n - 1);
-        if (nv != v) { v = nv; if (row.val != &GraphicsSettings::theme) g.preset = 0; return Action::GraphicsChanged; }
+        if (nv != v) { v = nv; if (row.val != &GraphicsSettings::theme && row.val != &GraphicsSettings::firstPerson) g.preset = 0; return Action::GraphicsChanged; }
     }
     return Action::None;
 }

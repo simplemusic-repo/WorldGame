@@ -28,6 +28,7 @@ struct GraphicsSettings {
     int scale      = 0;   // Auflösung: 0 auto, 1 50 %, 2 67 %, 3 75 %, 4 85 %, 5 100 %
     int vsync      = 1;   // 0 aus, 1 an
     int theme      = 0;   // Theme (Index in Theme::names())
+    int firstPerson = 0;  // Ansicht: 0 hinter der Figur, 1 Ich-Sicht (F3)
     int fog        = 0;   // Nebel: 0 aus, 1 leicht (4 km), 2 mittel (1,5 km), 3 dicht (600 m)
     std::string themeName = "Standard";
 

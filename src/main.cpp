@@ -343,7 +343,7 @@ int main(int /*argc*/, char** /*argv*/) {
     wg::PlayerController player;
     player.voxels = &voxels;
     bool flying = false;          // F: freier Flug zum Erkunden
-    bool showStats = false;       // F3: bgfx-Statistik
+    bool showStats = false;       // F4: bgfx-Statistik
     bool playerPlaced = false;
 
     auto u_lightDir   = bgfx::createUniform("u_lightDir",   bgfx::UniformType::Vec4);
@@ -610,7 +610,12 @@ int main(int /*argc*/, char** /*argv*/) {
                 placeAt(c.x, c.z, 0.f);
             }
         }
-        if (window.keyPressed(SDL_SCANCODE_F3)) {
+        if (window.keyPressed(SDL_SCANCODE_F3) && !flying) {   // Ich-Sicht ⇄ hinter der Figur
+            gfx.firstPerson = gfx.firstPerson ? 0 : 1;
+            gfx.save();
+        }
+        player.firstPerson = gfx.firstPerson != 0;
+        if (window.keyPressed(SDL_SCANCODE_F4)) {
             showStats = !showStats;
             bgfx::setDebug(BGFX_DEBUG_TEXT | (showStats ? BGFX_DEBUG_STATS : 0));
         }
@@ -687,7 +692,7 @@ int main(int /*argc*/, char** /*argv*/) {
         double camLat = 0, camLon = 0;
         origin.toLatLon(camera.position(), camLat, camLon);
         if (worldReady) clouds.update(dt, camera.position(), player.position().y);
-        if (worldReady) { double la, lo; origin.toLatLon(player.position(), la, lo); dayNight.latitude = la; }
+        if (worldReady) { double la, lo; origin.toLatLon(player.position(), la, lo); dayNight.latitude = la; dayNight.longitude = lo; dayNight.placed = true; }
         dayNight.update(dt);
 
         // ── Zeichnen ─────────────────────────────────────────
@@ -839,7 +844,7 @@ int main(int /*argc*/, char** /*argv*/) {
             if (!skipped("water")) voxels.drawWater(VIEW_FAR, waterProgram, frFar, cp, kSplit * 0.98f, farEnd);
             if (gfx.clouds && !skipped("cloud")) clouds.draw(VIEW_FAR, cloudProgram, u_cloud, camera.position());
             if (!skipped("vox")) voxels.draw(VIEW_NEAR, blockProgram, frNear, cp, 0.f, kSplit);
-            if (!skipped("fig")) figure.draw(VIEW_NEAR, figureProgram, player.worldMatrix());
+            if (!skipped("fig") && !player.firstPerson) figure.draw(VIEW_NEAR, figureProgram, player.worldMatrix());   // Ich-Sicht: Figur unsichtbar (Schatten bleibt)
             if (!skipped("water")) voxels.drawWater(VIEW_NEAR, waterProgram, frNear, cp, 0.f, kSplit);   // durchsichtig: zuletzt
         }
 
@@ -1021,7 +1026,7 @@ int main(int /*argc*/, char** /*argv*/) {
             else if (flying)
                 bgfx::dbgTextPrintf(1, 2, 0x07, "FLUG: WASD | Q/E runter/hoch | Shift schnell | Maus halten: umsehen | F landen");
             else
-                bgfx::dbgTextPrintf(1, 2, 0x07, "1-9: Aktionsleiste | E: Tasche | Mausrad: Zoom | ESC: Menue | M: Karte");
+                bgfx::dbgTextPrintf(1, 2, 0x07, "1-9: Aktionsleiste | E: Tasche | Mausrad: Zoom | F3: Ansicht | ESC: Menue | M: Karte");
             break;
         }
 
