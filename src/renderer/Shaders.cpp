@@ -89,8 +89,19 @@ void setStageTexture(uint8_t stage, bgfx::UniformHandle sampler, bgfx::TextureHa
 bgfx::UniformHandle g_forestSampler = BGFX_INVALID_HANDLE;
 bgfx::TextureHandle g_forestTex = BGFX_INVALID_HANDLE;
 void setForestFloorTexture(bgfx::UniformHandle sampler, bgfx::TextureHandle tex) { g_forestSampler = sampler; g_forestTex = tex; }
+bgfx::UniformHandle g_sandSampler = BGFX_INVALID_HANDLE, g_crackSampler = BGFX_INVALID_HANDLE;
+bgfx::TextureHandle g_sandTex = BGFX_INVALID_HANDLE, g_crackTex = BGFX_INVALID_HANDLE;
+void setDesertTextures(bgfx::UniformHandle sandS, bgfx::TextureHandle sand, bgfx::UniformHandle crackS, bgfx::TextureHandle crack) {
+    g_sandSampler = sandS; g_sandTex = sand; g_crackSampler = crackS; g_crackTex = crack;
+}
+bgfx::UniformHandle g_snowSampler = BGFX_INVALID_HANDLE;
+bgfx::TextureHandle g_snowTex = BGFX_INVALID_HANDLE;
+void setSnowTexture(bgfx::UniformHandle sampler, bgfx::TextureHandle tex) { g_snowSampler = sampler; g_snowTex = tex; }
 void bindForestFloor() {
     if (bgfx::isValid(g_forestSampler) && bgfx::isValid(g_forestTex)) bgfx::setTexture(12, g_forestSampler, g_forestTex);
+    if (bgfx::isValid(g_snowSampler) && bgfx::isValid(g_snowTex)) bgfx::setTexture(13, g_snowSampler, g_snowTex);
+    if (bgfx::isValid(g_sandSampler) && bgfx::isValid(g_sandTex)) bgfx::setTexture(14, g_sandSampler, g_sandTex);
+    if (bgfx::isValid(g_crackSampler) && bgfx::isValid(g_crackTex)) bgfx::setTexture(15, g_crackSampler, g_crackTex);
 }
 bgfx::UniformHandle g_canyonSampler = BGFX_INVALID_HANDLE;
 bgfx::TextureHandle g_canyonTex = BGFX_INVALID_HANDLE;

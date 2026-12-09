@@ -30,7 +30,9 @@ void setScreeTexture(bgfx::UniformHandle sampler, bgfx::TextureHandle tex);
 void setCanyonTexture(bgfx::UniformHandle sampler, bgfx::TextureHandle tex);
 void bindCanyon();
 void setForestFloorTexture(bgfx::UniformHandle sampler, bgfx::TextureHandle tex);
-void bindForestFloor();
+void bindForestFloor();   // auch Schnee (Stufe 13)
+void setSnowTexture(bgfx::UniformHandle sampler, bgfx::TextureHandle tex);
+void setDesertTextures(bgfx::UniformHandle sandS, bgfx::TextureHandle sand, bgfx::UniformHandle crackS, bgfx::TextureHandle crack);
 void setStageTexture(uint8_t stage, bgfx::UniformHandle sampler, bgfx::TextureHandle tex);
 void setWaterTexture(bgfx::UniformHandle sampler, bgfx::TextureHandle tex);
 void bindWaterTexture();

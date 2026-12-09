@@ -24,6 +24,9 @@ uniform vec4 u_fogParams;   // x = Beginn (m), y = Ende (m), z = Stärke
 uniform vec4 u_holeRect;    // xmin, zmin, xmax, zmax: hier liegt das feine Bodennetz
 uniform vec4 u_quality;     // x = Bodendetails (0 niedrig … 2 hoch), y = Wasser
 SAMPLER2D(s_forestTex, 12);  // Waldboden (Nadelstreu)
+SAMPLER2D(s_snowTex, 13);    // gemalter Schnee (Tileset)
+SAMPLER2D(s_sandTex, 14);    // gemalter Wüstensand (Tileset)
+SAMPLER2D(s_crackTex, 15);   // rissige trockene Erde (Tileset)
 
 // Waldboden ohne sichtbare Wiederholung: zwei gedrehte Lagen, weich gemischt
 vec3 wg_forestTex(vec2 q, float bias)
@@ -94,8 +97,24 @@ void main()
     {
         vec3  gt  = tq > 0.5 ? wg_groundTex(q, 0.08, 0.0) : vec3(0.42, 0.47, 0.23);
         vec3  avg = vec3(0.42, 0.47, 0.23);             // Mittelwert der Grastextur
-        vec3  tinted = gt / avg * v_color0.rgb;
-        col = mix(col, tinted * (0.92 + 0.16 * big), 0.35 * midW);   // Genshin: kaum Textur, Farbe zählt
+        vec3  pat = gt / avg;
+        // Wüste/Trockengebiete: gemalter Sand, stellenweise rissige Erde (Tileset)
+        float sandE = smoothstep(0.10, 0.22, v_color0.r - v_color0.b) * smoothstep(0.55, 0.68, v_color0.r)
+                    * smoothstep(-0.03, 0.03, v_color0.r - v_color0.g);
+        float dryE  = smoothstep(0.02, 0.12, v_color0.r - v_color0.g) * (1.0 - sandE);   // Savanne, Trockenbusch
+        if (tq > 0.5 && sandE + dryE > 0.01)
+        {
+            vec2  rq  = vec2(q.x * 0.8 - q.y * 0.6, q.x * 0.6 + q.y * 0.8);
+            vec3  sp  = mix(texture2DBias(s_sandTex, q * 0.11, 0.8).rgb, texture2DBias(s_sandTex, rq * 0.073 + vec2(0.4, 0.2), 0.8).rgb,
+                            smoothstep(0.35, 0.65, wg_noise(q * 0.012))) / vec3(0.992, 0.838, 0.541);
+            vec3  cp  = texture2DBias(s_crackTex, rq * 0.12, 0.8).rgb / vec3(0.939, 0.727, 0.470);
+            float crk = smoothstep(0.55, 0.75, wg_noise(q * 0.008 + vec2(7.0, 3.0)) * 0.8 + wg_noise(q * 0.05) * 0.2);
+            vec3  dp  = mix(sp, cp, max(crk * sandE * 0.3, dryE * (0.3 + 0.6 * crk)));
+            dp  = mix(dp, vec3_splat(dot(dp, vec3(0.333))), 0.25);   // Sand nicht zitronengelb
+            pat = mix(pat, dp, clamp(sandE + dryE * 0.8, 0.0, 1.0));
+        }
+        vec3  tinted = pat * v_color0.rgb;
+        col = mix(col, tinted * (0.92 + 0.16 * big), 0.70 * midW);   // Genshin: kaum Textur, Farbe zählt
         hb = dot(gt, vec3(0.299, 0.587, 0.114)) * 0.6;
         // der Boden wechselt: hellere und dunklere Flächen, trockene gelbliche
         // Stellen und sattgrüne Mulden (verschiedene Größen, weich)
@@ -334,6 +353,13 @@ void main()
         float sd   = wg_fbm(q * 0.045 + vec2(5.0, 1.0)) * 0.55 + wg_fbm(q * 0.16 + vec2(2.0, 9.0)) * 0.35
                    + wg_noise(q * 1.7) * 0.10;
         vec3  snowC = mix(vec3(0.70, 0.76, 0.87), vec3(0.86, 0.89, 0.93), smoothstep(0.30, 0.70, sd));
+        if (tq > 0.5)
+        {   // gemalte Schneekachel (zwei gedrehte Lagen), auf die Grundfarbe geeicht
+            vec3 st = mix(texture2DBias(s_snowTex, q * 0.09, 0.8).rgb,
+                          texture2DBias(s_snowTex, vec2(q.x * 0.8 - q.y * 0.6, q.x * 0.6 + q.y * 0.8) * 0.061 + vec2(0.3, 0.7), 0.8).rgb,
+                          smoothstep(0.35, 0.65, wg_noise(q * 0.01)));
+            snowC *= mix(vec3_splat(1.0), st / vec3(0.857, 0.912, 0.991), 0.8 * midW) * 0.95;
+        }
         snowC *= 0.98 + 0.03 * wg_noise(q * 2.5) * nearW;                      // feines Korn
         float glint = step(0.993, fract(sin(dot(floor(q * 5.0), vec2(12.9898, 78.233))) * 43758.5453))
                     * (1.0 - smoothstep(8.0, 30.0, dist));

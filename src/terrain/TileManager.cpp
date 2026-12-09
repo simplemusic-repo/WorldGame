@@ -127,6 +127,7 @@ void TileManager::drawAll(bgfx::ProgramHandle program, bgfx::ViewId view) {
         bgfx::setIndexBuffer(ibh);
         bgfx::setState(state);
         bindShadowMap();
+        bindForestFloor();
         bgfx::submit(view, program);
     }
 }
@@ -147,6 +148,7 @@ void TileManager::drawNear(bgfx::ProgramHandle program, bgfx::ViewId view, f64 c
             bgfx::setIndexBuffer(ibh);
             bgfx::setState(state);
             bindShadowMap();
+            bindForestFloor();
         bgfx::submit(view, program);
         }
 }

@@ -48,8 +48,10 @@ SAMPLER2D(s_grassTex, 3);
 //  - stellenweise blendet die Textur ganz aus (nur gemalte Grundfarbe)
 vec3 wg_groundSample(vec2 uv, float which)
 {
-    if (which > 0.5) return texture2DBias(s_mountainTex, uv, 1.9).rgb;
-    return texture2DBias(s_grassTex, uv, 1.9).rgb;
+    // gemalte Kacheln (Tileset): auf die bisherige Grundfarbe geeicht, damit die
+    // Färbung nach Vegetation/Gestein gleich bleibt – nur das Muster ist neu
+    if (which > 0.5) return texture2DBias(s_mountainTex, uv, 1.0).rgb * vec3(0.626, 0.712, 0.868);
+    return texture2DBias(s_grassTex, uv, 1.0).rgb * vec3(0.857, 0.642, 0.813);
 }
 vec2 wg_rot(vec2 v, float a) { float c = cos(a), s = sin(a); return vec2(v.x * c - v.y * s, v.x * s + v.y * c); }
 vec3 wg_groundTex(vec2 xz, float scale, float which)
