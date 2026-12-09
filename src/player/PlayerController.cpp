@@ -194,9 +194,26 @@ bool PlayerController::hitsBlocks(const glm::vec3& p) const {
     const i32 y0 = (i32)std::floor(p.y + 0.01f), y1 = (i32)std::floor(p.y + kBodyH);
     for (i32 y = y0; y <= y1; ++y)
         for (i32 z = z0; z <= z1; ++z)
-            for (i32 x = x0; x <= x1; ++x)
-                if (voxels->solidAt(x, y, z)) return true;
+            for (i32 x = x0; x <= x1; ++x) {
+                const u8 b = voxels->blockAt(x, y, z);
+                if (!isSolid(b)) continue;
+                if ((f32)y + solidHeight(b) > p.y + 0.01f) return true;   // Halbblock: nur die untere Hälfte ist fest
+            }
     return false;
+}
+
+// höchste Oberkante der festen Blöcke unter/an der Figur im Bereich [p.y − 0,02 … p.y + bis]
+f32 PlayerController::topUnder(const glm::vec3& p, f32 upTo) const {
+    const i32 x0 = (i32)std::floor(p.x - kBodyR), x1 = (i32)std::floor(p.x + kBodyR);
+    const i32 z0 = (i32)std::floor(p.z - kBodyR), z1 = (i32)std::floor(p.z + kBodyR);
+    f32 top = -1e9f;
+    for (i32 y = (i32)std::floor(p.y - 0.02f); y <= (i32)std::floor(p.y + upTo); ++y)
+        for (i32 z = z0; z <= z1; ++z)
+            for (i32 x = x0; x <= x1; ++x) {
+                const u8 b = voxels->blockAt(x, y, z);
+                if (isSolid(b)) top = std::max(top, (f32)y + solidHeight(b));
+            }
+    return top;
 }
 
 void PlayerController::moveVoxel(Window& win, f32 dt, const glm::vec3& move, f32 speed, const glm::vec3& fwd) {
@@ -210,7 +227,8 @@ void PlayerController::moveVoxel(Window& win, f32 dt, const glm::vec3& move, f32
         if (!hitsBlocks(np)) { m_pos = np; continue; }
         const glm::vec3 up = np + glm::vec3(0.f, 1.0f, 0.f);
         if ((m_grounded || m_swimming) && !hitsBlocks(up) && !hitsBlocks(m_pos + glm::vec3(0.f, 1.0f, 0.f))) {
-            const f32 ny = std::floor(np.y + 0.01f) + 1.f;   // genau auf die Stufe
+            f32 ny = topUnder(np, 1.0f);                      // genau auf die Stufe (ganz oder halb)
+            if (ny < np.y || ny > np.y + 1.01f) ny = std::floor(np.y + 0.01f) + 1.f;
             m_stepOff -= ny - m_pos.y;
             m_pos = glm::vec3(np.x, ny, np.z);
         }
@@ -251,7 +269,12 @@ void PlayerController::moveVoxel(Window& win, f32 dt, const glm::vec3& move, f32
     }
     glm::vec3 np = m_pos + glm::vec3(0.f, m_vy * dt, 0.f);
     if (hitsBlocks(np)) {
-        if (m_vy < 0.f) { np.y = std::floor(np.y + 0.01f) + 1.f; if (hitsBlocks(np)) np.y = m_pos.y; m_grounded = true; }
+        if (m_vy < 0.f) {   // landen: auf der Oberkante (Halbblock 0,5)
+            const f32 t = topUnder(np, 0.6f);
+            np.y = t > -1e8f ? t : std::floor(np.y + 0.01f) + 1.f;
+            if (hitsBlocks(np)) np.y = m_pos.y;
+            m_grounded = true;
+        }
         else            { np.y = m_pos.y; }
         m_vy = 0.f;
     } else {

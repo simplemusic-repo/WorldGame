@@ -33,6 +33,8 @@ enum Block : u8 {
     BRoadDash, BRoadDashEw, BRoadYellow, BRoadYellowEw, BBikeRed, BAsphaltCracked,
     BRailStraight, BRailStraightEw, BRailDiag, BRailDiagEw, BRailCurve, BFencePicket,
     BFenceLattice, BFenceRail,
+    // Halbblöcke für sanfte Steigungen der Fahrbahn
+    BAsphaltSlab, BAsphaltCrackedSlab,
     BCount
 };
 
@@ -82,7 +84,7 @@ enum BlockFlag : u8 {
 };
 
 // Form: 0 Würfel, 1 Zaun (dünner Pfosten mit Latten), 2 Tür (dünne Platte, begehbar)
-enum BlockShape : u8 { SCube = 0, SFence = 1, SDoor = 2, SRail = 3, SPanel = 4 };   // SPanel: Zaunfeld (dünne Platte)
+enum BlockShape : u8 { SCube = 0, SFence = 1, SDoor = 2, SRail = 3, SPanel = 4, SSlab = 5 };   // SSlab: Halbblock (untere Hälfte)   // SPanel: Zaunfeld (dünne Platte)
 
 struct BlockInfo {
     u8 top, side, bottom;
@@ -194,9 +196,13 @@ inline constexpr BlockInfo kBlocks[BCount] = {
     /* FenceP */ { TFencePicket, TFencePicket, TFencePicket, FBlockUV | FCutout, FBlockUV | FCutout, true, "Lattenzaun", false, SPanel },
     /* FenceL */ { TFenceLattice, TFenceLattice, TFenceLattice, FBlockUV | FCutout, FBlockUV | FCutout, true, "Gitterzaun", false, SPanel },
     /* FenceR */ { TFenceRail, TFenceRail, TFenceRail, FBlockUV | FCutout, FBlockUV | FCutout, true, "Holzgeländer", false, SPanel },
+    /* AsphSl */ { LAsphalt, LGravel, LGravel, 0, 0, true, "Asphalt (halb)", false, SSlab },
+    /* AsCrSl */ { TAsphaltCracked, LGravel, LGravel, 0, 0, true, "Asphalt (halb)", false, SSlab },
 };
 
 inline bool isSolid(u8 b) { return b < BCount && kBlocks[b].solid; }
+// Höhe des festen Teils (Halbblock 0,5, sonst 1)
+inline f32 solidHeight(u8 b) { return b < BCount && kBlocks[b].shape == SSlab ? 0.5f : 1.f; }
 inline bool isOpaque(u8 b) { return b < BCount && kBlocks[b].solid && kBlocks[b].opaque; }
 inline bool isLeaf(u8 b)  { return b >= BLeafOak && b <= BLeafJungle; }
 inline bool isLog(u8 b)   { return b >= BLogOak && b <= BLogMoss; }

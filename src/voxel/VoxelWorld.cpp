@@ -56,7 +56,8 @@ struct Col {
     u8  surf = BGrass, sub = BDirt, subN = 3;
     u8  rock = BStone;      // Fels darunter und an Steilwänden (trocken: Sandstein, passt zum Sand)
     i32 deck = INT_MIN;     // Brücke: Fahrbahnplatte in dieser Höhe (darunter Wasser/Tal)
-    u8  deckB = 0, rail = 0;   // Material der Platte; Gleis obenauf (BRailNS/BRailEW)
+    u8  deckB = 0, rail = 0;   // Material der Platte; Gleis obenauf
+    u8  slab = 0;           // Halbblock auf der Fahrbahn (sanfte Steigung)
     bool pillar = false;    // Brückenpfeiler bis zum Grund
     bool noTree = false;    // Straße/Gleis/Böschung: hier wächst nichts
     u8  canopyLeaf = 0;     // ferne Stufen: Laub als Waldmasse
@@ -906,12 +907,29 @@ VoxelWorld::Built VoxelWorld::build(const Job& job) const {
                         }
                     }
                     if (best > 30.f) continue;
+                    // Kreuzung: ein anderes Stück mit deutlich anderer Richtung reicht auch hierher
+                    bool crossing = false;
+                    for (const RoadSeg& r : rs) {
+                        const glm::vec2 ab = r.b - r.a;
+                        const f32 l2 = glm::dot(ab, ab);
+                        if (l2 < 1e-6f) continue;
+                        const f32 t = std::clamp(glm::dot(p - r.a, ab) / l2, 0.f, 1.f);
+                        if (glm::length(p - (r.a + ab * t)) > roadHalfWidth(r.type) + 2.f) continue;
+                        if (std::abs(glm::dot(ab / std::sqrt(l2), bdir)) < 0.8f) { crossing = true; break; }
+                    }
                     if (std::getenv("WG_ROADDBG") && L == 0 && best < 0.f && lx == 8 && lz == 8)   // Test
                         std::printf("ROAD chunk %d,%d p=%.1f,%.1f typ=%d d=%.1f bh=%.1f top=%d wtop=%d\n", bx0, bz0, p.x, p.y, bt, bd, bh, c.top, c.wtop);
                     const bool rail = isRail(bt);
                     const f32 hw = roadHalfWidth(bt);
                     const f32 inner = hw + (L > 0 ? fS0 * 0.5f : 0.f);
-                    const i32 roadTop = (i32)std::floor(bh / fS0 + 0.5f) - 1;   // Oberkante der Fahrbahn ≈ bh
+                    // Oberkante der Fahrbahn ≈ bh; fein: Halbblöcke für den halben Meter (sanfte Steigung)
+                    i32 roadTop = (i32)std::floor(bh / fS0 + 0.5f) - 1;
+                    bool halfStep = false;
+                    if (L == 0) {
+                        const f32 fr = bh - std::floor(bh);
+                        roadTop = (i32)std::floor(bh) - (fr < 0.75f ? 1 : 0);
+                        halfStep = fr >= 0.25f && fr < 0.75f;
+                    }
                     const bool water = c.wtop > c.top + 1;
                     if (bd <= inner) {
                         c.noTree = true;
@@ -921,7 +939,7 @@ VoxelWorld::Built VoxelWorld::build(const Job& job) const {
                         const bool nsDir = std::abs(bdir.y) >= std::abs(bdir.x);
                         const bool dashOn = std::fmod(std::abs(along), 6.f) < 3.f;
                         u8 mat = rail ? BGravelDirt : (cls == RTertiary ? BAsphaltCracked : BAsphalt);
-                        if (!rail && L == 0 && !(bt & kRoadLink)) {
+                        if (!rail && L == 0 && !(bt & kRoadLink) && !crossing) {   // in Kreuzungen keine Linien
                             if (cls == RMotorway || cls == RTrunk) {
                                 if (std::abs(blat) < 0.75f) mat = BConcrete;                                     // Mittelstreifen
                                 else if (std::abs(std::abs(blat) - 4.1f) < 0.5f && dashOn) mat = nsDir ? BRoadDash : BRoadDashEw;   // Spuren
@@ -934,11 +952,13 @@ VoxelWorld::Built VoxelWorld::build(const Job& job) const {
                             c.deck = std::max(roadTop, c.wtop);
                             c.deckB = mat;
                             c.pillar = L == 0 && bd < 1.2f && std::fmod(std::abs(along), 16.f) < 1.f;
+                            if (L == 0 && bd > inner - 0.9f) c.rail = BFenceRail;   // Geländer am Brückenrand
                         } else {
                             c.top = roadTop;
                             c.surf = mat;
                             c.sub = BGravel; c.subN = 2;
                             c.wtop = INT_MIN;
+                            if (halfStep && !rail) c.slab = mat == BAsphaltCracked ? BAsphaltCrackedSlab : BAsphaltSlab;
                         }
                         if (rail && L == 0 && bd <= 0.7f && roadClass(bt) != RTram) {
                             // Kachel nach Richtung: gerade (N-S / O-W) oder schräg (beide Diagonalen)
@@ -1002,6 +1022,7 @@ VoxelWorld::Built VoxelWorld::build(const Job& job) const {
                 else if (c.deck != INT_MIN && y > c.deck) b = (c.rail && y == c.deck + 1) ? c.rail : BAir;
                 else if (c.pillar && c.deck != INT_MIN && y < c.deck) b = BStoneBrick;           // Pfeiler
                 else if (c.rail && c.deck == INT_MIN && y == c.top + 1) b = c.rail;              // Gleis auf dem Schotter
+                else if (c.slab && y == c.top + 1) b = c.slab;                                   // Halbblock der Fahrbahn
                 else if (y < c.wtop) b = BWater;
                 else if (c.canopyH > 0 && y <= c.top + c.canopyH) {
                     b = (L == 1 && y <= c.top + std::max(1, c.canopyH / 3)) ? BLogOak : c.canopyLeaf;
@@ -1162,6 +1183,8 @@ VoxelWorld::Built VoxelWorld::build(const Job& job) const {
         } else if (shape == SRail) {
             // Gleis: flache Platte mit der Schienen-Kachel (Schwellen und Schienen im Bild, Rest durchsichtig)
             emitBox(lx, y, lz, { 0.f, 0.f, 0.f }, { 1.f, 0.05f, 1.f }, b);
+        } else if (shape == SSlab) {
+            emitBox(lx, y, lz, { 0.f, 0.f, 0.f }, { 1.f, 0.5f, 1.f }, b);   // Halbblock
         } else if (shape == SPanel) {
             // Zaunfeld: dünne Platte in Richtung der Nachbarn (Zaun oder Wand)
             auto fenceAt = [&](i32 dx, i32 dz) { const u8 n = V.get(lx + dx, y, lz + dz); return kBlocks[n].shape == SPanel || kBlocks[n].shape == SFence || isOpaque(n); };
@@ -1336,7 +1359,7 @@ u8 VoxelWorld::blockAt(i32 x, i32 y, i32 z) const {
 f32 VoxelWorld::standY(f32 x, f32 z, f32 yFrom) const {
     const i32 ix = (i32)std::floor(x), iz = (i32)std::floor(z);
     for (i32 y = (i32)std::floor(yFrom); y > (i32)std::floor(yFrom) - 64; --y)
-        if (solidAt(ix, y, iz)) return (f32)(y + 1);
+        if (solidAt(ix, y, iz)) return (f32)y + solidHeight(blockAt(ix, y, iz));
     return (f32)(groundTop(ix, iz) + 1);
 }
 

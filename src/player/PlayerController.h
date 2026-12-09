@@ -86,6 +86,7 @@ private:
     f32  m_stepOff = 0.f;      // Stufe hinauf: sichtbar weich nachziehen
     void moveVoxel(Window& win, f32 dt, const glm::vec3& move, f32 speed, const glm::vec3& fwd);
     [[nodiscard]] bool hitsBlocks(const glm::vec3& p) const;
+    [[nodiscard]] f32 topUnder(const glm::vec3& p, f32 upTo) const;   // Oberkante der Blöcke unter der Figur (Halbblöcke)
 };
 
 } // namespace wg
