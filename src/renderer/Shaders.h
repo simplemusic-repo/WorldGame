@@ -53,6 +53,8 @@ bgfx::ProgramHandle createTextProgram();
 bgfx::ProgramHandle createSkyProgram();         // Himmel, Sonne, Mond, Sterne
 bgfx::ProgramHandle createShadowSkinProgram();  // Schattenkarte: Figur
 bgfx::ProgramHandle createTreeProgram();        // Bäume, Sträucher, Tafelberge
+void setWearTexture(bgfx::UniformHandle sampler, bgfx::TextureHandle tex);   // Trampelpfade
+void bindWear();
 bgfx::ProgramHandle createPostProgram();
 bgfx::ProgramHandle createDownProgram();    // Bild verkleinern (Glanz)
 bgfx::ProgramHandle createBlurProgram();    // weichzeichnen    // Bild-Nachbearbeitung (Kantenglättung)

@@ -231,6 +231,7 @@ void PlantField::draw(bgfx::ViewId view, bgfx::ProgramHandle program, bgfx::Unif
         bgfx::setState(BGFX_STATE_WRITE_RGB | BGFX_STATE_WRITE_Z | BGFX_STATE_DEPTH_TEST_LESS | BGFX_STATE_MSAA
                      | BGFX_STATE_BLEND_ALPHA_TO_COVERAGE);
         bindShadowMap();
+        bindWear();
         bgfx::setTexture(0, sampler, atlas);
         bgfx::submit(view, program);
     }

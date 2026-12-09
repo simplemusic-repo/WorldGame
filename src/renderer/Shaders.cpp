@@ -105,7 +105,14 @@ void setDesertTextures(bgfx::UniformHandle sandS, bgfx::TextureHandle sand, bgfx
 bgfx::UniformHandle g_snowSampler = BGFX_INVALID_HANDLE;
 bgfx::TextureHandle g_snowTex = BGFX_INVALID_HANDLE;
 void setSnowTexture(bgfx::UniformHandle sampler, bgfx::TextureHandle tex) { g_snowSampler = sampler; g_snowTex = tex; }
+bgfx::UniformHandle g_wearSampler = BGFX_INVALID_HANDLE;
+bgfx::TextureHandle g_wearTex = BGFX_INVALID_HANDLE;
+void setWearTexture(bgfx::UniformHandle sampler, bgfx::TextureHandle tex) { g_wearSampler = sampler; g_wearTex = tex; }
+void bindWear() {
+    if (bgfx::isValid(g_wearSampler) && bgfx::isValid(g_wearTex)) bgfx::setTexture(11, g_wearSampler, g_wearTex);
+}
 void bindForestFloor() {
+    bindWear();   // Trampelpfade (Abnutzungskarte)
     if (bgfx::isValid(g_forestSampler) && bgfx::isValid(g_forestTex)) bgfx::setTexture(12, g_forestSampler, g_forestTex);
     if (bgfx::isValid(g_snowSampler) && bgfx::isValid(g_snowTex)) bgfx::setTexture(13, g_snowSampler, g_snowTex);
     if (bgfx::isValid(g_sandSampler) && bgfx::isValid(g_sandTex)) bgfx::setTexture(14, g_sandSampler, g_sandTex);

@@ -15,6 +15,7 @@
 #include "player/PlayerController.h"
 #include "terrain/TileManager.h"
 #include "terrain/DetailPatch.h"
+#include "world/Footpaths.h"
 #include "ui/UiRenderer.h"
 #include "ui/WorldMap.h"
 #include "ui/GameMenu.h"
@@ -178,6 +179,9 @@ int main(int /*argc*/, char** /*argv*/) {
 
     wg::DetailPatch detail;       // feiner Boden um die Figur
     wg::DetailPatch midPatch{ true };   // mittlerer Ring: Hügel und Felsbänder bis in die Ferne
+    wg::Footpaths   footpaths;    // Trampelpfade, die durch Laufen entstehen (gespeichert)
+    footpaths.load();
+    auto u_wearRect = bgfx::createUniform("u_wearRect", bgfx::UniformType::Vec4);
     wg::GrassField  grass;        // wogendes Gras um die Figur
     grass.setQuality(gfx.grassDensity(), gfx.grassRadius());
     wg::PlantField  plants;       // gemalte Blumen und Kräuter (Tileset)
@@ -414,6 +418,7 @@ int main(int /*argc*/, char** /*argv*/) {
         tiles.init(tileCfg, &world, origin);
         detail.release();
         midPatch.release();
+        footpaths.invalidate();
         grass.release();
         plants.release();
         ponds.release();
@@ -563,6 +568,17 @@ int main(int /*argc*/, char** /*argv*/) {
                 }
                 player.place({ px, standY(px, pz), pz }, std::getenv("WG_HEADING") ? (f32)std::atof(std::getenv("WG_HEADING")) : 0.f);
             }
+            if (const char* wt = std::getenv("WG_WEARTEST")) {   // Test: drei Pfade, 40×/120×/200× abgelaufen
+                const int counts[3] = { 40, 120, 200 };
+                const glm::vec3 p0 = player.position();
+                for (int pth = 0; pth < 3; ++pth)
+                    for (int k = 0; k < counts[pth] * std::max(1, std::atoi(wt)) / std::max(1, std::atoi(wt)); ++k)
+                        for (f32 t = 0.f; t < 70.f; t += 0.35f) {
+                            const glm::vec3 pp = p0 + glm::vec3((pth - 1) * 9.f + std::sin(t / 13.f) * 3.f, 0.f, 6.f + t);
+                            double la, lo; origin.toLatLon(pp, la, lo);
+                            footpaths.step(la, lo, 0.f);
+                        }
+            }
             if (std::getenv("WG_HPROFILE"))
                 for (f32 dx = -600.f; dx <= 600.f; dx += 50.f)
                 {
@@ -687,6 +703,12 @@ int main(int /*argc*/, char** /*argv*/) {
                 }
             }
             if (control) player.update(window, dt, world, origin);
+            // Trampelpfade: auf festem Boden laufend die Stellen zählen
+            if (control && !player.airborne() && !player.swimming() && player.speed() > 0.5f) {
+                double fla, flo; origin.toLatLon(player.position(), fla, flo);
+                footpaths.step(fla, flo, dt);
+            }
+            footpaths.update(player.position(), origin, dt);
             const f32 moving = control ? player.speed() : 0.f;
             gnome.update(dt, moving, player.airborne());
             hero.footIK(player.worldMatrix(), [&](f32 x, f32 z) {
@@ -852,6 +874,7 @@ int main(int /*argc*/, char** /*argv*/) {
             const float geo[4] = { (f32)origin.lat0, (f32)origin.lon0, (f32)(1.0 / origin.metersPerDegLat),
                                    (f32)(1.0 / origin.metersPerDegLon) };
             bgfx::setUniform(u_geo, geo);
+            {   const glm::vec4 wr = footpaths.rect(); bgfx::setUniform(u_wearRect, &wr[0]); }
             bgfx::setUniform(u_holeRect, noHole);
             const float tm[4] = { timeSec, 0, 0, 0 };
             bgfx::setUniform(u_time, tm);
@@ -1040,6 +1063,8 @@ int main(int /*argc*/, char** /*argv*/) {
     tiles.shutdown();
     detail.release();
     midPatch.release();
+    footpaths.release();   // speichert die Pfade
+    bgfx::destroy(u_wearRect);
     grass.release();
     rocks.release();
     clouds.release();

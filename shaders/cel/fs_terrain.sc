@@ -28,6 +28,8 @@ SAMPLER2D(s_snowTex, 13);    // gemalter Schnee (Tileset)
 SAMPLER2D(s_sandTex, 14);    // gemalter Wüstensand (Tileset)
 SAMPLER2D(s_crackTex, 15);   // rissige trockene Erde (Tileset)
 SAMPLER2D(s_canyonWall, 0);  // Canyon-Wand (Tileset) für Steilhänge im Trockenland
+SAMPLER2D(s_wearTex, 11);    // Trampelpfade: wie oft dort gelaufen wurde (0 … 1 = ~200×)
+uniform vec4 u_wearRect;     // x0, z0, 1/Größe, an
 
 // Waldboden ohne sichtbare Wiederholung: zwei gedrehte Lagen, weich gemischt
 vec3 wg_forestTex(vec2 q, float bias)
@@ -187,6 +189,25 @@ void main()
             float fray  = smoothstep(0.15, 0.85, pth + (wg_noise(q * 0.6) - 0.5) * 0.6);
             col = mix(col, dirtP, fray * 0.85);
             hb  = mix(hb, dot(dirtP, vec3(0.333)) * 0.9, fray);
+        }
+        // Trampelpfade, die durch Laufen entstehen: erst plattgetretenes, matteres
+        // Gras, dann schimmert Erde durch, nach ~200× ein brauner Erdpfad
+        if (u_wearRect.w > 0.5)
+        {
+            // leicht verbogen abtasten → natürlich geschwungene Ränder
+            vec2  wq   = q + vec2(wg_noise(q * 0.45) - 0.5, wg_noise(q * 0.45 + vec2(7.0, 3.0)) - 0.5) * 1.1;
+            vec2  wuv  = (wq - u_wearRect.xy) * u_wearRect.z;
+            float wr   = texture2D(s_wearTex, wuv).r * step(0.0, wuv.x) * step(wuv.x, 1.0) * step(0.0, wuv.y) * step(wuv.y, 1.0);
+            if (wr > 0.004)
+            {
+                float edgeN = (wg_noise(q * 0.9) - 0.5) * 0.35 + (wg_noise(q * 2.7) - 0.5) * 0.15;
+                float flat_ = smoothstep(0.02, 0.35, wr);                       // plattgetreten
+                float dirt  = smoothstep(0.30, 0.95, wr + edgeN * (0.4 + 0.6 * wr));   // Erde, Rand ausgefranst
+                vec3  soilW = (tq > 0.5 ? wg_groundTex(q, 0.05, 1.0) : vec3(0.515, 0.478, 0.402)) * vec3(1.02, 0.80, 0.58);
+                col = mix(col, col * vec3(0.90, 0.88, 0.72), flat_ * 0.55 * (1.0 - dirt));
+                col = mix(col, soilW, dirt * 0.92);
+                hb  = mix(hb, dot(soilW, vec3(0.333)) * 0.8, dirt);
+            }
         }
     }
 

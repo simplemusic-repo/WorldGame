@@ -17,6 +17,8 @@ uniform vec4 u_time;        // x = Sekunden
 uniform vec4 u_camPos;
 uniform vec4 u_grassFade;   // y = Entfernung, ab der kein Gras mehr steht (m)
 uniform vec4 u_player;      // xyz = Position der Figur, w = Ausweich-Radius (m)
+uniform vec4 u_wearRect;    // Trampelpfade: x0, z0, 1/Größe, an
+SAMPLER2D(s_wearTex, 11);
 
 void main()
 {
@@ -33,6 +35,16 @@ void main()
                : d < 48.0 ? mix(0.5, 0.28, (d - 24.0) / 24.0)
                :            mix(0.28, 0.0, clamp((d - 48.0) / (u_grassFade.y - 48.0), 0.0, 1.0));
     float shrink = 1.0 - smoothstep(dens - 0.08, dens, seed);
+    // Trampelpfad: Gras weicht nach und nach (erst niedergetreten, dann weg)
+    if (u_wearRect.w > 0.5)
+    {
+        vec2  wuv = (base.xz - u_wearRect.xy) * u_wearRect.z;
+        if (wuv.x > 0.0 && wuv.x < 1.0 && wuv.y > 0.0 && wuv.y < 1.0)
+        {
+            float wr = texture2DLod(s_wearTex, wuv, 0.0).r;
+            shrink *= 1.0 - smoothstep(0.05 + seed * 0.4, 0.55 + seed * 0.4, wr);   // einzelne Halme halten länger
+        }
+    }
 
     // Wind
     float t     = u_time.x;

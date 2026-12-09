@@ -12,6 +12,8 @@ $output v_normal, v_color0, v_info, v_worldPos
 
 uniform vec4 u_time;
 uniform vec4 u_player;      // xyz = Figur
+uniform vec4 u_wearRect;    // Trampelpfade: x0, z0, 1/Größe, an
+SAMPLER2D(s_wearTex, 11);
 
 void main()
 {
@@ -21,6 +23,12 @@ void main()
     float d    = length(base.xz - u_player.xz);
     float grow = 1.0 - smoothstep(58.0, 68.0, d);     // in der Ferne weich einziehen
     off *= grow;
+    if (u_wearRect.w > 0.5)   // auf Trampelpfaden wachsen keine Blumen
+    {
+        vec2 wuv = (base.xz - u_wearRect.xy) * u_wearRect.z;
+        if (wuv.x > 0.0 && wuv.x < 1.0 && wuv.y > 0.0 && wuv.y < 1.0)
+            off *= 1.0 - smoothstep(0.03, 0.3, texture2DLod(s_wearTex, wuv, 0.0).r);
+    }
 
     float t    = u_time.x;
     float ph   = dot(base.xz, vec2(0.13, 0.09));

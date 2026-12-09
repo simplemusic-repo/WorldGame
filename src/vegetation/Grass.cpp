@@ -306,6 +306,7 @@ void GrassField::draw(bgfx::ViewId view, bgfx::ProgramHandle program) const {
         bgfx::setState(BGFX_STATE_WRITE_RGB | BGFX_STATE_WRITE_A | BGFX_STATE_WRITE_Z
                        | BGFX_STATE_DEPTH_TEST_LESS | BGFX_STATE_MSAA);
         bindShadowMap();
+        bindWear();   // Trampelpfade: Gras weicht zurück
         bgfx::submit(view, program);
     }
 }
