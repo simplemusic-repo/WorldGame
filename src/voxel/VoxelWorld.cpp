@@ -785,8 +785,9 @@ void VoxelWorld::upload(Built& b) {
     auto it = m_chunks.find(k);
     if (it == m_chunks.end()) return;   // inzwischen verworfen
     Chunk& c = it->second;
+    c.pending = false;   // Auftrag erledigt (bei älterer Version stellt computeDesired ihn neu)
+    if (b.version != c.version) m_forceDesired = true;
     if (b.version < c.meshVersion) return;
-    if (b.version == c.version) c.pending = false;
     destroyMesh(c.mesh);
     if (!b.idx.empty()) {
         c.mesh.vb = bgfx::createVertexBuffer(bgfx::copy(b.v.data(), (u32)(b.v.size() * sizeof(BlockVertex))), BlockVertex::layout);
@@ -877,6 +878,8 @@ VoxelWorld::Built VoxelWorld::build(const Job& job) const {
                         }
                     }
                     if (best > 30.f) continue;
+                    if (std::getenv("WG_ROADDBG") && L == 0 && best < 0.f && lx == 8 && lz == 8)   // Test
+                        std::printf("ROAD chunk %d,%d p=%.1f,%.1f typ=%d d=%.1f bh=%.1f top=%d wtop=%d\n", bx0, bz0, p.x, p.y, bt, bd, bh, c.top, c.wtop);
                     const bool rail = isRail(bt);
                     const f32 hw = roadHalfWidth(bt);
                     const f32 inner = hw + (L > 0 ? fS0 * 0.5f : 0.f);
