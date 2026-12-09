@@ -121,7 +121,7 @@ int main(int /*argc*/, char** /*argv*/) {
             "......OOBBBBBO..",
             "........OOOOO...",
         };
-        constexpr int W = 16, H = 17, S = 8, T = 40;   // Kunstpixel, Unterteilung, Zielbreite
+        constexpr int W = 16, H = 17, S = 8, T = 22;   // Kunstpixel, Unterteilung, Zielbreite (klein wie in WoW)
         auto cell = [&](int x, int y) -> char {
             if (x < 0 || y < 0 || x >= W * S || y >= H * S) return '.';
             const char* r = kHand[y / S];
