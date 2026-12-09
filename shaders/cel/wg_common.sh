@@ -72,7 +72,7 @@ vec3 wg_toonS(vec3 albedo, vec3 n, vec3 V, vec3 L, float sh, vec4 lc, float edge
     float ndl  = dot(n, L);
     float lit  = smoothstep(0.0, edge, ndl) * sh;
     vec3  sky  = vec3_splat(lc.a) * mix(vec3(0.26, 0.28, 0.24), vec3(0.38, 0.41, 0.46), n.y * 0.5 + 0.5);
-    vec3  shadowC = lc.rgb * shadowLvl * vec3(0.72, 0.84, 1.12) + sky * vec3(0.76, 0.90, 1.14);
+    vec3  shadowC = lc.rgb * shadowLvl * vec3(0.80, 0.88, 1.04) + sky * vec3(0.84, 0.93, 1.06);   // kühl, aber nicht marineblau
     vec3  lightC  = lc.rgb * (0.96 + 0.18 * smoothstep(0.15, 1.0, ndl)) + sky;
     vec3  c = albedo * mix(shadowC, lightC, lit);
     float fres = 1.0 - clamp(dot(n, V), 0.0, 1.0);
@@ -119,16 +119,11 @@ float wg_shadow(vec3 wp)
                 s += shadow2D(s_shadowMap, vec3(c.xy + vec2(float(x), float(y)) * t * 1.5, z));
         s /= 9.0;
     }
-    else                              // sehr gut: 16 gedrehte Proben, sehr weiche Kanten
+    else                              // sehr gut: 4×4 Proben im festen Raster → sehr weich, ohne Körnung
     {
-        float a0 = fract(sin(dot(wp.xz, vec2(12.9898, 78.233))) * 43758.5453) * 6.2831;
-        for (int i = 0; i < 16; i++)
-        {
-            float fi = float(i);
-            float r  = sqrt((fi + 0.5) / 16.0) * 2.6;
-            float a  = a0 + fi * 2.39996;
-            s += shadow2D(s_shadowMap, vec3(c.xy + vec2(cos(a), sin(a)) * r * t, z));
-        }
+        for (int y = 0; y < 4; y++)
+            for (int x = 0; x < 4; x++)
+                s += shadow2D(s_shadowMap, vec3(c.xy + (vec2(float(x), float(y)) - 1.5) * t * 1.4, z));
         s /= 16.0;
     }
     float d    = length(wp.xz - u_shadowParams.zw);

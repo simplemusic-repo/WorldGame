@@ -76,7 +76,7 @@ void main()
     else if (part < 1.5 || (part > 2.5 && part < 3.5) || part > 4.5)   // Blätter / Sträucher / einzelne Blätter
     {
         // gemalte Blattbüschel: helle und dunkle Flecken, Spitzlichter
-        float f1 = wg_fbm(p.xz * 0.45 + p.y * 0.35);
+        float f1 = wg_noise(p.xz * 0.45 + p.y * 0.35);   // einfaches Rauschen (Blätter überdecken sich oft → billig halten)
         float f2 = wg_noise(p.xy * 1.7 + p.zx * 1.3);
         col *= 0.82 + 0.34 * f1 + (0.12 * f2 - 0.06) * nearW;
         // Saum im Gegenlicht und am Rand (wie in BotW)

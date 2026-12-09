@@ -371,7 +371,8 @@ void limb(Mesh& m, glm::vec3 p, glm::vec3 dir, f32 len, f32 r, int depth, const 
           f32 sway, std::vector<glm::vec3>* tips, bool twisted) {
     const glm::vec3 bend = glm::vec3(rng.f() - 0.5f, (rng.f() - 0.6f) * 0.6f, rng.f() - 0.5f) * len * (twisted ? 0.35f : 0.18f);
     const glm::vec3 e = p + dir * len;
-    tube(m, p, e, r, r * (depth == 0 ? 0.25f : 0.62f), 5, 3, bend, col, part, sway, sway + 0.25f, twisted ? 0.9f : 0.5f);
+    tube(m, p, e, r, r * (depth == 0 ? 0.25f : 0.62f), t_leafy ? 5 : 3, t_leafy ? 3 : 1, bend, col, part, sway, sway + 0.25f,
+         twisted ? 0.9f : 0.5f);   // mittlere Entfernung: schlichte Äste
     const glm::vec3 eb = e;   // Ende (Biegung ist an den Enden 0)
     if (depth == 0) { if (tips) { tips->push_back(eb); tips->push_back(p + (e - p) * 0.5f + bend * 0.5f); } return; }
     const int n = 2 + (int)(rng.f() * (twisted ? 2.2f : 1.8f));
@@ -519,7 +520,7 @@ TreeField::Chunk TreeField::build(i32 cx, i32 cz, bool far, bool leafy, WorldDat
     const int cells = (int)(size / kCell);
     for (int gz = 0; gz < cells; ++gz)
         for (int gx = 0; gx < cells; ++gx) {
-            for (int slot = 0; slot < 2; ++slot) {
+            for (int slot = 0; slot < (far ? 1 : 2); ++slot) {   // fern: halb so viele Bäume (sieht man im Dunst nicht)
                 Rng rng(cellSeed(gx0 + gx, gz0 + gz, 0x51ed27u + slot * 977u));
                 const f32 x = (gx0 + gx + rng.f()) * kCell, z = (gz0 + gz + rng.f()) * kCell;
                 const f32 pick = rng.f();
@@ -650,10 +651,10 @@ TreeField::Chunk TreeField::build(i32 cx, i32 cz, bool far, bool leafy, WorldDat
                                      glm::vec3(R * 0.8f, R * 0.35f, R * 0.8f), green, rng, true, PLeaf, 0.6f);
                             t_leafCap = 0; t_leafSize = 1.f;
                         } else
-                            for (int t = 0; t < 3; ++t) {
-                                const f32 f = (f32)t / 3.f;
-                                const f32 yb = y + H * (crown0 + (1.f - crown0) * f * 0.95f);
-                                cone(m, { x, yb, z }, R * (1.f - 0.75f * f), H * (1.f - crown0) * 0.34f,
+                            for (int t = 0; t < 2; ++t) {   // fern: zwei Kegel genügen
+                                const f32 f = (f32)t / 2.f;
+                                const f32 yb = y + H * (crown0 + (1.f - crown0) * f * 0.9f);
+                                cone(m, { x, yb, z }, R * (1.f - 0.7f * f), H * (1.f - crown0) * 0.5f,
                                      green * (0.85f + 0.3f * f), rng, 6, 0.25f + 0.6f * f, PLeaf, false);
                             }
                     } else if (form == 2) {
@@ -675,7 +676,7 @@ TreeField::Chunk TreeField::build(i32 cx, i32 cz, bool far, bool leafy, WorldDat
                     } else {
                         // Tanne/Fichte: Äste in Etagen, schräg nach außen und zur Spitze hängend
                         const int tiersFull = form == 1 ? 9 + (int)(rng.f() * 4.f) : 7 + (int)(rng.f() * 4.f);
-                        const int tiers = t_leafy ? tiersFull : 5 + (tiersFull - 7) / 2;
+                        const int tiers = t_leafy ? tiersFull : 4 + (tiersFull - 7) / 3;   // mittel: wenige, breite Etagen
                         const f32 lodW = t_leafy ? 1.f : 1.3f;
                         for (int t = 0; t < tiers; ++t) {
                             const f32 f = (f32)t / (f32)(tiers - 1);
@@ -684,7 +685,7 @@ TreeField::Chunk TreeField::build(i32 cx, i32 cz, bool far, bool leafy, WorldDat
                             const f32 Rt = R * (1.05f - 0.88f * f) * (0.8f + 0.4f * rng.f()), ht = Rt * 0.42f;
                             const glm::vec3 gc = green * (0.78f + 0.42f * f);
                             const int nfFull = (form == 1 ? 4 : 5) + (int)(rng.f() * 3.f);
-                            const int nf = t_leafy ? nfFull : std::max(3, (nfFull * 3) / 5 + 2);
+                            const int nf = t_leafy ? nfFull : std::max(3, (nfFull * 3) / 5 + 1);
                             const f32 a0 = rng.f() * 6.2831f;
                             for (int k = 0; k < nf; ++k) {
                                 if (rng.f() < 0.15f) continue;   // Lücken: Zweige fehlen hier und da
@@ -840,7 +841,7 @@ TreeField::Chunk TreeField::build(i32 cx, i32 cz, bool far, bool leafy, WorldDat
                                 continue;
                             }
                             // Ast mit Zweigen (nah zwei Verzweigungsebenen, mittel eine)
-                            limb(m, base, dir, len * 0.62f, tr * (0.4f + 0.2f * rng.f()), 2,
+                            limb(m, base, dir, len * 0.62f, tr * (0.4f + 0.2f * rng.f()), t_leafy ? 2 : 1,
                                  barkC, birch ? PBirch : PTrunk, rng, 0.1f, &tips, false);
                         }
                         if (far) {
@@ -850,10 +851,10 @@ TreeField::Chunk TreeField::build(i32 cx, i32 cz, bool far, bool leafy, WorldDat
                         // Blattbüschel an Zweigspitzen und entlang der Zweige (Anzahl je Büschel begrenzt)
                         // Belaubung je Baum etwas anders (mal dichter, mal lockerer)
                         const f32 dens = 0.8f + 0.45f * rng.f();
-                        t_leafCap = (int)((t_leafy ? 56.f : 16.f) * dens);
-                        t_leafSize = t_leafy ? 1.4f : 1.5f;
+                        t_leafCap = (int)((t_leafy ? 56.f : 18.f) * dens);
+                        t_leafSize = t_leafy ? 1.4f : 1.9f;   // mittel: weniger, größere Blätter (weniger Büschel, da eine Zweigebene)
                         for (const glm::vec3& tp : tips) {
-                            const f32 rs = cr * (t_leafy ? 0.25f : 0.30f) * (0.85f + 0.3f * rng.f());
+                            const f32 rs = cr * (t_leafy ? 0.25f : 0.40f) * (0.85f + 0.3f * rng.f());
                             blob(m, tp + glm::vec3(0.f, rs * 0.25f, 0.f), glm::vec3(rs, rs * 0.8f, rs),
                                  leaf * (0.86f + 0.24f * rng.f()), rng, true, PLeaf, 0.75f);
                         }

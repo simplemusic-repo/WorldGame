@@ -849,9 +849,9 @@ int main(int /*argc*/, char** /*argv*/) {
                     if (hero.valid()) hero.drawDepth(VIEW_SHADOW, shadowSkinProgram, player.worldMatrix());
                     rocks.draw(VIEW_SHADOW, shadowRockProgram, false);
                     {
-                        const float tl[4] = { 0.f, wg::TreeField::nearEnd(), 1200.f, 0.f };
+                        const float tl[4] = { 0.f, wg::TreeField::nearEnd(), 1200.f, 30.f };   // w: ab 30 m lockere Blattschatten
                         bgfx::setUniform(u_treeLod, tl);
-                        if (bgfx::isValid(shadowTreeProgram)) trees.drawShadow(VIEW_SHADOW, shadowTreeProgram, pp, kShadowHalf * 1.4f);
+                        if (bgfx::isValid(shadowTreeProgram)) trees.drawShadow(VIEW_SHADOW, shadowTreeProgram, pp, kShadowHalf * 1.1f);
                     }
                     wg::enableShadowBinding(true);
                 }

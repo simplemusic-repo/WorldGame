@@ -69,7 +69,7 @@ f32 GraphicsSettings::renderScale(u32 w, u32 h) const {
     // Auto: Retina-Bildschirme nicht in voller Pixelzahl rechnen (sieht kaum
     // anders aus, kostet aber das Doppelte); bis ~2,8 Mio. Pixel voll
     const f64 px = (f64)std::max(w, 1u) * (f64)std::max(h, 1u);
-    return (f32)std::clamp(std::sqrt(2.8e6 / px), 0.62, 1.0);
+    return (f32)std::clamp(std::sqrt(2.3e6 / px), 0.6, 1.0);
 }
 
 std::string GraphicsSettings::path() {

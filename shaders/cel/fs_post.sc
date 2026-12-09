@@ -104,7 +104,7 @@ void main()
         // Tiefenwirkung: lokaler Kontrast (Dinge heben sich vom Hintergrund ab,
         // Ecken und Spalten werden dunkler – wie Umgebungsverdeckung)
         // vor allem abdunkeln (Spalten, Ränder), kaum aufhellen → keine hellen Säume
-        float detail = clamp(L - Lb, -0.2, 0.05);
+        float detail = clamp(L - Lb, -0.12, 0.05);   // dunkle Dinge vor hellem Grund nicht zu stark abdunkeln
         col *= 1.0 + detail * u_grade.z * (detail < 0.0 ? 2.4 : 1.0);
         // Glanz: helle Flächen strahlen weich über ihre Ränder
         vec3 glow = max(blur - vec3_splat(0.58), vec3_splat(0.0));
@@ -116,7 +116,7 @@ void main()
         L = lumaOf(col);
         float sh = 1.0 - smoothstep(0.0, 0.5, L);
         float hi = smoothstep(0.45, 1.0, L);
-        col *= mix(vec3_splat(1.0), vec3(0.86, 0.99, 1.10), sh * 0.55);
+        col *= mix(vec3_splat(1.0), vec3(0.90, 0.99, 1.06), sh * 0.45);
         // warmes Licht – aber Weiß (Schnee, Wolken) bleibt weiß
         float satH = max(col.r, max(col.g, col.b)) - min(col.r, min(col.g, col.b));
         col *= mix(vec3_splat(1.0), vec3(1.07, 1.01, 0.88), hi * 0.6 * smoothstep(0.04, 0.2, satH));

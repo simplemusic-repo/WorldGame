@@ -31,6 +31,13 @@ void main()
     float vis  = u_treeLod.x < 0.5 ? nearVis : (1.0 - nearVis) * farVis;
     // Tafelberge gibt es nur in der fernen Stufe: nie gerastert ausblenden (sonst Pünktchen)
     if (part > 3.5 && part < 4.5) vis = u_treeLod.x < 0.5 ? 0.0 : 1.0;
+    // Schattenkarte (w > 0): ab w Metern wirft nur jedes dritte Blatt Schatten
+    // (Kronenschatten bleiben, werden lockerer/gefleckt – spart viel Arbeit)
+    if (u_treeLod.w > 0.5 && part > 4.5 && d > u_treeLod.w)
+    {
+        float lh = fract(sin(dot(floor(a_position.xz * 3.0), vec2(27.17, 91.31))) * 4375.85);
+        if (lh > 0.34) vis = 0.0;
+    }
 
     // Wind: Kronen wiegen sanft, Böen wandern über das Land
     float t    = u_time.x;

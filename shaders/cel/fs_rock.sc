@@ -115,7 +115,14 @@ void main()
     float sh    = wg_shadow(p);
     // BotW-Toon: klare Kante auf den Facetten, kühle Schattenfarbe, heller Saum
     vec3  nT    = normalize(mix(normalize(v_normal), n, 0.35));
-    vec3  lit   = wg_toon(col, nT, V, L, sh, u_lightColor, 0.12, 0.5);
+    // Grundton zu warmem Hellgrau ziehen (Vorbild: helles Graubeige, nicht Schiefer)
+    float rl = dot(col, vec3(0.299, 0.587, 0.114));
+    vec3  warmGrey = vec3(1.04, 0.99, 0.90) * max(rl, 0.34);
+    col = mix(col, warmGrey, 0.45 * (1.0 - moss));
+    col *= 1.22;
+    vec3  lit   = wg_toonS(col, nT, V, L, sh, u_lightColor, 0.16, 0.5, 0.62);   // Fels: Schattenseite heller
+    // Himmelslicht von oben und Rückstrahlung vom Gras: Schattenseite bleibt lesbar
+    lit = max(lit, col * (u_lightColor.rgb * vec3(0.52, 0.50, 0.46) + vec3_splat(u_lightColor.a) * 0.62));
 
     // weiche dunkle Kontur an der Silhouette (Comic)
     lit = wg_wash(lit, 1.2);   // weich und leicht verwaschen wie in BotW

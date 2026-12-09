@@ -80,7 +80,7 @@ void main()
     float wob2 = wg_fbm(q * 0.013 + vec2(7.0, 3.0)) - 0.5;
 
     vec3 col = v_color0.rgb;
-    float tq  = u_quality.x;   // Bodendetails aus den Grafikeinstellungen
+    float tq  = u_quality.x * step(dist, 2600.0);   // Bodendetails; jenseits 2,6 km sind die Texturen ohnehin ausgeblendet
     float hb  = 0.5;    // gemalte Höhe (für das Relief der Normalen)
     float wet = 0.0;    // feucht glänzend (Fels)
     float snowA = 0.0;  // Schnee (glatt: kein Relief)
