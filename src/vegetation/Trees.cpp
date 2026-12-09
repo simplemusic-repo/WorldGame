@@ -18,6 +18,8 @@ constexpr f32 kPi = 3.14159265358979f;
 constexpr f32 kCell = 24.f;   // Kandidaten-Raster für Bäume (m) – Wälder dicht wie echte
 constexpr f32 kTreeScale = 5.f;   // Bäume groß wie in BotW (Figur ~1 m)
 thread_local bool t_leafy = false;   // ganz nahe Stücke: Kronen aus einzelnen Blättern
+thread_local int  t_leafCap = 0;      // > 0: höchstens so viele Blätter je Büschel (kleine Büschel an Zweigen)
+thread_local f32  t_leafSize = 1.f;   // Blattgröße für diese Büschel
 
 struct Rng {
     u32 s;
@@ -148,9 +150,10 @@ void blob(Mesh& m, glm::vec3 c, glm::vec3 r, const glm::vec3& col, Rng& rng, boo
         (void)core;
         const bool bush = part == PBush;
         // kleinere Blätter (keine „Schuppen“): der ganze Baum wird später noch vergrößert
-        const f32 L = (bush ? 0.22f : std::clamp(0.34f + 0.055f * r.x, 0.38f, 0.62f) * 0.62f) * leafScale;   // halbe Blattlänge
+        const f32 L = (bush ? 0.22f : std::clamp(0.34f + 0.055f * r.x, 0.38f, 0.62f) * 0.62f) * leafScale * t_leafSize;   // halbe Blattlänge
         const f32 surf = 4.f * kPi * (r.x * r.y + r.y * r.z + r.x * r.z) / 3.f;
-        const int n = std::clamp((int)(surf / (0.84f * L * L) * 1.5f), leafScale > 2.f ? 16 : 24, leafScale > 1.5f ? 260 : 560);   // dicht belaubt
+        int n = std::clamp((int)(surf / (0.84f * L * L) * 1.5f), leafScale > 2.f ? 16 : 24, leafScale > 1.5f ? 260 : 560);   // dicht belaubt
+        if (t_leafCap > 0) n = std::min(n, t_leafCap);
         for (int k = 0; k < n; ++k) {
             // gleichmäßig auf der Oberfläche, leicht nach oben gewichtet
             f32 dy = rng.f() * 2.f - 1.f;
@@ -367,7 +370,7 @@ void limb(Mesh& m, glm::vec3 p, glm::vec3 dir, f32 len, f32 r, int depth, const 
     const glm::vec3 e = p + dir * len;
     tube(m, p, e, r, r * (depth == 0 ? 0.25f : 0.62f), 5, 3, bend, col, part, sway, sway + 0.25f, twisted ? 0.9f : 0.5f);
     const glm::vec3 eb = e;   // Ende (Biegung ist an den Enden 0)
-    if (depth == 0) { if (tips) tips->push_back(eb); return; }
+    if (depth == 0) { if (tips) { tips->push_back(eb); tips->push_back(p + (e - p) * 0.5f + bend * 0.5f); } return; }
     const int n = 2 + (int)(rng.f() * (twisted ? 2.2f : 1.8f));
     for (int k = 0; k < n; ++k) {
         glm::vec3 nd = dir + glm::vec3(rng.f() - 0.5f, (rng.f() - 0.2f) * 0.7f, rng.f() - 0.5f) * (twisted ? 1.6f : 1.1f);
@@ -757,35 +760,47 @@ TreeField::Chunk TreeField::build(i32 cx, i32 cz, bool far, bool leafy, WorldDat
                                      rng, !far, PLeaf, 0.7f, 0.18f, 0.35f);
                             }
                     } else {
-                        // Krone wie im Vorbild: der Stamm teilt sich in 3–5 kräftige, geschwungene
-                        // Äste, die schräg nach außen wachsen; an ihren Enden große, flache
-                        // Blattbüschel → breite, gewölbte Krone mit Lücken, darunter die Äste
+                        // Krone wie im Vorbild, gewachsen statt aus Ballen gebaut: der Stamm teilt sich
+                        // in 4–6 Äste, die sich in Zweige verzweigen; die Blätter wachsen in kleinen
+                        // Büscheln an den Zweigspitzen und entlang der Zweige. Fern: einfache Ballen.
                         const int nl = (thin || birch ? 4 : 5) + (int)(rng.f() * 1.99f);
                         const f32 a0 = rng.f() * 6.2831f;
-                        // Mitte oben: ein flaches Büschel schließt die Kuppel
-                        // Mitte oben: großer runder Ballen schließt die Krone (üppig, rund)
-                        blob(m, top + glm::vec3(0.f, cr * 1.05f, 0.f), glm::vec3(cr * 0.72f, cr * 0.68f, cr * 0.72f),
-                             leaf * (0.95f + 0.1f * rng.f()), rng, !far, PLeaf, 0.7f);
+                        std::vector<glm::vec3> tips;
                         for (int k = 0; k < nl; ++k) {
                             const f32 a = a0 + 6.2831f * (f32)k / (f32)nl + (rng.f() - 0.5f) * 0.8f;
                             const f32 rise = (birch ? 1.1f : thin ? 0.85f : 0.62f) + 0.3f * rng.f();
                             const glm::vec3 dir = glm::normalize(glm::vec3(std::cos(a), rise, std::sin(a)));
                             const f32 len = cr * (0.95f + 0.3f * rng.f());
-                            const glm::vec3 end = top + dir * len + glm::vec3(0.f, len * 0.12f, 0.f);
-                            if (!far)   // Ast: unten kräftig, schwingt nach oben
-                                tube(m, top - glm::vec3(0.f, cr * 0.15f, 0.f), end, tr * 0.55f, tr * 0.2f, t_leafy ? 6 : 4, t_leafy ? 4 : 2,
-                                     glm::vec3(0.f, len * 0.22f, 0.f), barkC, birch ? PBirch : PTrunk, 0.1f, 0.5f);
-                            // großes, flaches Büschel am Astende
-                            const f32 rs = cr * (0.58f + 0.16f * rng.f()) * (far ? 1.1f : 1.f);   // große, runde Ballen
-                            blob(m, end + glm::vec3(0.f, rs * 0.25f, 0.f), glm::vec3(rs, rs * (0.85f + 0.12f * rng.f()), rs * (0.9f + 0.2f * rng.f())),
-                                 leaf * (0.88f + 0.22f * rng.f()), rng, !far, PLeaf, 0.75f);
-                            // oft ein kleineres Büschel auf halber Länge (füllt die Krone, Lücken bleiben)
-                            if (rng.f() < (far ? 0.f : 0.85f)) {
-                                const glm::vec3 mid = top + dir * len * 0.55f + glm::vec3(0.f, len * 0.18f, 0.f);
-                                const f32 r2 = rs * (0.62f + 0.15f * rng.f());
-                                blob(m, mid, glm::vec3(r2, r2 * 0.9f, r2), leaf * (0.85f + 0.2f * rng.f()), rng, !far, PLeaf, 0.7f);
+                            if (far) {   // fern: wenige große Blätter am Astende (billig, aber nicht eckig)
+                                const f32 rs = cr * (0.6f + 0.15f * rng.f());
+                                t_leafCap = 10; t_leafSize = 2.4f;
+                                blob(m, top + dir * len + glm::vec3(0.f, rs * 0.25f, 0.f), glm::vec3(rs, rs * 0.85f, rs),
+                                     leaf * (0.88f + 0.22f * rng.f()), rng, true, PLeaf, 0.75f);
+                                t_leafCap = 0; t_leafSize = 1.f;
+                                continue;
                             }
+                            // Ast mit Zweigen (nah zwei Verzweigungsebenen, mittel eine)
+                            limb(m, top - glm::vec3(0.f, cr * 0.15f, 0.f), dir, len * 0.62f, tr * 0.5f, t_leafy ? 2 : 1,
+                                 barkC, birch ? PBirch : PTrunk, rng, 0.1f, &tips, false);
                         }
+                        if (far) {
+                            t_leafCap = 14; t_leafSize = 2.4f;
+                            blob(m, top + glm::vec3(0.f, cr * 1.0f, 0.f), glm::vec3(cr * 0.7f), leaf, rng, true, PLeaf, 0.7f);
+                        }
+                        // Blattbüschel an Zweigspitzen und entlang der Zweige (Anzahl je Büschel begrenzt)
+                        t_leafCap = t_leafy ? 56 : 22;
+                        t_leafSize = t_leafy ? 1.4f : 1.3f;
+                        for (const glm::vec3& tp : tips) {
+                            const f32 rs = cr * (t_leafy ? 0.25f : 0.38f) * (0.85f + 0.3f * rng.f());
+                            blob(m, tp + glm::vec3(0.f, rs * 0.25f, 0.f), glm::vec3(rs, rs * 0.8f, rs),
+                                 leaf * (0.86f + 0.24f * rng.f()), rng, true, PLeaf, 0.75f);
+                        }
+                        // oben zur Mitte hin geschlossen (sonst wirkt die Krone kahl)
+                        if (!far) {
+                            const f32 rc = cr * 0.55f;
+                            blob(m, top + glm::vec3(0.f, cr * 0.9f, 0.f), glm::vec3(rc, rc * 0.75f, rc), leaf * 0.95f, rng, true, PLeaf, 0.7f);
+                        }
+                        t_leafCap = 0; t_leafSize = 1.f;
                     }
                     ch.trunks.push_back({ x, z, tr + 0.1f });
                 }
