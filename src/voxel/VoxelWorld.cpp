@@ -55,6 +55,10 @@ struct Col {
     f32 wlv = 0.f;          // echter Wasserspiegel (m) – grobe Stufen zeichnen die Fläche dort
     u8  surf = BGrass, sub = BDirt, subN = 3;
     u8  rock = BStone;      // Fels darunter und an Steilwänden (trocken: Sandstein, passt zum Sand)
+    i32 deck = INT_MIN;     // Brücke: Fahrbahnplatte in dieser Höhe (darunter Wasser/Tal)
+    u8  deckB = 0, rail = 0;   // Material der Platte; Gleis obenauf (BRailNS/BRailEW)
+    bool pillar = false;    // Brückenpfeiler bis zum Grund
+    bool noTree = false;    // Straße/Gleis/Böschung: hier wächst nichts
     u8  canopyLeaf = 0;     // ferne Stufen: Laub als Waldmasse
     i16 canopyH = 0;        // Blöcke Laub über dem Boden (ferne Stufen)
     glm::vec3 tint{ 1.f };
@@ -765,6 +769,17 @@ void VoxelWorld::update(const glm::vec3& focus) {
     } else if (uploaded) rebuildDrawList();
 }
 
+void VoxelWorld::invalidateArea(const glm::vec4& a) {
+    for (auto& [k, c] : m_chunks) {
+        const f32 size = (f32)(C << c.L);
+        const f32 x0 = (f32)c.cx * size, z0 = (f32)c.cz * size;
+        if (x0 + size < a.x || x0 > a.z || z0 + size < a.y || z0 > a.w) continue;
+        if (c.L > 2) continue;   // Straßen nur in den feinen Stufen
+        ++c.version;
+    }
+    m_forceDesired = true;
+}
+
 void VoxelWorld::upload(Built& b) {
     const u64 k = key(b.L, b.cx, b.cz);
     auto it = m_chunks.find(k);
@@ -837,9 +852,82 @@ VoxelWorld::Built VoxelWorld::build(const Job& job) const {
             if (dmax >= 3) { c.surf = c.rock; c.sub = c.rock; c.canopyH = 0; }
             else if (dmax >= 2 && (c.surf == BGrass || c.surf == BForest) && L == 0) c.surf = BDirt;
         }
+    // ── Straßen und Gleise (echtes Netz): Fahrbahn auf geglätteter Höhe, Bankett, Böschung, Brücken ──
+    if (m_roads && L <= 2) {
+        const f32 fS0 = (f32)S, pad = 40.f + fS0;
+        std::vector<RoadSeg> rs;
+        m_roads->query((f32)bx0 * fS0 - pad, (f32)bz0 * fS0 - pad, (f32)(bx0 + C) * fS0 + pad, (f32)(bz0 + C) * fS0 + pad, rs);
+        if (!rs.empty()) {
+            for (i32 lz = -1; lz <= C; ++lz)
+                for (i32 lx = -1; lx <= C; ++lx) {
+                    Col& c = cols[(size_t)(lz + 1) * CP + (lx + 1)];
+                    const glm::vec2 p(((f32)(bx0 + lx) + 0.5f) * fS0, ((f32)(bz0 + lz) + 0.5f) * fS0);
+                    // nächstgelegenes Stück, gemessen am Rand der Fahrbahn; Straße vor Gleis
+                    f32 best = 1e9f, bd = 0.f, bh = 0.f; u8 bt = 0; glm::vec2 bdir(1.f, 0.f); f32 along = 0.f;
+                    for (const RoadSeg& r : rs) {
+                        const glm::vec2 ab = r.b - r.a;
+                        const f32 l2 = glm::dot(ab, ab);
+                        const f32 t = l2 > 1e-6f ? std::clamp(glm::dot(p - r.a, ab) / l2, 0.f, 1.f) : 0.f;
+                        const f32 d = glm::length(p - (r.a + ab * t));
+                        const f32 e = d - roadHalfWidth(r.type) + (isRail(r.type) ? 0.3f : 0.f);
+                        if (e < best) {
+                            best = e; bd = d; bh = r.ha + (r.hb - r.ha) * t; bt = r.type;
+                            bdir = l2 > 1e-6f ? ab / std::sqrt(l2) : glm::vec2(1.f, 0.f);
+                            along = glm::dot(p, bdir);
+                        }
+                    }
+                    if (best > 30.f) continue;
+                    const bool rail = isRail(bt);
+                    const f32 hw = roadHalfWidth(bt);
+                    const f32 inner = hw + (L > 0 ? fS0 * 0.5f : 0.f);
+                    const i32 roadTop = (i32)std::floor(bh / fS0 + 0.5f) - 1;   // Oberkante der Fahrbahn ≈ bh
+                    const bool water = c.wtop > c.top + 1;
+                    if (bd <= inner) {
+                        c.noTree = true;
+                        c.canopyH = 0;
+                        const u8 mat = rail ? BGravel : BAsphalt;
+                        if (water || roadTop - c.top > 4) {
+                            // Brücke: Platte auf Fahrbahnhöhe, Pfeiler alle 16 m in der Mitte
+                            c.deck = std::max(roadTop, c.wtop);
+                            c.deckB = mat;
+                            c.pillar = L == 0 && bd < 1.2f && std::fmod(std::abs(along), 16.f) < 1.f;
+                        } else {
+                            c.top = roadTop;
+                            c.surf = mat;
+                            c.sub = BGravel; c.subN = 2;
+                            c.wtop = INT_MIN;
+                        }
+                        if (rail && L == 0 && bd <= 0.7f && roadClass(bt) != RTram)
+                            c.rail = std::abs(bdir.x) > std::abs(bdir.y) ? BRailEW : BRailNS;
+                    } else if (!water) {
+                        // Böschung: vom Fahrbahnrand Stufe für Stufe zum Gelände (1:1), Bankett aus Kies
+                        const f32 e = (bd - inner) / fS0;
+                        const i32 dt = c.top - roadTop;
+                        if (dt > 0 && e < (f32)dt + 1.f) c.top = std::min(c.top, roadTop + (i32)std::floor(e));
+                        else if (dt < 0 && e < (f32)(-dt) + 1.f) {
+                            const i32 nt = std::max(c.top, roadTop - (i32)std::floor(e));
+                            if (nt > c.top) { c.top = nt; c.sub = BDirt; c.subN = 3; }
+                        }
+                        if (e < 1.f && L == 0) c.surf = rail ? BGravel : BGravel;
+                        if (e < 3.f) { c.noTree = true; c.canopyH = 0; }
+                    }
+                }
+            for (const Col& c : cols) {
+                ymin = std::min(ymin, c.top);
+                if (c.deck != INT_MIN) ymax = std::max(ymax, c.deck + 2);
+                ymax = std::max(ymax, c.top + 2);
+            }
+        }
+    }
     std::vector<TreeSpec> trees;
     if (L == 0) {
         collectTrees(g, bx0, bz0, trees, m_villages);
+        // keine Bäume auf Straßen, Gleisen und Böschungen
+        trees.erase(std::remove_if(trees.begin(), trees.end(), [&](const TreeSpec& t) {
+            const i32 lx = t.x - bx0, lz = t.z - bz0;
+            if (lx < -1 || lx > C || lz < -1 || lz > C) return false;
+            return cols[(size_t)(lz + 1) * CP + (lx + 1)].noTree;
+        }), trees.end());
         if (!trees.empty()) ymax += kTreeTall;
         for (const Village& vg : m_villages)
             for (const House& hs : vg.houses) {
@@ -862,6 +950,10 @@ VoxelWorld::Built VoxelWorld::build(const Job& job) const {
             for (i32 y = ymin; y <= ymax; ++y) {
                 u8 b = BAir;
                 if (y <= c.top) b = y == c.top ? c.surf : (y > c.top - c.subN ? c.sub : c.rock);
+                else if (c.deck != INT_MIN && y == c.deck) b = c.deckB;                         // Brückenplatte
+                else if (c.deck != INT_MIN && y > c.deck) b = (c.rail && y == c.deck + 1) ? c.rail : BAir;
+                else if (c.pillar && c.deck != INT_MIN && y < c.deck) b = BStoneBrick;           // Pfeiler
+                else if (c.rail && c.deck == INT_MIN && y == c.top + 1) b = c.rail;              // Gleis auf dem Schotter
                 else if (y < c.wtop) b = BWater;
                 else if (c.canopyH > 0 && y <= c.top + c.canopyH) {
                     b = (L == 1 && y <= c.top + std::max(1, c.canopyH / 3)) ? BLogOak : c.canopyLeaf;
@@ -1018,6 +1110,17 @@ VoxelWorld::Built VoxelWorld::build(const Job& job) const {
                 if (joins( 1, 0)) emitBox(lx, y, lz, { 0.62f, ry, 0.44f }, { 1.f, ry + 0.14f, 0.56f }, b);
                 if (joins(0, -1)) emitBox(lx, y, lz, { 0.44f, ry, 0.f }, { 0.56f, ry + 0.14f, 0.38f }, b);
                 if (joins(0,  1)) emitBox(lx, y, lz, { 0.44f, ry, 0.62f }, { 0.56f, ry + 0.14f, 1.f }, b);
+            }
+        } else if (shape == SRail) {
+            // Gleis: Holzschwellen quer, zwei Stahlschienen längs (Spur ~0,72 m im 1-m-Block)
+            const bool ew = b == BRailEW;
+            for (const f32 s0 : { 0.08f, 0.58f }) {
+                if (ew) emitBox(lx, y, lz, { s0, 0.f, 0.02f }, { s0 + 0.34f, 0.10f, 0.98f }, BPlanks);
+                else    emitBox(lx, y, lz, { 0.02f, 0.f, s0 }, { 0.98f, 0.10f, s0 + 0.34f }, BPlanks);
+            }
+            for (const f32 r0 : { 0.14f, 0.78f }) {
+                if (ew) emitBox(lx, y, lz, { 0.f, 0.10f, r0 }, { 1.f, 0.22f, r0 + 0.08f }, BSteel);
+                else    emitBox(lx, y, lz, { r0, 0.10f, 0.f }, { r0 + 0.08f, 0.22f, 1.f }, BSteel);
             }
         } else if (shape == SDoor) {
             // Platte in der Wandebene (Wand links/rechts entlang x → Tür quer in x)

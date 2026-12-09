@@ -19,6 +19,8 @@ enum Block : u8 {
     BDryEarth, BIce, BPath, BWater,
     // Häuser
     BPlanks, BPlaster, BStoneBrick, BRoofRed, BRoofSlate, BWindow, BDoorBottom, BDoorTop, BFence, BSandstone,
+    // Straßen und Gleise
+    BAsphalt, BRailNS, BRailEW, BSteel,
     BCount
 };
 
@@ -26,14 +28,15 @@ enum Block : u8 {
 enum Layer : u8 {
     LGrass = 0, LForest, LDirt, LStone, LSand, LSnow, LGravel, LScree, LSlabs,
     LBarkBrown, LBarkLight, LBarkGrey, LBarkMoss, LCracked, LWater, LLeaves,
-    LPlanks, LPlaster, LStoneBrick, LRoofRed, LRoofSlate, LWindow, LDoorBottom, LDoorTop, LNeedles, LCanyon, LCount
+    LPlanks, LPlaster, LStoneBrick, LRoofRed, LRoofSlate, LWindow, LDoorBottom, LDoorTop, LNeedles, LCanyon, LAsphalt, LSteel, LCount
 };
 inline constexpr const char* kBlockLayerFiles[LCount] = {
     "grass.jpg", "forest_floor.jpg", "mountain.jpg", "rock.jpg", "sand.jpg", "snow.jpg", "gravel.jpg",
     "scree.jpg", "slabs.jpg", "bark_brown.jpg", "bark_light.jpg", "bark_grey.jpg", "bark_moss.jpg",
     "cracked.jpg", "water.jpg", "leaves.png",   // Laub: einzelne Blätter (Alpha = Blatt/Lücke)
     "planks.jpg", "plaster.jpg", "stonebrick.jpg", "roof_red.jpg", "roof_slate.jpg",
-    "window.png", "door_bottom.png", "door_top.png", "needles.png", "canyon.jpg"
+    "window.png", "door_bottom.png", "door_top.png", "needles.png", "canyon.jpg",
+    "asphalt.jpg", "steel.jpg"
 };
 
 // Eigenschaften für den Shader (Bits im Ecken-Format)
@@ -49,7 +52,7 @@ enum BlockFlag : u8 {
 };
 
 // Form: 0 Würfel, 1 Zaun (dünner Pfosten mit Latten), 2 Tür (dünne Platte, begehbar)
-enum BlockShape : u8 { SCube = 0, SFence = 1, SDoor = 2 };
+enum BlockShape : u8 { SCube = 0, SFence = 1, SDoor = 2, SRail = 3 };
 
 struct BlockInfo {
     u8 top, side, bottom;
@@ -95,6 +98,10 @@ inline constexpr BlockInfo kBlocks[BCount] = {
     /* DoorT  */ { LPlanks, LDoorTop, LPlanks, 0, FBlockUV | FGlow, false, "Tür", false, SDoor },
     /* Fence  */ { LPlanks, LPlanks, LPlanks, 0, 0, true, "Zaun", false, SFence },
     /* SandSt */ { LCanyon, LCanyon, LCanyon, 0, 0, true, "Sandstein" },
+    /* Asph.  */ { LAsphalt, LGravel, LGravel, 0, 0, true, "Asphalt" },
+    /* RailNS */ { LSteel, LSteel, LSteel, 0, 0, false, "Gleis", false, SRail },   // Gleis in z-Richtung
+    /* RailEW */ { LSteel, LSteel, LSteel, 0, 0, false, "Gleis", false, SRail },   // Gleis in x-Richtung
+    /* Steel  */ { LSteel, LSteel, LSteel, 0, 0, true, "Stahl" },
 };
 
 inline bool isSolid(u8 b) { return b < BCount && kBlocks[b].solid; }

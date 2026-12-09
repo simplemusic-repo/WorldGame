@@ -45,11 +45,11 @@ const PartDef kParts[6] = {
     // rechter Arm (−x): Vorderansicht aus dem linken Arm-Kreuz, Rücken aus der Rückansicht (gespiegelt)
     { { -5.75f, 20.5f, 0 }, { -1.75f, -9.f, -1.75f }, { 1.75f, 0.5f, 1.75f },
       { { 127, 639, 178, 765 }, { 25, 639, 76, 765 }, { 76, 589, 127, 639 }, { 80, 750, 123, 764 },
-        { 76, 639, 127, 765 }, { 461, 639, 410, 765 } } },
+        { 76, 639, 127, 765 }, { 461, 639, 410, 751 } } },   // Rücken: Zeichnung endet bei 752 (darunter weiß)
     // linker Arm (+x): Spiegelbild des rechten (x0 > x1 = gespiegelt), Rücken aus der Rückansicht
     { { 5.75f, 20.5f, 0 }, { -1.75f, -9.f, -1.75f }, { 1.75f, 0.5f, 1.75f },
       { { 76, 639, 25, 765 }, { 178, 639, 127, 765 }, { 127, 589, 76, 639 }, { 123, 750, 80, 764 },
-        { 127, 639, 76, 765 }, { 410, 639, 461, 765 } } },
+        { 127, 639, 76, 765 }, { 410, 639, 461, 751 } } },
     // rechtes Bein (−x): vorn aus der Vorderansicht, hinten aus der Rückansicht
     { { -2, 11, 0 }, { -2, -11, -2 }, { 2, 0, 2 },
       { { 410, 868, 461, 997 }, { 25, 868, 76, 997 }, { 76, 782, 127, 833 }, { 80, 985, 123, 996 },

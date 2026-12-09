@@ -2,6 +2,7 @@
 #include "core/Types.h"
 #include "terrain/TerrainTile.h"
 #include "voxel/Blocks.h"
+#include "world/RoadNet.h"
 
 #include <bgfx/bgfx.h>
 #include <glm/glm.hpp>
@@ -70,6 +71,9 @@ public:
 
     // lod0 = Radius mit 1-m-Blöcken, maxDist = Sichtweite der Blockwelt (m)
     void setView(f32 lod0, f32 maxDist) { m_lod0 = lod0; m_maxDist = maxDist; m_forceDesired = true; }
+    void setRoads(const RoadNet* roads) { m_roads = roads; }
+    // Gebiet (Weltmeter x0, z0, x1, z1) neu bauen – z. B. wenn dort Straßen geladen wurden
+    void invalidateArea(const glm::vec4& area);
 
     void update(const glm::vec3& focus);
     void draw(bgfx::ViewId view, bgfx::ProgramHandle prog, const Frustum& fr, const glm::vec3& cam, f32 dMin, f32 dMax) const;
@@ -177,6 +181,7 @@ private:
     void markDirty(i32 bx, i32 bz);
     void loadEdits();
     void planVillages();
+    const RoadNet* m_roads = nullptr;  // echtes Straßennetz (darf fehlen)
     std::vector<Village> m_villages;   // nach start() nur noch gelesen (auch von den Threads)
     std::vector<EditPt> editsAround(i32 cx, i32 cz) const;
 

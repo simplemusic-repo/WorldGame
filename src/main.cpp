@@ -232,6 +232,7 @@ int main(int /*argc*/, char** /*argv*/) {
     wg::RockVertex::initLayout();
     wg::CharVertex::initLayout();
     wg::VoxelWorld voxels;
+    wg::RoadNet roads;   // echtes Straßennetz und Gleise (lädt Kacheln bei Bedarf)
     bgfx::ProgramHandle blockProgram       = wg::createBlockProgram();
     bgfx::ProgramHandle blockWaterProgram  = wg::createBlockWaterProgram();
     bgfx::ProgramHandle shadowBlockProgram = wg::createShadowBlockProgram();
@@ -468,6 +469,8 @@ int main(int /*argc*/, char** /*argv*/) {
         voxels.saveEdits();
         origin.set(lat, lon);
         voxels.start(&world, origin);
+        roads.start(&world, origin);
+        voxels.setRoads(&roads);
         applyView();
         footpaths.invalidate();
         worldMap.resetMinimap();
@@ -568,6 +571,8 @@ int main(int /*argc*/, char** /*argv*/) {
                     wg::setOceanDepthTexture(s_depthTex, depthTex);
                 }
                 voxels.start(&world, origin);
+                roads.start(&world, origin);
+                voxels.setRoads(&roads);
                 applyView();
                 worldReady = true;
             }
@@ -684,6 +689,13 @@ int main(int /*argc*/, char** /*argv*/) {
             if (look) camera.processMouse(dx, dy);
         }
         if (worldReady) {
+            {
+                const glm::vec3 fp = flying ? camera.position() : player.position();
+                roads.update(fp);
+                std::vector<glm::vec4> areas;
+                if (roads.takeChanged(areas))
+                    for (const glm::vec4& a : areas) voxels.invalidateArea(a);   // dort jetzt mit Straßen neu bauen
+            }
             voxels.update(flying ? camera.position() : player.position());
             editSaveT += dt;
             if (editSaveT > 30.0) { editSaveT = 0.0; voxels.saveEdits(); if (inv.dirty) inv.save(); }
@@ -698,7 +710,8 @@ int main(int /*argc*/, char** /*argv*/) {
         // ── Zeichnen ─────────────────────────────────────────
         f32 lod0 = 128.f, maxD = 20000.f;
         voxelView(gfx, lod0, maxD);
-        const f32 farEnd = maxD * 1.05f;
+        // fern bis zum Rand der Wolkenschicht (sonst schneidet die Sichtweite/der Nebel die Wolken als Linie ab)
+        const f32 farEnd = std::max(maxD * 1.05f, gfx.clouds ? wg::Clouds::kRadius * 0.95f : 0.f);
         const bgfx::ViewId VIEW_SHADOW = 0, VIEW_FAR = 1, VIEW_NEAR = 2;
         makeSceneFb();
         const u16 vw = sceneW, vh = sceneH;
@@ -902,7 +915,15 @@ int main(int /*argc*/, char** /*argv*/) {
             const f32 hd = player.heading();
             const f32 mapAngle = std::atan2(std::sin(hd), -std::cos(hd));
             ui.begin(7, sw, sh);
-            if (worldMap.isOpen()) worldMap.drawMap(ui, sw, sh, pLat, pLon, mapAngle);
+            if (worldMap.isOpen()) {
+                worldMap.drawMap(ui, sw, sh, pLat, pLon, mapAngle);
+                if (uiFont.valid()) {   // Quellenhinweis (Pflicht der Lizenz ODbL)
+                    const std::string src = "Straßen und Gleise © OpenStreetMap-Mitwirkende (ODbL), Overture Maps";
+                    const f32 px = std::round(std::clamp((f32)sh * 0.016f, 11.f, 18.f));
+                    wg::TextStyle ts;
+                    uiFont.draw(ui, (f32)sw - uiFont.measure(src, px) - px, (f32)sh - px * 1.6f, px, src, ts);
+                }
+            }
             else {
                 worldMap.drawMinimap(ui, sw, sh, pLat, pLon, mapAngle);
                 // Leiste unten in der Mitte, darüber (E) die Tasche
@@ -1035,6 +1056,7 @@ int main(int /*argc*/, char** /*argv*/) {
 
     // Reihenfolge wichtig: erst alle Grafikdaten freigeben, dann die Grafik abschalten
     voxels.shutdown();
+    roads.shutdown();
     footpaths.release();
     bgfx::destroy(u_wearRect);
     clouds.release();

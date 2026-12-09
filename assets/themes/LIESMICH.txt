@@ -27,6 +27,8 @@ textures/                 Blöcke (quadratisch, am besten alle gleich groß, z. 
   mountain.jpg            Erde (Seiten von Gras/Waldboden, Erdblöcke, Trampelpfade)
   rock.jpg                Stein
   canyon.jpg              Sandstein (Fels in Wüste und Savanne)
+  asphalt.jpg             Fahrbahn (Autobahn bis Kreisstraße)
+  steel.jpg               Schienen (Gleise: Holzschwellen aus planks.jpg)
   sand.jpg                Sand
   snow.jpg                Schnee
   gravel.jpg              Kies

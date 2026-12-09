@@ -1,0 +1,463 @@
+#include "RoadNet.h"
+#include "core/Log.h"
+#include "terrain/DetailPatch.h"
+
+#include <SDL.h>
+#include <curl/curl.h>
+#include <zstd.h>
+
+#include <algorithm>
+#include <cmath>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <filesystem>
+
+namespace fs = std::filesystem;
+
+namespace wg {
+
+namespace {
+
+constexpr const char* kRoadsUrl = "https://github.com/simplemusic-repo/WorldGame/releases/download/road-data/roads.bin";
+constexpr f32 kCell = 1000.f;        // Raster der Linien (m)
+constexpr f32 kStep = 6.f;           // Punktabstand nach dem Verdichten (m)
+constexpr i32 kRadiusTiles = 1;      // Kacheln um den Spieler (1° ≈ 111 km: 3 × 3 reicht weit über die Sicht)
+
+size_t toVec(void* p, size_t s, size_t n, void* u) {
+    auto* v = (std::vector<u8>*)u;
+    v->insert(v->end(), (u8*)p, (u8*)p + s * n);
+    return s * n;
+}
+
+// Bytes [from, from+len) aus der Datei holen: lokal (WG_ROADS, für Tests) oder per HTTP-Range
+bool fetchRange(const std::string& url, u64 from, u64 len, std::vector<u8>& out) {
+    out.clear();
+    if (const char* local = std::getenv("WG_ROADS")) {
+        FILE* f = std::fopen(local, "rb");
+        if (!f) return false;
+        out.resize((size_t)len);
+#ifdef _WIN32
+        _fseeki64(f, (long long)from, SEEK_SET);
+#else
+        fseeko(f, (off_t)from, SEEK_SET);
+#endif
+        const size_t got = std::fread(out.data(), 1, (size_t)len, f);
+        std::fclose(f);
+        out.resize(got);
+        return got == len;
+    }
+    CURL* curl = curl_easy_init();
+    if (!curl) return false;
+    char range[64];
+    std::snprintf(range, sizeof range, "%llu-%llu", (unsigned long long)from, (unsigned long long)(from + len - 1));
+    curl_easy_setopt(curl, CURLOPT_URL, url.c_str());
+    curl_easy_setopt(curl, CURLOPT_FOLLOWLOCATION, 1L);
+    curl_easy_setopt(curl, CURLOPT_FAILONERROR, 1L);
+    curl_easy_setopt(curl, CURLOPT_USERAGENT, "WorldGame/0.1");
+    curl_easy_setopt(curl, CURLOPT_CONNECTTIMEOUT, 20L);
+    curl_easy_setopt(curl, CURLOPT_LOW_SPEED_LIMIT, 512L);
+    curl_easy_setopt(curl, CURLOPT_LOW_SPEED_TIME, 30L);
+    curl_easy_setopt(curl, CURLOPT_RANGE, range);
+    curl_easy_setopt(curl, CURLOPT_WRITEFUNCTION, toVec);
+    curl_easy_setopt(curl, CURLOPT_WRITEDATA, &out);
+    const CURLcode rc = curl_easy_perform(curl);
+    curl_easy_cleanup(curl);
+    if (rc != CURLE_OK) {
+        WG_LOG_WARN("Straßen: Laden fehlgeschlagen (%s)", curl_easy_strerror(rc));
+        return false;
+    }
+    if (out.size() > len) out.resize((size_t)len);   // Server ohne Range-Unterstützung: Anfang genügt nicht
+    return out.size() == len;
+}
+
+bool readFile(const std::string& p, std::vector<u8>& out) {
+    FILE* f = std::fopen(p.c_str(), "rb");
+    if (!f) return false;
+    std::fseek(f, 0, SEEK_END);
+    const long n = std::ftell(f);
+    std::fseek(f, 0, SEEK_SET);
+    out.resize(n > 0 ? (size_t)n : 0);
+    const bool ok = n > 0 && std::fread(out.data(), 1, out.size(), f) == out.size();
+    std::fclose(f);
+    return ok;
+}
+
+void writeFile(const std::string& p, const std::vector<u8>& d) {
+    const std::string part = p + ".part";
+    if (FILE* f = std::fopen(part.c_str(), "wb")) {
+        std::fwrite(d.data(), 1, d.size(), f);
+        std::fclose(f);
+        std::error_code ec;
+        fs::rename(part, p, ec);
+    }
+}
+
+struct Reader {
+    const u8* p; const u8* e;
+    bool ok = true;
+    u64 var() {
+        u64 v = 0; int s = 0;
+        while (p < e) {
+            const u8 b = *p++;
+            v |= (u64)(b & 0x7F) << s;
+            if (!(b & 0x80)) return v;
+            s += 7;
+            if (s > 63) break;
+        }
+        ok = false;
+        return 0;
+    }
+    i64 zz() { const u64 v = var(); return (v & 1) ? -(i64)((v + 1) >> 1) : (i64)(v >> 1); }
+    u8 byte() { if (p < e) return *p++; ok = false; return 0; }
+};
+
+// Glättung und Steigung je Klasse
+void profileFor(u8 t, f32& window, f32& grade) {
+    switch (roadClass(t)) {
+    case RMotorway: window = 90.f; grade = 0.045f; break;
+    case RTrunk:    window = 70.f; grade = 0.06f;  break;
+    case RPrimary:  window = 50.f; grade = 0.08f;  break;
+    case RSecondary:
+    case RTertiary: window = 35.f; grade = 0.10f;  break;
+    default:        window = 90.f; grade = (roadClass(t) == RTram || roadClass(t) == RSubway) ? 0.06f : 0.025f; break;
+    }
+}
+
+} // namespace
+
+RoadNet::~RoadNet() { shutdown(); }
+
+void RoadNet::start(WorldData* world, const WorldOrigin& origin) {
+    shutdown();
+    m_world = world;
+    m_origin = origin;
+    m_url = kRoadsUrl;
+    char* base = SDL_GetPrefPath("WorldGame", "WorldGame");
+    m_dir = std::string(base ? base : "./") + "roads";
+    if (base) SDL_free(base);
+    std::error_code ec;
+    fs::create_directories(m_dir, ec);
+    {   // neuer Ursprung: alles neu umrechnen (Dateien im Zwischenspeicher bleiben)
+        std::lock_guard<std::mutex> lk(m_qMutex);
+        m_state.clear(); m_queue.clear(); m_changed.clear();
+    }
+    m_ready = 0; m_failed = 0;
+    m_quit = false;
+    m_thread = std::thread([this] { loader(); });
+}
+
+void RoadNet::shutdown() {
+    if (m_thread.joinable()) {
+        {
+            std::lock_guard<std::mutex> lk(m_qMutex);
+            m_quit = true;
+        }
+        m_qCv.notify_all();
+        m_thread.join();
+    }
+    std::unique_lock<std::shared_mutex> lk(m_tilesMutex);
+    m_tiles.clear();
+}
+
+void RoadNet::update(const glm::vec3& focus) {
+    if (!m_thread.joinable()) return;
+    f64 lat, lon;
+    m_origin.toLatLon(focus, lat, lon);
+    const i32 tx = (i32)std::floor(lon / m_tileDeg), ty = (i32)std::floor(lat / m_tileDeg);
+    // Nachbarkacheln erst, wenn man ihnen nahe kommt (Rand < 0,25°)
+    const f64 fx = lon / m_tileDeg - tx, fy = lat / m_tileDeg - ty;
+    std::vector<std::pair<f64, u64>> want;
+    for (i32 dy = -kRadiusTiles; dy <= kRadiusTiles; ++dy)
+        for (i32 dx = -kRadiusTiles; dx <= kRadiusTiles; ++dx) {
+            const f64 ex = dx < 0 ? fx : dx > 0 ? 1.0 - fx : 0.0;
+            const f64 ey = dy < 0 ? fy : dy > 0 ? 1.0 - fy : 0.0;
+            if (ex > 0.25 || ey > 0.25) continue;
+            want.push_back({ ex + ey, tkey(tx + dx, ty + dy) });
+        }
+    std::sort(want.begin(), want.end());
+    bool added = false;
+    {
+        std::lock_guard<std::mutex> lk(m_qMutex);
+        for (auto& [d, k] : want) {
+            if (m_state.count(k)) continue;
+            m_state[k] = 1;
+            m_queue.push_back(k);
+            added = true;
+        }
+    }
+    if (added) m_qCv.notify_all();
+    m_lastTx = tx; m_lastTy = ty;
+}
+
+bool RoadNet::takeChanged(std::vector<glm::vec4>& areas) {
+    std::lock_guard<std::mutex> lk(m_qMutex);
+    if (m_changed.empty()) return false;
+    areas.swap(m_changed);
+    m_changed.clear();
+    return true;
+}
+
+void RoadNet::query(f32 x0, f32 z0, f32 x1, f32 z1, std::vector<RoadSeg>& out) const {
+    std::shared_lock<std::shared_mutex> lk(m_tilesMutex);
+    if (m_tiles.empty()) return;
+    const i32 cx0 = (i32)std::floor(x0 / kCell), cx1 = (i32)std::floor(x1 / kCell);
+    const i32 cz0 = (i32)std::floor(z0 / kCell), cz1 = (i32)std::floor(z1 / kCell);
+    std::vector<u32> seen;
+    for (const auto& [k, t] : m_tiles) {
+        if (!t || t->x1 < x0 || t->x0 > x1 || t->z1 < z0 || t->z0 > z1) continue;
+        seen.clear();
+        for (i32 cz = cz0; cz <= cz1; ++cz)
+            for (i32 cx = cx0; cx <= cx1; ++cx) {
+                auto it = t->cells.find(((u64)(u32)cx << 32) | (u32)cz);
+                if (it == t->cells.end()) continue;
+                for (u32 i : it->second) seen.push_back(i);
+            }
+        std::sort(seen.begin(), seen.end());
+        seen.erase(std::unique(seen.begin(), seen.end()), seen.end());
+        for (u32 i : seen) {
+            Line& l = *t->lines[i];
+            const f32 pad = roadHalfWidth(l.type) + 24.f;
+            if (l.mx.x + pad < x0 || l.mn.x - pad > x1 || l.mx.y + pad < z0 || l.mn.y - pad > z1) continue;
+            std::call_once(l.once, [&] { buildProfile(l); });
+            for (const RoadSeg& s : l.segs) {
+                if (std::max(s.a.x, s.b.x) + pad < x0 || std::min(s.a.x, s.b.x) - pad > x1 ||
+                    std::max(s.a.y, s.b.y) + pad < z0 || std::min(s.a.y, s.b.y) - pad > z1) continue;
+                out.push_back(s);
+            }
+        }
+    }
+}
+
+std::string RoadNet::status() const {
+    char b[96];
+    std::snprintf(b, sizeof b, "Strassen %d%s", m_ready.load(), m_indexFailed ? " (offline)" : "");
+    return b;
+}
+
+bool RoadNet::ensureIndex() {
+    if (m_indexOk) return true;
+    if (m_indexFailed) return false;
+    const std::string idxPath = m_dir + "/index.bin";
+    std::vector<u8> head;
+    if (!readFile(idxPath, head) || head.size() < 20 || std::memcmp(head.data(), "WGRD", 4) != 0) {
+        std::vector<u8> h20;
+        if (!fetchRange(m_url, 0, 20, h20) || std::memcmp(h20.data(), "WGRD", 4) != 0) {
+            m_indexFailed = true;
+            WG_LOG_WARN("Straßen: keine Daten erreichbar – die Welt bleibt ohne Straßen");
+            return false;
+        }
+        u32 n = 0;
+        std::memcpy(&n, h20.data() + 8, 4);
+        std::vector<u8> idx;
+        if (!fetchRange(m_url, 20, (u64)n * 20, idx)) { m_indexFailed = true; return false; }
+        head = h20;
+        head.insert(head.end(), idx.begin(), idx.end());
+        writeFile(idxPath, head);
+    }
+    u32 ver = 0, n = 0;
+    std::memcpy(&ver, head.data() + 4, 4);
+    std::memcpy(&n, head.data() + 8, 4);
+    std::memcpy(&m_tileDeg, head.data() + 12, 4);
+    std::memcpy(&m_unitsPerDeg, head.data() + 16, 4);
+    if (ver != 2 || head.size() < 20 + (size_t)n * 20) { m_indexFailed = true; return false; }
+    for (u32 i = 0; i < n; ++i) {
+        const u8* e = head.data() + 20 + (size_t)i * 20;
+        i32 tx, ty; u64 off; u32 sz;
+        std::memcpy(&tx, e, 4); std::memcpy(&ty, e + 4, 4); std::memcpy(&off, e + 8, 8); std::memcpy(&sz, e + 16, 4);
+        m_index[tkey(tx, ty)] = { off, sz };
+    }
+    m_indexOk = true;
+    WG_LOG_INFO("Straßen: Index mit %u Kacheln", n);
+    return true;
+}
+
+bool RoadNet::fetchTile(i32 tx, i32 ty, std::vector<u8>& blob) {
+    auto it = m_index.find(tkey(tx, ty));
+    if (it == m_index.end()) { blob.clear(); return true; }   // Kachel ohne Straßen (Meer, Wüste)
+    char name[64];
+    std::snprintf(name, sizeof name, "/t_%d_%d.zst", tx, ty);
+    const std::string p = m_dir + name;
+    if (readFile(p, blob) && blob.size() == it->second.size) return true;
+    if (!fetchRange(m_url, it->second.off, it->second.size, blob)) return false;
+    writeFile(p, blob);
+    return true;
+}
+
+std::shared_ptr<RoadNet::Tile> RoadNet::decodeTile(i32 tx, i32 ty, const std::vector<u8>& blob) const {
+    auto tile = std::make_shared<Tile>();
+    // Gebiet der Kachel in Weltmetern
+    {
+        const glm::vec3 a = m_origin.toLocal((f64)ty * m_tileDeg, (f64)tx * m_tileDeg, 0.0);
+        const glm::vec3 b = m_origin.toLocal((f64)(ty + 1) * m_tileDeg, (f64)(tx + 1) * m_tileDeg, 0.0);
+        tile->x0 = std::min(a.x, b.x) - 200.f; tile->x1 = std::max(a.x, b.x) + 200.f;
+        tile->z0 = std::min(a.z, b.z) - 200.f; tile->z1 = std::max(a.z, b.z) + 200.f;
+    }
+    if (blob.empty()) return tile;
+    const size_t rawSize = ZSTD_getFrameContentSize(blob.data(), blob.size());
+    if (rawSize == ZSTD_CONTENTSIZE_ERROR || rawSize == ZSTD_CONTENTSIZE_UNKNOWN || rawSize > (64u << 20)) return tile;
+    std::vector<u8> raw(rawSize);
+    if (ZSTD_isError(ZSTD_decompress(raw.data(), raw.size(), blob.data(), blob.size()))) return tile;
+
+    // Kopf: Gruppen, Linien, Punktzahlen
+    Reader r{ raw.data(), raw.data() + raw.size() };
+    struct LineHdr { u8 type; u32 n; };
+    std::vector<LineHdr> lines;
+    const u64 groups = r.var();
+    for (u64 g = 0; g < groups && r.ok; ++g) {
+        const u8 t = r.byte();
+        const u64 nl = r.var();
+        for (u64 i = 0; i < nl && r.ok; ++i) lines.push_back({ t, (u32)r.var() });
+    }
+    if (!r.ok) return tile;
+    u64 total = 0;
+    for (const LineHdr& l : lines) total += l.n;
+    // Ströme: erst alle x, dann alle y
+    std::vector<i64> xs(total), ys(total);
+    for (u64 i = 0; i < total && r.ok; ++i) xs[i] = r.zz();
+    for (u64 i = 0; i < total && r.ok; ++i) ys[i] = r.zz();
+    if (!r.ok) return tile;
+    // Vorhersage rückgängig machen (wie im Baker)
+    i64 lx = (i64)std::llround((f64)tx * m_tileDeg * m_unitsPerDeg);
+    i64 ly = (i64)std::llround((f64)ty * m_tileDeg * m_unitsPerDeg);
+    size_t q = 0;
+    const f64 inv = 1.0 / m_unitsPerDeg;
+    std::vector<glm::vec2> pts;
+    for (const LineHdr& l : lines) {
+        pts.clear();
+        i64 px = lx + xs[q], py = ly + ys[q];
+        i64 dx = 0, dy = 0;
+        auto add = [&](i64 x, i64 y) {
+            const glm::vec3 w = m_origin.toLocal((f64)y * inv, (f64)x * inv, 0.0);
+            pts.push_back({ w.x, w.z });
+        };
+        add(px, py);
+        for (u32 k = 1; k < l.n; ++k) {
+            const i64 ex = k >= 2 ? px + dx : px, ey = k >= 2 ? py + dy : py;
+            const i64 x = ex + xs[q + k], y = ey + ys[q + k];
+            dx = x - px; dy = y - py;
+            px = x; py = y;
+            add(x, y);
+        }
+        q += l.n;
+        lx = px; ly = py;
+        if ((l.type & kRoadTunnel) || roadClass(l.type) == RSubway) continue;   // Tunnel/U-Bahn: nicht an der Oberfläche
+        auto ln = std::make_unique<RoadNet::Line>();
+        ln->type = l.type;
+        ln->pts = pts;
+        ln->mn = ln->mx = pts[0];
+        for (const glm::vec2& p : pts) { ln->mn = glm::min(ln->mn, p); ln->mx = glm::max(ln->mx, p); }
+        const u32 id = (u32)tile->lines.size();
+        const i32 cx0 = (i32)std::floor((ln->mn.x - 40.f) / kCell), cx1 = (i32)std::floor((ln->mx.x + 40.f) / kCell);
+        const i32 cz0 = (i32)std::floor((ln->mn.y - 40.f) / kCell), cz1 = (i32)std::floor((ln->mx.y + 40.f) / kCell);
+        // nur Zellen, die die Linie wirklich berührt (lange Linien haben große Rechtecke)
+        for (size_t i = 1; i < pts.size(); ++i) {
+            const glm::vec2 a = pts[i - 1], b = pts[i];
+            const i32 n = std::max(1, (i32)std::ceil(glm::length(b - a) / (kCell * 0.5f)));
+            for (i32 s = 0; s <= n; ++s) {
+                const glm::vec2 p = a + (b - a) * ((f32)s / (f32)n);
+                for (i32 oz = -1; oz <= 1; ++oz)
+                    for (i32 ox = -1; ox <= 1; ++ox) {
+                        const i32 cx = (i32)std::floor((p.x + ox * 40.f) / kCell), cz = (i32)std::floor((p.y + oz * 40.f) / kCell);
+                        if (cx < cx0 || cx > cx1 || cz < cz0 || cz > cz1) continue;
+                        auto& v = tile->cells[((u64)(u32)cx << 32) | (u32)cz];
+                        if (v.empty() || v.back() != id) v.push_back(id);
+                    }
+            }
+        }
+        tile->lines.push_back(std::move(ln));
+    }
+    return tile;
+}
+
+void RoadNet::buildProfile(Line& l) const {
+    const std::vector<glm::vec2>& pts = l.pts;
+    // verdichten (alle ~6 m ein Punkt), Gelände abtasten
+    std::vector<glm::vec2> dp;
+    dp.push_back(pts[0]);
+    for (size_t i = 1; i < pts.size(); ++i) {
+        const glm::vec2 a = pts[i - 1], b = pts[i];
+        const i32 n = std::max(1, (i32)std::ceil(glm::length(b - a) / kStep));
+        for (i32 s = 1; s <= n; ++s) dp.push_back(a + (b - a) * ((f32)s / (f32)n));
+    }
+    const size_t n = dp.size();
+    std::vector<f32> hs(n), dist(n, 0.f);
+    std::vector<u8> wet(n);
+    for (size_t i = 0; i < n; ++i) {
+        bool w = false;
+        hs[i] = detailedHeight(*m_world, m_origin, dp[i].x, dp[i].y, 1.f, &w);
+        wet[i] = w ? 1 : 0;
+        if (i) dist[i] = dist[i - 1] + glm::length(dp[i] - dp[i - 1]);
+    }
+    // über Wasser: gerade Linie zwischen den Ufern (Brücke), der Grund unter Wasser zählt nicht
+    for (size_t i = 0; i < n;) {
+        if (!wet[i]) { ++i; continue; }
+        size_t j = i;
+        while (j < n && wet[j]) ++j;
+        const size_t ia = i > 0 ? i - 1 : i, jb = j < n ? j : n - 1;
+        const f32 ha = i > 0 ? hs[i - 1] : hs[jb], hb = j < n ? hs[j] : ha;
+        const f32 span = std::max(dist[jb] - dist[ia], 1.f);
+        for (size_t k = i; k < j; ++k) hs[k] = ha + (hb - ha) * ((dist[k] - dist[ia]) / span) + 1.f;
+        i = j;
+    }
+    // glätten: gleitender Mittelwert über die Strecke, dann Steigung begrenzen
+    f32 window, grade;
+    profileFor(l.type, window, grade);
+    std::vector<f32> sm(n);
+    {
+        size_t a = 0, b = 0;
+        f64 sum = 0.0;
+        for (size_t i = 0; i < n; ++i) {
+            while (b < n && dist[b] <= dist[i] + window) sum += hs[b++];
+            while (a < i && dist[a] < dist[i] - window) sum -= hs[a++];
+            sm[i] = (f32)(sum / (f64)std::max<size_t>(b - a, 1));
+        }
+    }
+    for (size_t i = 1; i < n; ++i) {
+        const f32 d = (dist[i] - dist[i - 1]) * grade;
+        sm[i] = std::clamp(sm[i], sm[i - 1] - d, sm[i - 1] + d);
+    }
+    for (size_t i = n - 1; i-- > 0;) {
+        const f32 d = (dist[i + 1] - dist[i]) * grade;
+        sm[i] = std::clamp(sm[i], sm[i + 1] - d, sm[i + 1] + d);
+    }
+    l.segs.reserve(n);
+    for (size_t i = 1; i < n; ++i) l.segs.push_back({ dp[i - 1], dp[i], sm[i - 1], sm[i], l.type });
+}
+
+void RoadNet::loader() {
+    while (true) {
+        u64 k;
+        {
+            std::unique_lock<std::mutex> lk(m_qMutex);
+            m_qCv.wait(lk, [&] { return m_quit || !m_queue.empty(); });
+            if (m_quit) return;
+            k = m_queue.front();
+            m_queue.erase(m_queue.begin());
+        }
+        const i32 tx = (i32)(u32)(k >> 32), ty = (i32)(u32)(k & 0xFFFFFFFFu);
+        std::vector<u8> blob;
+        if (!ensureIndex() || !fetchTile(tx, ty, blob)) {
+            std::lock_guard<std::mutex> lk(m_qMutex);
+            m_state[k] = 3;
+            ++m_failed;
+            continue;
+        }
+        const u64 t0 = SDL_GetTicks64();
+        auto tile = decodeTile(tx, ty, blob);
+        WG_LOG_INFO("Straßen: Kachel %d/%d mit %zu Linien in %llu ms", tx, ty, tile->lines.size(),
+                    (unsigned long long)(SDL_GetTicks64() - t0));
+        {
+            std::unique_lock<std::shared_mutex> lk(m_tilesMutex);
+            m_tiles[k] = tile;
+        }
+        {
+            std::lock_guard<std::mutex> lk(m_qMutex);
+            m_state[k] = 2;
+            if (!tile->lines.empty()) m_changed.push_back({ tile->x0, tile->z0, tile->x1, tile->z1 });
+        }
+        ++m_ready;
+    }
+}
+
+} // namespace wg
