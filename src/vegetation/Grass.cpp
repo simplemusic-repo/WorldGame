@@ -227,9 +227,9 @@ GrassField::Chunk GrassField::build(i32 cx, i32 cz, i32 lod, WorldData& world, c
             const f32 bx = x + (rng.f() - 0.5f) * 0.22f, bz = z + (rng.f() - 0.5f) * 0.22f;   // Büschel etwas auffächern
             const f32 seed = thin;   // Shader blendet nach diesem Wert stufenlos aus
             const f32 h    = clumpH * (0.7f + 0.6f * rng.f());
-            const f32 w    = (0.012f + 0.008f * rng.f()) * (lod == 2 ? 1.8f : 1.f);   // schmal
+            const f32 w    = (0.020f + 0.014f * rng.f()) * (lod == 2 ? 1.8f : 1.f);   // breiter, weicher Halm (satt statt stachelig)
             const f32 yaw  = rng.f() * 6.2831853f;
-            const f32 lean = (rng.f() - 0.5f) * 0.6f * h;
+            const f32 lean = (rng.f() - 0.5f) * 0.9f * h;   // stärker gebogen, fällt weich auseinander
             const glm::vec2 side(std::cos(yaw), std::sin(yaw));
             const glm::vec2 fwd(-side.y, side.x);
             const u32 c = pack(clumpCol * (0.92f + 0.18f * rng.f()));

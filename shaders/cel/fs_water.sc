@@ -115,11 +115,12 @@ void main()
     float tD = log(1.0 + depth) / log(1.0 + 2500.0);
     // kräftiges, tiefes Blau (nur ganz am Strand türkis)
     // Genshin-Look: klares Türkis, dann leuchtendes Blau, draußen tief (nie schwarz)
-    vec3 shallow = vec3(0.34, 0.88, 0.86);
-    vec3 light   = vec3(0.14, 0.70, 0.86);
-    vec3 blue    = vec3(0.06, 0.44, 0.80);
-    vec3 dark    = vec3(0.03, 0.24, 0.58);
-    vec3 abyss   = vec3(0.02, 0.13, 0.38);
+    // Vorbild (BotW): gedämpftes Türkis-Grün, in der Tiefe Petrol – nie knallblau
+    vec3 shallow = vec3(0.32, 0.66, 0.58);
+    vec3 light   = vec3(0.17, 0.50, 0.54);
+    vec3 blue    = vec3(0.10, 0.35, 0.47);
+    vec3 dark    = vec3(0.06, 0.22, 0.36);
+    vec3 abyss   = vec3(0.03, 0.12, 0.24);
     vec3 col = mix(shallow, light, smoothstep(0.0, 0.22, tD));
     col = mix(col, blue,  smoothstep(0.22, 0.50, tD));
     col = mix(col, dark,  smoothstep(0.55, 0.80, tD));
@@ -133,7 +134,7 @@ void main()
     vec3  wt   = wq > 0.5 ? mix(texture2DBias(s_waterTex, wuv0, 0.6).rgb, texture2DBias(s_waterTex, wuv1, 0.6).rgb, 0.5)
                           : vec3(0.40, 0.55, 0.60);
     float wl   = dot(wt, vec3(0.299, 0.587, 0.114));
-    col *= 0.90 + 0.22 * wl / 0.52;                                   // Struktur ins Wasser malen
+    col *= 0.95 + 0.10 * wl / 0.52;                                   // Struktur nur zart (keine großen Flecken)
     col += smoothstep(0.62, 0.85, wl) * 0.10 * (1.0 - smoothstep(20.0, 300.0, depth));   // helle Lichtlinien
 
     // helle Lichtstreifen im Flachwasser (wie Sonnenkringel am Grund)
@@ -164,9 +165,9 @@ void main()
     // Wolken spiegeln sich als große, weiche, weiße Flecken (durch die Wellen zerteilt)
     float clB  = cl * smoothstep(0.35, 0.75, vnoise(p * 0.12 + vec2(t * 0.05, -t * 0.03)) * 0.5 + 0.5);
     vec3  cloudC = mix(u_fogColor.rgb, vec3_splat(1.0), 0.75) * (u_lightColor.rgb * 0.75 + u_lightColor.a * 0.55);
-    skyR *= vec3(0.72, 0.88, 1.0);   // Spiegelung blau getönt: Wasser bleibt blau
+    skyR *= vec3(0.86, 0.94, 1.0);   // Himmel spiegelt sich fast unverfälscht
     float fres = 0.04 + 0.96 * pow(1.0 - max(dot(n, V), 0.0), 5.0);
-    col = mix(col, skyR, clamp(fres * 0.6 + 0.04, 0.0, 0.45));
+    col = mix(col, skyR, clamp(fres * 0.8 + 0.08, 0.0, 0.62));   // ruhige Spiegelung wie im Vorbild
     col = mix(col, cloudC, clB * (0.30 + 0.35 * fres) * smoothstep(0.5, 3.0, depth));
 
     // Sonnenglitzern in harten Stufen (Comic-Look)
