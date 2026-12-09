@@ -110,8 +110,8 @@ void main()
         vec3 glow = max(blur - vec3_splat(0.58), vec3_splat(0.0));
         col += glow * glow * u_grade.y * 2.4 + blur * u_grade.y * 0.05;
         // Kontrast: S-Kurve (tiefe Schatten, helle Lichter)
-        col = clamp(col * 0.93, 0.0, 1.0);   // etwas weniger hell: Farben werden tiefer statt greller
-        col = mix(col, col * col * (3.0 - 2.0 * col), 0.5);
+        col = clamp(col * 0.80, 0.0, 1.0);   // dunkler belichtet wie im Vorbild: Farben tief statt grell
+        col = mix(col, col * col * (3.0 - 2.0 * col), 0.7);
         // Schatten türkis-blau, Licht warm-golden
         L = lumaOf(col);
         float sh = 1.0 - smoothstep(0.0, 0.5, L);
@@ -120,10 +120,10 @@ void main()
         col *= mix(vec3_splat(1.0), vec3(1.07, 1.01, 0.88), hi * 0.6);
         // satter (gedeckte Farben mehr als schon satte)
         float sat = max(col.r, max(col.g, col.b)) - min(col.r, min(col.g, col.b));
-        col = mix(vec3_splat(lumaOf(col)), col, 1.0 + 0.22 * (1.0 - sat) - 0.12 * sat);
+        col = mix(vec3_splat(lumaOf(col)), col, 0.92 + 0.12 * (1.0 - sat) - 0.12 * sat);
         // grelles Gelbgrün dämpfen (tiefes Grün wie im Vorbild)
         float yg = clamp((col.g - col.b) * 1.5, 0.0, 1.0) * clamp((col.r - col.b) * 2.0, 0.0, 1.0);
-        col = mix(col, col * vec3(0.86, 0.92, 0.92), yg * 0.5);
+        col = mix(col, col * vec3(0.84, 0.88, 0.96), yg * 0.65);
         // dunkle Bildecken
         vec2  vq  = uv - 0.5;
         float vig = 1.0 - dot(vq, vq) * u_grade.w * 1.6;

@@ -152,18 +152,70 @@ f32 duneAt(f64 x, f64 z) {
     return prof * patch * len * 6.0f + rg * rg * rg * patch2 * 0.5f;   // bis ~5 m hoch
 }
 
+// ── Großes Relief: die Erde ist nur die Grundlage, darüber eine gewölbte,
+// hügelige Landschaft (Kuppen, Mulden, Felsbänder) – keine langen ebenen Flächen.
+// Stärke je Gegend verschieden (sanft gewellte Ebenen, kräftiges Hügelland),
+// in Wüsten schwächer (dort Dünen und Tafelberge), unter Wasser auslaufend.
+namespace {
+f32 reliefRaw(const WorldData& world, f64 lat, f64 lon, f64 x, f64 z, f32 dw) {
+    // alte Hügelwellen (260 m, 90 m) – auch Grundlage für Karte/Ufer
+    f32 h = (noise2(x / 260.0, z / 260.0) * 8.0f + noise2(x / 90.0 + 17.3, z / 90.0 - 4.1) * 3.0f) * 0.75f + 6.5f;
+    // Gegend: mal ruhiges Land, mal kräftiges Hügelland (Dutzende km groß)
+    const f32 region = sstepf(-0.35f, 0.35f, noise2(x / 14000.0 + 3.0, z / 14000.0 - 9.0) + 0.4f * noise2(x / 4000.0 - 1.0, z / 4000.0 + 5.0));
+    f32 amp = 15.f + 30.f * region;
+    switch (vegetationAt(world, lat, lon)) {
+        case Vegetation::Ice: amp *= 0.6f; break;
+        case Vegetation::Tundra: amp *= 0.8f; break;
+        default: break;
+    }
+    amp *= 1.f - 0.7f * dw;
+    // Kuppen und Mulden (520 m, 230 m, 95 m): leicht verbogen, Kuppen gerundet
+    const f64 wx = noise2(x / 1500.0 + 7.0, z / 1500.0) * 260.0, wz = noise2(x / 1500.0, z / 1500.0 - 4.0) * 260.0;
+    f32 n = noise2((x + wx) / 520.0 + 31.0, (z + wz) / 520.0 - 12.0) * 1.0f
+          + noise2((x + wx) / 230.0 - 5.0, (z + wz) / 230.0 + 22.0) * 0.6f
+          + noise2((x + wx) / 95.0 + 13.0, (z + wz) / 95.0 + 3.0) * 0.28f;   // ca. -1,3 … 1,3
+    f32 t = std::clamp(0.5f + n * 0.85f, 0.f, 1.f);   // Rauschen liegt meist mittig → spreizen
+    t = t * t * (3.f - 2.f * t);                     // weiche, gewölbte Kuppen und runde Mulden
+    f32 hills = t * amp;
+    // Felsbänder: in manchen Gegenden steigt das Land in Stufen (steile Kante, dann flacher)
+    const f32 bands = sstepf(0.05f, 0.35f, noise2(x / 2600.0 - 19.0, z / 2600.0 + 7.0)) * region;
+    if (bands > 0.01f) {
+        const f32 stepH = 6.f + 4.f * (noise2(x / 700.0 + 2.0, z / 700.0) + 0.7f);
+        const f32 q = hills / stepH, f = q - std::floor(q);
+        const f32 stepped = (std::floor(q) + sstepf(0.25f, 0.75f, f)) * stepH;
+        hills += (stepped - hills) * bands * 0.85f;
+    }
+    return h + hills;
+}
+f32 waterDamp(WorldData& world, f64 lat, f64 lon, f32 smoothM) {
+    // derselbe Wasserspiegel wie Wasserfläche und Karte (auch in Ufernähe),
+    // sonst springt die Dämpfung an Zellgrenzen → gerade Kanten am Strand
+    const f32 l = waterLevelAt(world, lat, lon);
+    if (l == kNoWater) return 1.f;
+    const f32 below = l - smoothM;                       // so tief liegt der Grund unter dem Spiegel
+    const f32 t = std::clamp(below / 6.f, 0.f, 1.f);
+    return 1.f - t * t * (3.f - 2.f * t);
+}
+} // namespace
+
+f32 largeBumpsAt(WorldData& world, f64 lat, f64 lon, f32 smoothM) {
+    const f64 z = -lat * 111320.0, x = lon * 111320.0 * std::cos(lat * 3.14159265358979 / 180.0);
+    const f32 dw = desertWeight(world, lat, lon);
+    return std::max(reliefRaw(world, lat, lon, x, z, dw), 0.f) * waterDamp(world, lat, lon, smoothM);
+}
+
 f32 groundBumpsAt(WorldData& world, f64 lat, f64 lon, f32 smoothM) {
-    f32 gd = groundDetailAt(lat, lon);
+    const f64 z = -lat * 111320.0, x = lon * 111320.0 * std::cos(lat * 3.14159265358979 / 180.0);
+    const f32 dw = desertWeight(world, lat, lon);
+    // großes Relief + kleine Buckel (30 m, 9 m, 2,7 m)
+    f32 gd = std::max(reliefRaw(world, lat, lon, x, z, dw), 0.f)
+           + (noise2(x / 30.0 - 31.7, z / 30.0 + 12.9) * 0.7f + noise2(x / 9.0 + 5.5, z / 9.0 + 77.0) * 0.22f
+              + noise2(x / 2.7 - 91.1, z / 2.7 + 3.3) * 0.06f) * 0.75f;
     {   // Wüste: Verwehungen
-        const f32 dw = desertWeight(world, lat, lon);
-        if (dw > 0.001f) {
-            const f64 z = -lat * 111320.0, x = lon * 111320.0 * std::cos(lat * 3.14159265358979 / 180.0);
-            gd += duneAt(x, z) * dw * (mesaAt(world, lat, lon) > 2.f ? 0.15f : 1.f);
-        }
+        if (dw > 0.001f) gd += duneAt(x, z) * dw * (mesaAt(world, lat, lon) > 2.f ? 0.15f : 1.f);
         // kleines Relief je nach Boden: Wiesen leicht buckelig, Wälder mit Hügelchen
         // und Wurzelbuckeln, alles mal ruhiger, mal unruhiger (nie gleichförmig)
         if (dw < 0.999f) {
-            const f64 z = -lat * 111320.0, x = lon * 111320.0 * std::cos(lat * 3.14159265358979 / 180.0);
             f32 rough = 0.45f;
             switch (vegetationAt(world, lat, lon)) {
                 case Vegetation::Conifer: case Vegetation::Mixed: case Vegetation::Deciduous:
@@ -180,17 +232,7 @@ f32 groundBumpsAt(WorldData& world, f64 lat, f64 lon, f32 smoothM) {
             gd += hum * rough * field * (1.f - dw);
         }
     }
-    const f64 deg = world.info().cellDeg;
-    (void)deg;
-    // derselbe Wasserspiegel wie Wasserfläche und Karte (auch in Ufernähe),
-    // sonst springt die Dämpfung an Zellgrenzen → gerade Kanten am Strand
-    const f32 l = waterLevelAt(world, lat, lon);
-    if (l != kNoWater) {
-        const f32 below = l - smoothM;                       // so tief liegt der Grund unter dem Spiegel
-        const f32 t = std::clamp(below / 6.f, 0.f, 1.f);
-        gd *= 1.f - t * t * (3.f - 2.f * t);
-    }
-    return gd;
+    return std::max(gd, 0.f) * waterDamp(world, lat, lon, smoothM);
 }
 
 glm::vec3 groundTint(f64 x, f64 z, const glm::vec3& base) {
@@ -309,10 +351,32 @@ static f32 detailedHeightBase(WorldData& world, const WorldOrigin& o, f32 x, f32
     const f32 sm = smoothHeightAt(world, lat, lon) * o.heightScale;
     const f32 gd = groundBumpsAt(world, lat, lon, sm / o.heightScale);
     if (weight >= 1.f) return sm + gd;
-    // am Rand exakt in die Oberfläche der Gelände-Kacheln übergehen (keine Naht)
-    const f32 tri = terrainHeightAt(world, lat, lon) * o.heightScale;
-    if (weight <= 0.f) return tri;
-    return tri + (sm - tri) * weight + gd * weight;
+    // am Rand exakt in das 24-m-Netz des mittleren Rings übergehen (keine Naht)
+    const f32 mid = midLattice(world, o, x, z);
+    if (weight <= 0.f) return mid;
+    return mid + (sm + gd - mid) * weight;
+}
+
+f32 midSurface(WorldData& world, const WorldOrigin& o, f32 x, f32 z) {
+    f64 lat, lon;
+    o.toLatLon({ x, 0.f, z }, lat, lon);
+    const f32 sm = smoothHeightAt(world, lat, lon);
+    return sm * o.heightScale + largeBumpsAt(world, lat, lon, sm);
+}
+
+f32 midLattice(WorldData& world, const WorldOrigin& o, f32 x, f32 z) {
+    // gleiche Dreiecksteilung wie das Netz (a,c,b / b,c,d): Diagonale von (j+1,i) nach (j,i+1)
+    constexpr f32 S = DetailPatch::kMidSpacing;
+    const f32 gx = std::floor(x / S), gz = std::floor(z / S);
+    const f32 u = x / S - gx, v = z / S - gz;
+    const f32 x0 = gx * S, z0 = gz * S;
+    const f32 b = midSurface(world, o, x0 + S, z0), c = midSurface(world, o, x0, z0 + S);
+    if (u + v <= 1.f) {
+        const f32 a = midSurface(world, o, x0, z0);
+        return a + (b - a) * u + (c - a) * v;
+    }
+    const f32 d = midSurface(world, o, x0 + S, z0 + S);
+    return d + (c - d) * (1.f - u) + (b - d) * (1.f - v);
 }
 
 DetailPatch::~DetailPatch() { release(); }
@@ -329,16 +393,19 @@ void DetailPatch::release() {
     m_center = glm::vec2(1e30f);   // beim nächsten update() neu bauen
 }
 
-f32 DetailPatch::fadeWeight(f32 x, f32 z) const { return fadeAt(m_center, x, z); }
+f32 DetailPatch::fadeWeight(f32 x, f32 z) const { return fadeAt(m_p, m_center, x, z); }
 
-f32 DetailPatch::fadeAt(glm::vec2 c, f32 x, f32 z) {
-    const f32 edge = std::min(kHalf - std::abs(x - c.x), kHalf - std::abs(z - c.y));
-    const f32 t = std::clamp(edge / kFade, 0.f, 1.f);
+f32 DetailPatch::fadeAt(const Params& p, glm::vec2 c, f32 x, f32 z) {
+    const f32 hf = p.quads * p.spacing * 0.5f;
+    const f32 edge = std::min(hf - std::abs(x - c.x), hf - std::abs(z - c.y));
+    const f32 t = std::clamp(edge / p.fade, 0.f, 1.f);
     return t * t * (3.f - 2.f * t);
 }
 
 glm::vec4 DetailPatch::holeRect() const {
-    const f32 h = kHalf - kSpacing * 0.5f;
+    // fein: ganz aussparen (Rand liegt exakt auf dem mittleren Netz);
+    // mittel: die groben Kacheln eine Masche innerhalb des Randes aussparen
+    const f32 h = m_p.mid ? half() - m_p.spacing * 1.5f : half();
     return { m_center.x - h, m_center.y - h, m_center.x + h, m_center.y + h };
 }
 
@@ -350,15 +417,15 @@ f32 DetailPatch::waterY(f32 x, f32 z, WorldData& world, const WorldOrigin& o) co
 }
 
 f32 DetailPatch::groundY(f32 x, f32 z, WorldData& world, const WorldOrigin& o) const {
-    const bool inside = valid() && std::abs(x - m_center.x) <= kHalf && std::abs(z - m_center.y) <= kHalf;
+    const bool inside = valid() && std::abs(x - m_center.x) <= half() && std::abs(z - m_center.y) <= half();
     return detailedHeight(world, o, x, z, inside ? fadeWeight(x, z) : 0.f, nullptr);
 }
 
 // Netz auf der CPU berechnen (läuft im Hintergrund, ohne Grafik-Aufrufe)
-DetailPatch::Built DetailPatch::compute(glm::vec2 c, WorldData& world, const WorldOrigin& o) {
-    auto fadeWeight = [&](f32 x, f32 z) { return fadeAt(c, x, z); };
-
-    constexpr i32 V = kQuads + 1;
+DetailPatch::Built DetailPatch::compute(Params p, glm::vec2 c, WorldData& world, const WorldOrigin& o) {
+    auto fadeWeight = [&](f32 x, f32 z) { return fadeAt(p, c, x, z); };
+    const f32 kHalf = p.quads * p.spacing * 0.5f, kSpacing = p.spacing;
+    const i32 V = p.quads + 1;
     std::vector<f32> h((size_t)V * V);
     std::vector<u8>  wat((size_t)V * V);
     std::vector<TerrainVertex> verts((size_t)V * V);
@@ -371,7 +438,16 @@ DetailPatch::Built DetailPatch::compute(glm::vec2 c, WorldData& world, const Wor
             o.toLatLon({ x, 0.f, z }, lat, lon);
             bool water = false;
             const size_t k = (size_t)i * V + j;
-            h[k] = detailedHeight(world, o, x, z, fadeWeight(x, z), &water);
+            if (p.mid) {   // mittlerer Ring: großes Relief, am Rand in die groben Kacheln
+                const f32 w = fadeWeight(x, z);
+                const f32 tri = terrainHeightAt(world, lat, lon) * o.heightScale;
+                h[k] = w >= 1.f ? midSurface(world, o, x, z) : tri + (midSurface(world, o, x, z) - tri) * w;
+                f32 g, l; bool wt;
+                const f64 deg = world.info().cellDeg;
+                sampleGround(world, (i64)std::floor((90.0 - lat) / deg), (i64)std::floor((lon + 180.0) / deg), g, l, wt);
+                water = wt;
+            } else
+                h[k] = detailedHeight(world, o, x, z, fadeWeight(x, z), &water);
             wat[k] = water;
             const f32 hm = WorldData::realHeight(h[k] / o.heightScale);   // echte Meter für Schnee/Fels im Shader
 
@@ -381,13 +457,14 @@ DetailPatch::Built DetailPatch::compute(glm::vec2 c, WorldData& world, const Wor
             v.latDeg  = (f32)lat;
             {   // Waldboden: wo nah Bäume dicht stehen (gleiche Rechnung wie die Bäume)
                 f32 nd = 0.f;
-                v.forest = forestFloorAt(world, lat, lon, x, z, &nd) * fadeWeight(x, z);
+                // fein: volle Stärke bis zum Rand (der mittlere Ring macht weiter), mittel: zum Rand aus
+                v.forest = forestFloorAt(world, lat, lon, x, z, &nd) * (p.mid ? fadeWeight(x, z) : 1.f);
                 v.needle = nd;
             }
             // Farbe wie das grobe Gelände, mit leichten natürlichen Farbtupfern
             // zum Rand hin genau wie das grobe Gelände (keine sichtbare Kante)
             const glm::vec3 base = terrainColorAt(world, lat, lon);
-            const glm::vec3 col = glm::mix(base, groundTint(x, z, base), fadeWeight(x, z));
+            const glm::vec3 col = p.mid ? base : glm::mix(base, groundTint(x, z, base), fadeWeight(x, z));
             v.abgr = (water ? 0xFFu << 24 : 0u)
                    | (u32)std::clamp(col.b, 0.f, 255.f) << 16
                    | (u32)std::clamp(col.g, 0.f, 255.f) << 8
@@ -488,7 +565,7 @@ DetailPatch::Built DetailPatch::compute(glm::vec2 c, WorldData& world, const Wor
     }
     Built r;
     // Tümpel: Ufer/Grund wie am See färben (nasser Rand, Seegrund)
-    for (size_t k = 0; k < verts.size(); ++k) {
+    for (size_t k = 0; k < verts.size() && !p.mid; ++k) {
         Pond pd;
         if (!pondAt(world, o, verts[k].x, verts[k].z, &pd)) continue;
         verts[k].abgr = (verts[k].abgr & 0x00FFFFFFu) | shoreAlpha((pd.waterY - h[k]) / o.heightScale);
@@ -499,7 +576,7 @@ DetailPatch::Built DetailPatch::compute(glm::vec2 c, WorldData& world, const Wor
 
 // Fertiges Netz auf die Grafikkarte laden und übernehmen
 void DetailPatch::upload(Built& r) {
-    constexpr i32 V = kQuads + 1;
+    const i32 V = m_p.quads + 1, kQuads = m_p.quads;
     m_center = r.c;
     auto& verts = r.verts; auto& wv = r.water; const bool anyWater = r.anyWater;
     if (bgfx::isValid(m_waterVbh)) bgfx::destroy(m_waterVbh);
@@ -513,14 +590,18 @@ void DetailPatch::upload(Built& r) {
             bgfx::copy(wv.data(), (u32)(wv.size() * sizeof(WaterVertex))), WaterVertex::layout);
 
     if (!bgfx::isValid(m_ibh)) {
-        std::vector<u16> idx;
+        std::vector<u32> idx;
         idx.reserve((size_t)kQuads * kQuads * 6);
         for (i32 i = 0; i < kQuads; ++i)
             for (i32 j = 0; j < kQuads; ++j) {
-                const u16 a = (u16)(i * V + j), b = (u16)(a + 1), cc = (u16)(a + V), d = (u16)(cc + 1);
+                const u32 a = (u32)(i * V + j), b = a + 1, cc = a + (u32)V, d = cc + 1;
                 idx.insert(idx.end(), { a, cc, b, b, cc, d });
             }
-        m_ibh = bgfx::createIndexBuffer(bgfx::copy(idx.data(), (u32)(idx.size() * sizeof(u16))));
+        if (V * V < 65536) {
+            std::vector<u16> i16(idx.begin(), idx.end());
+            m_ibh = bgfx::createIndexBuffer(bgfx::copy(i16.data(), (u32)(i16.size() * sizeof(u16))));
+        } else
+            m_ibh = bgfx::createIndexBuffer(bgfx::copy(idx.data(), (u32)(idx.size() * sizeof(u32))), BGFX_BUFFER_INDEX32);
     }
 }
 
@@ -531,18 +612,19 @@ void DetailPatch::update(const glm::vec3& focus, WorldData& world, const WorldOr
         Built r = m_job.get();
         upload(r);
     }
-    const glm::vec2 c(std::round(focus.x / kSpacing) * kSpacing, std::round(focus.z / kSpacing) * kSpacing);
-    if (valid() && glm::length(c - m_center) < 150.f) return;
+    const f32 sp = m_p.spacing;
+    const glm::vec2 c(std::round(focus.x / sp) * sp, std::round(focus.z / sp) * sp);
+    if (valid() && glm::length(c - m_center) < m_p.recenter) return;
     if (!valid()) {   // erstes Mal (oder nach dem Teleport): sofort
         if (m_job.valid()) m_job.wait();
         if (m_job.valid()) m_job.get();
-        Built r = compute(c, world, o);
+        Built r = compute(m_p, c, world, o);
         upload(r);
         return;
     }
     // sonst im Hintergrund neu rechnen – das Spiel läuft ohne Ruckler weiter
     if (!m_job.valid())
-        m_job = std::async(std::launch::async, [c, &world, o] { return compute(c, world, o); });
+        m_job = std::async(std::launch::async, [p = m_p, c, &world, o] { return compute(p, c, world, o); });
 }
 
 void DetailPatch::drawWater(bgfx::ViewId view, bgfx::ProgramHandle program) const {

@@ -177,6 +177,7 @@ int main(int /*argc*/, char** /*argv*/) {
     }
 
     wg::DetailPatch detail;       // feiner Boden um die Figur
+    wg::DetailPatch midPatch{ true };   // mittlerer Ring: Hügel und Felsbänder bis in die Ferne
     wg::GrassField  grass;        // wogendes Gras um die Figur
     grass.setQuality(gfx.grassDensity(), gfx.grassRadius());
     wg::PlantField  plants;       // gemalte Blumen und Kräuter (Tileset)
@@ -412,6 +413,7 @@ int main(int /*argc*/, char** /*argv*/) {
         tiles.shutdown();
         tiles.init(tileCfg, &world, origin);
         detail.release();
+        midPatch.release();
         grass.release();
         plants.release();
         ponds.release();
@@ -419,6 +421,7 @@ int main(int /*argc*/, char** /*argv*/) {
         trees.release();
         worldMap.resetMinimap();
         detail.update({ 0.f, 0.f, 0.f }, world, origin);   // feinen Boden gleich bauen
+        midPatch.update({ 0.f, 0.f, 0.f }, world, origin);
         {   // Test: WG_POS="x,z" setzt die Figur an eine lokale Stelle
             f32 px = 0.f, pz = 0.f;
             if (const char* ps = std::getenv("WG_POS")) std::sscanf(ps, "%f,%f", &px, &pz);
@@ -543,6 +546,7 @@ int main(int /*argc*/, char** /*argv*/) {
         }
         if (worldReady && !playerPlaced) {
             detail.update({ 0.f, 0.f, 0.f }, world, origin);
+            midPatch.update({ 0.f, 0.f, 0.f }, world, origin);
             {   // Test: WG_POS="x,z" setzt die Figur an eine lokale Stelle
                 f32 px = 0.f, pz = 0.f;
                 if (const char* ps = std::getenv("WG_POS")) std::sscanf(ps, "%f,%f", &px, &pz);
@@ -550,7 +554,12 @@ int main(int /*argc*/, char** /*argv*/) {
             }
             if (std::getenv("WG_HPROFILE"))
                 for (f32 dx = -600.f; dx <= 600.f; dx += 50.f)
-                    SDL_Log("Profil x=%.0f: %.1f", dx, wg::detailedHeight(world, origin, dx, 0.f, 1.f, nullptr));   // Blick nach Süden (+z) zu den Alpen
+                {
+                    double la, lo; origin.toLatLon({ dx, 0.f, 0.f }, la, lo);
+                    const f32 smv = wg::smoothHeightAt(world, la, lo);
+                    SDL_Log("Profil x=%.0f: %.1f  glatt %.1f  relief %.1f  hs %.2f", dx, wg::detailedHeight(world, origin, dx, 0.f, 1.f, nullptr),
+                            smv * origin.heightScale, wg::largeBumpsAt(world, la, lo, smv), origin.heightScale);
+                }
             player.applyCamera(camera, world, origin);
             clouds.update(0.f, camera.position(), player.position().y, true);
             playerPlaced = true;
@@ -644,6 +653,7 @@ int main(int /*argc*/, char** /*argv*/) {
             if (control) worldMap.handleMinimapInput(window, sw, sh);
             const u64 tUpd0 = SDL_GetPerformanceCounter();
             detail.update(player.position(), world, origin);
+            midPatch.update(player.position(), world, origin);
             grass.update(player.position(), world, origin);
             plants.update(player.position(), world, origin);
             ponds.update(player.position(), world, origin);
@@ -822,17 +832,30 @@ int main(int /*argc*/, char** /*argv*/) {
             // Ferne: Landschaft, Wasser, darüber die Wolken
             static const char* skip = std::getenv("WG_SKIP");   // Test: Teile weglassen (Messung)
             auto skipped = [&](const char* n) { return skip && std::strstr(skip, n); };
+            // grobe Kacheln: wo der mittlere Ring liegt, ausgespart
+            const bool useMid = !flying && midPatch.valid() && !skipped("mid");
+            const glm::vec4 midHole = useMid ? midPatch.holeRect() : glm::vec4(noHole[0], noHole[1], noHole[2], noHole[3]);
+            const glm::vec4 fineHole = !flying && detail.valid() ? detail.holeRect() : glm::vec4(noHole[0], noHole[1], noHole[2], noHole[3]);
+            bgfx::setUniform(u_holeRect, &midHole[0]);
             if (!skipped("far")) tiles.drawAll(terrainProgram, VIEW_FAR);
             if (!skipped("water") && bgfx::isValid(waterProgram)) tiles.drawWaterAll(waterProgram, VIEW_FAR);
+            if (useMid) {   // mittlerer Ring reicht über 2 km hinaus → auch in der fernen Ansicht
+                bgfx::setUniform(u_holeRect, &fineHole[0]);
+                midPatch.draw(VIEW_FAR, terrainProgram);
+                if (bgfx::isValid(waterProgram)) midPatch.drawWater(VIEW_FAR, waterProgram);
+            }
             if (gfx.clouds) clouds.draw(VIEW_FAR, cloudProgram, u_cloud, camera.position());
 
-            // Nähe: grobe Kacheln (mit Loch für den feinen Boden)
-            if (!flying && detail.valid()) {
-                const glm::vec4 hr = detail.holeRect();
-                bgfx::setUniform(u_holeRect, &hr[0]);
-            }
+            // Nähe: grobe Kacheln (mit Loch für den mittleren Ring), darin der mittlere
+            // Ring (mit Loch für den feinen Boden)
+            bgfx::setUniform(u_holeRect, useMid ? &midHole[0] : &fineHole[0]);
             if (!skipped("near")) tiles.drawNear(terrainProgram, VIEW_NEAR, camLat, camLon);
             if (bgfx::isValid(waterProgram)) tiles.drawWaterNear(waterProgram, VIEW_NEAR, camLat, camLon);
+            if (useMid) {
+                bgfx::setUniform(u_holeRect, &fineHole[0]);
+                midPatch.draw(VIEW_NEAR, terrainProgram);
+                if (bgfx::isValid(waterProgram)) midPatch.drawWater(VIEW_NEAR, waterProgram);
+            }
             if (!flying) {
                 bgfx::setUniform(u_holeRect, noHole);
                 if (!skipped("detail")) detail.draw(VIEW_NEAR, terrainProgram);
@@ -990,6 +1013,7 @@ int main(int /*argc*/, char** /*argv*/) {
     // Reihenfolge wichtig: erst alle Grafikdaten freigeben, dann die Grafik abschalten
     tiles.shutdown();
     detail.release();
+    midPatch.release();
     grass.release();
     rocks.release();
     clouds.release();

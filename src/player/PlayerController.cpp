@@ -12,6 +12,7 @@ namespace { constexpr float kRockStand = 0.68f; }   // cos(~47°): steiler = nic
 
 #include <algorithm>
 #include <cmath>
+#include <cstdio>
 #include <glm/gtc/matrix_transform.hpp>
 
 namespace wg {
@@ -176,6 +177,16 @@ void PlayerController::update(Window& win, f32 dt, WorldData& world, const World
 }
 
 void PlayerController::applyCamera(Camera& cam, WorldData& world, const WorldOrigin& origin) const {
+    // Test (WG_CAMHIGH="höhe,neigung"): Kamera hoch über der Figur, um die Landschaft zu beurteilen
+    static const char* camHigh = std::getenv("WG_CAMHIGH");
+    if (camHigh) {
+        f32 hh = 60.f, pt = 0.18f;
+        std::sscanf(camHigh, "%f,%f", &hh, &pt);
+        const glm::vec3 fw(std::sin(m_camYaw), 0.f, std::cos(m_camYaw));
+        const glm::vec3 eye = m_pos + glm::vec3(0.f, hh, 0.f) - fw * hh * 0.5f;
+        cam.lookAt(eye, eye + glm::normalize(fw * std::cos(pt) - glm::vec3(0.f, std::sin(pt), 0.f)));
+        return;
+    }
     const glm::vec3 target = m_pos + glm::vec3(0.f, 0.75f, 0.f);
     // Test (WG_CAMSIDE=1): Kamera seitlich, um Animationen zu prüfen
     static const f32 side = std::getenv("WG_CAMSIDE") ? 1.5708f : 0.f;

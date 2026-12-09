@@ -175,7 +175,7 @@ void main()
             // Rand: zuerst ragen helle Steine heraus (nach Helligkeit gemischt)
             float edge = clamp(mb + (dot(bareC, vec3(0.333)) - 0.45) * 0.5 * mb, 0.0, 1.0);
             col = mix(col, bareC, edge * 0.92);
-            col = mix(col, slb * 0.95, rp * 0.35);
+            col = mix(col, slb * 0.95, rp * 0.12);   // kaum Pflaster-Muster (wirkte eingesetzt)
             hb  = mix(hb, dot(bareC, vec3(0.333)) * 1.2, edge);
             bumpK = max(bumpK, 1.0 + 1.6 * edge + 1.2 * rp);
         }
@@ -411,6 +411,20 @@ void main()
             bumpK = max(bumpK, 1.0 + cw);
         }
     }
+    // ── Aus einem Guss: alle Böden auf eine gemeinsame Palette (Töne aus dem Vorbild) ──
+    // Jede Textur behält ihre Hell/Dunkel-Struktur, aber Grün, Erde und Fels teilen sich
+    // wenige abgestimmte Farbtöne → nichts wirkt wie aus einem anderen Bild eingesetzt
+    {
+        float L     = dot(col, vec3(0.299, 0.587, 0.114));
+        float green = clamp((col.g - max(col.r, col.b)) * 5.0, 0.0, 1.0);
+        float earth = clamp((col.r - col.b) * 3.5, 0.0, 1.0) * (1.0 - green);
+        float grey  = clamp(1.0 - green - earth, 0.0, 1.0);
+        vec3  grassT = vec3(0.36, 0.50, 0.22) / 0.426;   // olivgrün, leicht bläulich im Schatten (Nachbearbeitung)
+        vec3  earthT = vec3(0.57, 0.43, 0.25) / 0.447;   // Ocker-Erde, trockenes Gras
+        vec3  greyT  = vec3(0.53, 0.52, 0.48) / 0.519;   // warmes Grau (Fels, Kies)
+        vec3  target = (grassT * green + earthT * earth + greyT * grey) * min(L, 0.62);
+        col = mix(col, target, 0.6 * (1.0 - snowA));
+    }
     vec3 nGeo = n;   // Form ohne Relief: bestimmt Licht/Schatten-Grenze (sonst dunkle Körner)
     // Relief aus den Texturen (nah stark, fern aus → kein Flimmern)
     if (tq > 0.5) n = wg_bump(n, v_worldPos, hb, (0.28 * nearW + 0.10 * midW) * bumpK * (1.0 - snowA * 0.35) * min(tq * 0.5, 1.0));
@@ -426,6 +440,9 @@ void main()
     float soft  = smoothstep(-0.35, 0.75, ndl);
     // Seegrund: nur weiches Licht (harte Stufen würden durchs Wasser als Linien wirken)
     float lf    = clamp((water ? soft : mix(toon, soft, 0.35)) + ndlB * 0.6, 0.0, 1.0) * sh;
+    // Hügel plastisch: auch auf der Sonnenseite je nach Neigung heller/dunkler
+    // (sonst ist jeder Hang, der irgendwie zur Sonne zeigt, gleich hell → flach)
+    lf *= 0.66 + 0.46 * smoothstep(0.05, 0.95, ndl);
     lf = max(lf, snowA * 0.5);   // Schnee im Schatten bleibt hell (zartes Blau, nie grau)
     vec3  lit   = wg_shade(col, lf, n.y, u_lightColor);
     // Glanz nach Rauheit: nasser Fels und Schnee glänzen, Erde/Gras bleiben stumpf

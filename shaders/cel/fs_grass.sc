@@ -21,8 +21,13 @@ void main()
     // Fuß im Schatten der Nachbarhalme, Spitze hell und leicht gelblich
     // Fuß geht weich in den Boden über (gleicher Ton wie der Grasboden),
     // erst weiter oben heller → kein harter Absatz am Boden
-    col *= mix(0.80, 1.12, smoothstep(0.0, 0.75, tip));
-    col  = mix(col, vec3(0.86, 0.93, 0.56), tip * tip * 0.45);
+    // gleiche Palette wie der Boden (olivgrün statt neon): Fuß dunkel, Spitze hell
+    {
+        float L = dot(col, vec3(0.299, 0.587, 0.114));
+        col = mix(col, vec3(0.36, 0.50, 0.22) / 0.426 * min(L, 0.6), 0.65);
+    }
+    col *= mix(0.62, 1.10, smoothstep(0.0, 0.8, tip));
+    col  = mix(col, vec3(0.70, 0.74, 0.40), tip * tip * 0.40);
     col *= 1.0 + 0.14 * v_normal.x * tip;   // Windwelle: umgebogene Halme glänzen heller
     col *= 0.94 + seed * 0.12;
 
