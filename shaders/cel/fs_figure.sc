@@ -16,8 +16,6 @@ void main()
     vec3  V   = normalize(u_camPos.xyz - v_worldPos);
     vec3  L   = normalize(-u_lightDir.xyz);
     vec3  col = texture2D(s_skin, v_info).rgb;
-    // heller Hintergrund des Tilesets (zwischen den Fingern, an den Rändern) ist durchsichtig
-    if (length(col - vec3(0.957, 0.961, 0.929)) < 0.075) discard;
     float sh  = wg_shadow(v_worldPos + n * 0.03);
     vec3  lit = wg_toonS(col, n, V, L, sh, u_lightColor, 0.05, 0.5, 0.62);
     float faceK = n.y > 0.5 ? 1.0 : (n.y < -0.5 ? 0.72 : 0.94);

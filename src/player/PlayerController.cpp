@@ -246,6 +246,28 @@ void PlayerController::moveVoxel(Window& win, f32 dt, const glm::vec3& move, f32
         m_grounded = hitsBlocks(np - glm::vec3(0.f, 0.06f, 0.f)) && m_vy <= 0.f;
     }
     m_pos = np;
+    // nicht auf der Kante in der Luft stehen: trägt nur der Rand des Körpers (Mitte über Luft),
+    // rutscht die Figur weich von der Kante herunter
+    if (m_grounded && !m_swimming) {
+        const i32 by = (i32)std::floor(m_pos.y - 0.05f);
+        constexpr f32 kFoot = 0.10f;
+        bool center = false;
+        for (f32 dz : { -kFoot, kFoot })
+            for (f32 dx : { -kFoot, kFoot })
+                if (voxels->solidAt((i32)std::floor(m_pos.x + dx), by, (i32)std::floor(m_pos.z + dz))) center = true;
+        if (!center) {
+            glm::vec2 push(0.f); int n = 0;   // weg von den tragenden Blöcken
+            for (i32 z = (i32)std::floor(m_pos.z - kBodyR); z <= (i32)std::floor(m_pos.z + kBodyR); ++z)
+                for (i32 x = (i32)std::floor(m_pos.x - kBodyR); x <= (i32)std::floor(m_pos.x + kBodyR); ++x)
+                    if (voxels->solidAt(x, by, z)) { push += glm::vec2(m_pos.x - ((f32)x + 0.5f), m_pos.z - ((f32)z + 0.5f)); ++n; }
+            if (n > 0 && glm::length(push) > 1e-4f) {
+                const glm::vec2 d = glm::normalize(push) * 3.0f * dt;
+                const glm::vec3 tryP(m_pos.x + d.x, m_pos.y + 0.02f, m_pos.z + d.y);
+                if (!hitsBlocks(tryP)) { m_pos.x = tryP.x; m_pos.z = tryP.z; }
+            }
+            m_grounded = false;   // fällt, sobald der Rand nicht mehr trägt
+        }
+    }
     if (m_grounded) m_groundY = m_pos.y;
     m_stepOff *= std::exp(-dt * 14.f);
     if (std::abs(m_stepOff) < 1e-3f) m_stepOff = 0.f;

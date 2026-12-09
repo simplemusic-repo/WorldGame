@@ -336,6 +336,7 @@ const std::vector<GRow>& gRows() {
     rows = {
         { "Thema",         themes,                                              &GraphicsSettings::theme },
         { "Schatten",      { "Aus", "Niedrig", "Mittel", "Hoch", "Sehr hoch" }, &GraphicsSettings::shadows },
+        { "Nebel",         { "Aus", "Leicht", "Mittel", "Dicht" },             &GraphicsSettings::fog },
         { "Sichtweite",    { "Nah", "Mittel", "Weit", "Sehr weit" },            &GraphicsSettings::view },
         { "Wolken",        { "Aus", "An" },                                     &GraphicsSettings::clouds },
         { "Kantenglättung", { "Aus", "Weich", "Weich + 2x", "Weich + 4x" },     &GraphicsSettings::aa },

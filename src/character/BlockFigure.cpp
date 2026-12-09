@@ -111,7 +111,8 @@ bool BlockFigure::load(const std::string& skinFile, int skin, bool reloadTexture
     if (skin == m_skin && valid()) return true;
     for (auto& vb : m_vb) { if (bgfx::isValid(vb)) bgfx::destroy(vb); vb = BGFX_INVALID_HANDLE; }
     if (!bgfx::isValid(m_tex))
-        m_tex = loadTextureMipmapped(skinFile, BGFX_SAMPLER_U_CLAMP | BGFX_SAMPLER_V_CLAMP);
+        // heller Hintergrund des Tilesets (zwischen Fingern, an Rändern) mit Hautfarbe der Nachbarn füllen
+        m_tex = loadTextureFilled(skinFile, 244, 245, 237, 40, BGFX_SAMPLER_U_CLAMP | BGFX_SAMPLER_V_CLAMP);
     if (!bgfx::isValid(m_sampler)) m_sampler = bgfx::createUniform("s_skin", bgfx::UniformType::Sampler);
     const f32 xoff = skin == 1 ? 512.f : 0.f;
     for (int p = 0; p < Count; ++p) {

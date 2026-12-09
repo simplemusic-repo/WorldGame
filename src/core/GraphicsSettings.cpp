@@ -104,6 +104,7 @@ bool GraphicsSettings::load() {
         else if (!std::strcmp(key, "vsync"))      vsync = val;
         else if (!std::strcmp(key, "scale"))      scale = val;
         else if (!std::strcmp(key, "look"))       look = val;
+        else if (!std::strcmp(key, "fog"))        fog = val;
         else if (!std::strcmp(key, "cfgver"))     ver = val;
     }
     std::fclose(f);
@@ -120,6 +121,7 @@ void GraphicsSettings::save() const {
     if (!f) return;
     std::fprintf(f, "cfgver 3\npreset %d\nshadows %d\ngrass %d\ngrassRange %d\nterrain %d\nwater %d\nview %d\nclouds %d\naa %d\nvsync %d\nscale %d\nlook %d\n",
                  preset, shadows, grass, grassRange, terrain, water, view, clouds, aa, vsync, scale, look);
+    std::fprintf(f, "fog %d\n", fog);
     std::fprintf(f, "theme %s\n", themeName.c_str());
     std::fclose(f);
 }

@@ -81,8 +81,11 @@ struct Gen {
         (void)wf;
         Pond pd;
         if (S <= 2 && pondAt(*W, o, x, z, &pd)) wl = std::max(wl, pd.waterY);
-        if (wl != kNoWater && wl > h + 0.2f * (f32)S)
-            c.wtop = std::max((i32)std::floor(wl / (f32)S + 0.5f), c.top + 2);
+        // Wasser genau bis zum (auf Blöcke gerundeten) Spiegel: das Ufer liegt an einer Blockstufe
+        if (wl != kNoWater) {
+            const i32 wt = (i32)std::floor(wl / (f32)S + 0.5f);
+            if (wt > c.top + 1) c.wtop = wt;
+        }
 
         const BiomeSpot b = biomeAt(*W, lat, lon);
         c.desert = b.desert; c.savanna = b.savanna; c.tropical = b.tropical; c.lone = b.lone; c.bush = b.bush;
@@ -95,7 +98,7 @@ struct Gen {
         const bool under = c.wtop > c.top + 1;
 
         if (under) {
-            c.surf = (wl - h < 3.f) ? BSand : (n1 > 0.f ? BGravel : BDirt);
+            c.surf = (wl - h < 4.f) ? BSand : (n1 > 0.f ? BGravel : BDirt);   // flaches Wasser: Sandgrund
             c.sub = c.surf == BSand ? BSand : BDirt;
         } else if (c.hm > b.snowM + n1 * 260.f) {
             c.surf = BSnow; c.sub = BStone; c.subN = 1;
@@ -104,7 +107,7 @@ struct Gen {
             c.sub = BStone; c.subN = 1;
         } else if (b.desert) {
             c.surf = n1 > 0.32f ? BDryEarth : BSand; c.sub = BSand; c.subN = 4;
-        } else if (c.level != kNoWater && h < c.level + 1.8f && !under) {
+        } else if (c.level != kNoWater && h < c.level + 2.6f + n1 * 0.8f && !under) {
             c.surf = BSand; c.sub = BSand; c.subN = 3;   // Strand
         } else if (c.fc > 0.45f) {
             c.surf = BForest;
@@ -183,24 +186,28 @@ void placeTree(const TreeSpec& t, SetFn&& set) {
         break;
     }
     case TSpruce: case TFir: {
-        const i32 h = t.type == TSpruce ? r.i(8, 14) : r.i(7, 11);
+        // Etagen von unten breit nach oben schmal, abwechselnd weit/eng (gestufte Zweige);
+        // der Stamm endet unter der Spitze, oben ein Nadelkreuz und eine Spitze aus Nadeln
+        const i32 h = t.type == TSpruce ? r.i(9, 15) : r.i(8, 12);
         const i32 start = r.i(2, 3);
-        const f32 wide = t.type == TFir ? 0.55f : 0.42f;
+        const f32 wide = t.type == TFir ? 0.62f : 0.46f;
         for (i32 k = start; k <= h; ++k) {
             const f32 u = (f32)(h - k) / (f32)(h - start + 1);
-            f32 rr = 0.6f + u * (2.2f + 2.2f * wide) * ((k - start) % 2 == 0 ? 1.f : 0.72f);
+            const bool narrow = (k - start) % 2 == 1;
+            f32 rr = 1.05f + u * (2.0f + 2.4f * wide) * (narrow ? 0.70f : 1.f);
+            if (k >= h - 1) rr = 1.05f;   // oben: Kreuz aus Nadeln
             const i32 ir = (i32)std::ceil(rr);
             for (i32 dz = -ir; dz <= ir; ++dz)
                 for (i32 dx = -ir; dx <= ir; ++dx) {
                     const f32 d = std::sqrt((f32)(dx * dx + dz * dz));
                     if (d > rr) continue;
-                    if (d > rr - 0.8f && r.f() < 0.3f) continue;
+                    if (d > rr - 0.9f && r.f() < 0.28f) continue;
                     leaf(x + dx, y + k, z + dz);
                 }
         }
         leaf(x, y + h + 1, z);
-        leaf(x, y + h + 2, z);
-        for (i32 k = 0; k < h; ++k) log(x, y + k, z, BLogSpruce);
+        if (t.type == TSpruce) leaf(x, y + h + 2, z);
+        for (i32 k = 0; k < h - 2; ++k) log(x, y + k, z, BLogSpruce);
         break;
     }
     case TPine: {
@@ -268,7 +275,7 @@ constexpr i32 kTreeCell = 5;    // ein möglicher Baum je 5 × 5 m
 constexpr i32 kTreeReach = 5;   // Kronen ragen höchstens so weit über die Säule hinaus
 constexpr i32 kTreeTall = 24;
 
-void collectTrees(const Gen& g, i32 bx0, i32 bz0, std::vector<TreeSpec>& out) {
+void collectTrees(const Gen& g, i32 bx0, i32 bz0, std::vector<TreeSpec>& out, const std::vector<VoxelWorld::Village>& villages) {
     const i32 x0 = bx0 - 1 - kTreeReach, z0 = bz0 - 1 - kTreeReach;
     const i32 x1 = bx0 + C + kTreeReach, z1 = bz0 + C + kTreeReach;
     for (i32 gz = (i32)std::floor((f32)z0 / kTreeCell); gz <= (i32)std::floor((f32)z1 / kTreeCell); ++gz)
@@ -276,6 +283,10 @@ void collectTrees(const Gen& g, i32 bx0, i32 bz0, std::vector<TreeSpec>& out) {
             const u32 h = hash3(gx, gz, 0x7ee5u);
             const i32 tx = gx * kTreeCell + (i32)(u01(h >> 4) * kTreeCell), tz = gz * kTreeCell + (i32)(u01(h >> 9) * kTreeCell);
             if (tx < x0 || tx > x1 || tz < z0 || tz > z1) continue;
+            bool inVillage = false;
+            for (const auto& vg : villages)
+                if (tx >= vg.x0 && tx <= vg.x1 && tz >= vg.z0 && tz <= vg.z1) inVillage = true;
+            if (inVillage) continue;   // im Dorf keine wilden Bäume
             const f32 r0 = u01(h);
             if (r0 > 0.92f) continue;   // schnell: die meisten Zellen fallen weg
             const Col c = g.column(tx, tz, 1, 0);
@@ -319,6 +330,106 @@ void collectTrees(const Gen& g, i32 bx0, i32 bz0, std::vector<TreeSpec>& out) {
         }
 }
 
+// ── Häuser ──────────────────────────────────────────────────
+// set(x, y, z, b, mode): mode 0 = überschreiben, 1 = nur in Luft/Wasser (Fundament, Pflanzen)
+// ground(x, z): oberster Boden der Säule (INT_MIN = außerhalb dieses Stücks)
+template <class SetFn, class GroundFn>
+void buildHouse(const VoxelWorld::House& h, SetFn&& set, GroundFn&& ground) {
+    Rng r(h.seed);
+    const i32 W = h.W, D = h.D, base = h.base;
+    auto P = [&](i32 u, i32 v) {   // Hauskoordinaten (u entlang der Straße, v nach hinten) → Welt
+        return h.flip ? glm::ivec2(h.x0 + (W - 1 - u), h.z0 + (D - 1 - v)) : glm::ivec2(h.x0 + u, h.z0 + v);
+    };
+    auto put = [&](i32 u, i32 y, i32 v, u8 b, int mode = 0) { const glm::ivec2 w = P(u, v); set(w.x, y, w.y, b, mode); };
+    const i32 wallH = h.floors == 2 ? 7 : 4;
+    const u8 roofB = h.roof ? BRoofSlate : BRoofRed;
+    u8 wallB = BPlaster, cornerB = BLogOak, gableB = BPlaster, bandB = BLogOak;
+    switch (h.style) {
+        case 1: wallB = BStoneBrick; cornerB = BCobble; gableB = BPlanks; bandB = BStoneBrick; break;
+        case 2: wallB = BLogOak; cornerB = BLogSpruce; gableB = BPlanks; bandB = BLogOak; break;
+        case 3: wallB = BPlanks; cornerB = BLogOak; gableB = BPlanks; bandB = BPlanks; break;
+        default: break;
+    }
+    const i32 pd = h.porch ? 2 : 0;                  // Tiefe der Veranda
+    const i32 dw = W / 2;                            // Tür in der Mitte der Vorderseite
+    i32 kTop = 0;
+    while (-1 + kTop < D - kTop) ++kTop;
+    const i32 roofTop = base + wallH + kTop;
+    // Platz schaffen und Fundament (Grundfläche + 1 Rand, Veranda)
+    for (i32 v = -1 - pd; v <= D; ++v)
+        for (i32 u = -1; u <= W; ++u) {
+            for (i32 y = base + 1; y <= roofTop + 3; ++y) put(u, y, v, BAir);
+            for (i32 y = base - 1; y >= base - 8; --y) put(u, y, v, BStoneBrick, 1);
+            const bool inside = u >= 0 && u < W && v >= 0 && v < D;
+            put(u, base, v, inside || (v < 0 && v >= -pd) ? BPlanks : BCobble);
+        }
+    // Wände
+    for (i32 v = 0; v < D; ++v)
+        for (i32 u = 0; u < W; ++u) {
+            const bool edgeU = u == 0 || u == W - 1, edgeV = v == 0 || v == D - 1;
+            if (!edgeU && !edgeV) continue;
+            for (i32 y = base + 1; y <= base + wallH; ++y) {
+                u8 b = wallB;
+                const bool corner = edgeU && edgeV;
+                if (corner) b = cornerB;
+                else if (h.style == 0) {   // Fachwerk: Balken oben, in der Mitte (2 Stockwerke) und senkrecht alle 3
+                    const i32 along = edgeV ? u : v;
+                    if (y == base + wallH || (h.floors == 2 && y == base + 4) || along % 3 == 0) b = bandB;
+                }
+                put(u, y, v, b);
+            }
+        }
+    // Fenster
+    auto windowRows = [&](auto&& fn) { fn(base + 2); if (h.floors == 2) fn(base + 5); };
+    windowRows([&](i32 y) {
+        for (i32 u = 1; u < W - 1; ++u) {
+            if (std::abs(u - dw) >= 2 && (u - dw) % 2 == 0) put(u, y, 0, BWindow);
+            if (u % 3 == 1 || (W <= 6 && u == dw)) put(u, y, D - 1, BWindow);
+        }
+        if (D >= 5) { put(0, y, D / 2, BWindow); put(W - 1, y, D / 2, BWindow); }
+    });
+    // Tür
+    put(dw, base + 1, 0, BDoorBottom);
+    put(dw, base + 2, 0, BDoorTop);
+    // Satteldach (First entlang u), Überstand 1, Giebel
+    for (i32 k = 0; k <= kTop; ++k) {
+        const i32 vA = -1 + k, vB = D - k, y = base + wallH + k;
+        if (vA > vB) break;
+        for (i32 u = -1; u <= W; ++u) { put(u, y, vA, roofB); put(u, y, vB, roofB); }
+        if (k >= 1)
+            for (i32 v = vA + 1; v <= vB - 1; ++v) {
+                put(0, y, v, gableB);
+                put(W - 1, y, v, gableB);
+                if (h.style == 0 && (v == D / 2)) { put(0, y, v, bandB); put(W - 1, y, v, bandB); }
+            }
+    }
+    // Kamin
+    if (h.chimney)
+        for (i32 y = base + 1; y <= roofTop + 2; ++y) put(W - 2, y, D - 2, BStoneBrick);
+    // Veranda: Pfosten, Geländer, Dach als verlängerte Traufe
+    if (h.porch) {
+        for (i32 y = base + 1; y < base + wallH; ++y) { put(0, y, -pd, BLogOak); put(W - 1, y, -pd, BLogOak); }
+        for (i32 u = -1; u <= W; ++u) put(u, base + wallH - 1, -pd - 1 + 1, roofB);
+        for (i32 u = 1; u < W - 1; ++u) if (u != dw) put(u, base + 1, -pd, BFence);
+    }
+    // Vorgarten: Weg zur Straße, Zaun mit Tor, Büsche (folgen dem Gelände)
+    const i32 yard = 4;
+    for (i32 v = -1 - pd; v >= -pd - yard; --v) {
+        const glm::ivec2 w = P(dw, v);
+        const i32 g = ground(w.x, w.y);
+        if (g != INT_MIN) set(w.x, g, w.y, BCobble, 0);
+    }
+    for (i32 u = -1; u <= W; ++u)
+        for (i32 v = -pd - yard; v <= -1 - pd; ++v) {
+            const bool fenceLine = v == -pd - yard || u == -1 || u == W;
+            const glm::ivec2 w = P(u, v);
+            const i32 g = ground(w.x, w.y);
+            if (g == INT_MIN) continue;
+            if (fenceLine && !(u == dw && v == -pd - yard)) set(w.x, g + 1, w.y, BFence, 1);
+            else if (!fenceLine && u != dw && r.f() < 0.18f) set(w.x, g + 1, w.y, r.f() < 0.5f ? BLeafOak : BLeafAutumn, 1);
+        }
+}
+
 // Laubfarben je Blockart (×2 im Shader)
 glm::vec3 leafTint(u8 b) {
     switch (b) {
@@ -343,9 +454,57 @@ void VoxelWorld::start(WorldData* world, const WorldOrigin& origin) {
     m_lastFocus = glm::vec2(1e30f);
     m_forceDesired = true;
     loadEdits();
+    planVillages();
     const u32 hw = std::max(2u, std::thread::hardware_concurrency());
     const u32 n = std::clamp(hw - 1u, 2u, 6u);
     for (u32 i = 0; i < n; ++i) m_threads.emplace_back([this] { worker(); });
+}
+
+// Dörfer: vorerst das Startdorf (Entwürfe) direkt vor dem Startpunkt am Bodensee
+void VoxelWorld::planVillages() {
+    m_villages.clear();
+    const glm::vec3 c = m_origin.toLocal(47.75 - 45.0 / 111320.0, 9.60, 0.0);
+    if (std::abs(c.x) > 30000.f || std::abs(c.z) > 30000.f) return;
+    const Gen g{ m_world, m_origin };
+    Village vg;
+    const i32 cx = (i32)std::floor(c.x), cz = (i32)std::floor(c.z);
+    vg.streetZ = cz; vg.streetX0 = cx - 52; vg.streetX1 = cx + 52;
+    // Entwürfe: verschiedene Stile nebeneinander (Stil, Breite, Tiefe, Stockwerke, Dach, Veranda, Kamin)
+    struct Draft { u8 style; i32 W, D; u8 floors, roof; bool porch, chimney; };
+    const Draft drafts[] = {
+        { 0, 7, 6, 1, 0, false, true },   // Fachwerkhaus, Ziegel
+        { 1, 7, 5, 1, 1, true,  false },  // Steinhaus mit Veranda, Schiefer
+        { 2, 8, 6, 1, 0, true,  true },   // Holzhaus (Stämme) mit Veranda
+        { 0, 9, 7, 2, 0, false, true },   // großes Fachwerkhaus, zwei Stockwerke
+        { 3, 5, 5, 1, 1, false, false },  // kleine Bretterhütte
+        { 1, 8, 6, 1, 0, true,  true },   // Steinhaus mit Veranda und Kamin
+        { 0, 6, 6, 1, 1, false, false },  // Fachwerk mit Schiefer
+        { 2, 7, 5, 1, 1, false, true },   // Holzhaus, Schiefer
+    };
+    i32 xN = cx - 44, xS = cx - 40;
+    for (int i = 0; i < 8; ++i) {
+        const Draft& d = drafts[i];
+        House hs;
+        hs.W = d.W; hs.D = d.D; hs.style = d.style; hs.floors = d.floors; hs.roof = d.roof;
+        hs.porch = d.porch; hs.chimney = d.chimney; hs.seed = 0x5eedu + (u32)i * 7919u;
+        const i32 pd = d.porch ? 2 : 0, gap = 4 + (i % 3);
+        if (i % 2 == 0) {   // nördlich der Straße, Vorderseite nach +z
+            hs.flip = true;
+            hs.x0 = xN; xN += d.W + gap;
+            const i32 front = cz - 2 - 4 - pd;            // Straße (3 breit) + Vorgarten (4)
+            hs.z0 = front - d.D + 1;
+        } else {            // südlich, Vorderseite nach −z
+            hs.flip = false;
+            hs.x0 = xS; xS += d.W + gap;
+            hs.z0 = cz + 2 + 4 + pd;
+        }
+        const Col cc = g.column(hs.x0 + hs.W / 2, hs.z0 + hs.D / 2, 1, 0);
+        hs.base = cc.top;
+        vg.houses.push_back(hs);
+    }
+    vg.x0 = vg.streetX0 - 4; vg.x1 = vg.streetX1 + 4;
+    vg.z0 = cz - 24; vg.z1 = cz + 24;
+    m_villages.push_back(std::move(vg));
 }
 
 void VoxelWorld::shutdown() {
@@ -423,7 +582,9 @@ void VoxelWorld::computeDesired(const glm::vec3& focus) {
         Job j{ c.L, c.cx, c.cz, c.version, 0.f, {} };
         const f32 size = (f32)(C << c.L);
         const f32 mx = ((f32)c.cx + 0.5f) * size, mz = ((f32)c.cz + 0.5f) * size;
-        j.prio = std::sqrt((mx - f.x) * (mx - f.x) + (mz - f.y) * (mz - f.y)) / (1.f + 0.15f * (f32)c.L) - (c.ready ? 0.f : 0.f);
+        // grobe Stücke früh (decken sofort alles ab), feine in der Nähe danach
+        j.prio = std::sqrt((mx - f.x) * (mx - f.x) + (mz - f.y) * (mz - f.y)) / (1.f + 0.8f * (f32)c.L);
+        if (!c.ready && c.L >= 4) j.prio *= 0.25f;
         if (c.L == 0) j.edits = editsAround(c.cx, c.cz);
         c.pending = true;
         jobs.push_back(std::move(j));
@@ -607,8 +768,14 @@ VoxelWorld::Built VoxelWorld::build(const Job& job) const {
         }
     std::vector<TreeSpec> trees;
     if (L == 0) {
-        collectTrees(g, bx0, bz0, trees);
+        collectTrees(g, bx0, bz0, trees, m_villages);
         if (!trees.empty()) ymax += kTreeTall;
+        for (const Village& vg : m_villages)
+            for (const House& hs : vg.houses) {
+                if (hs.x0 - 8 > bx0 + C || hs.x0 + hs.W + 8 < bx0 - 1 || hs.z0 - 10 > bz0 + C || hs.z0 + hs.D + 10 < bz0 - 1) continue;
+                ymin = std::min(ymin, hs.base - 9);
+                ymax = std::max(ymax, hs.base + 7 + hs.D + 6);
+            }
         for (const EditPt& e : job.edits) { ymin = std::min(ymin, e.y); ymax = std::max(ymax, e.y); }
     }
     ymin -= 1 + (L == 0 ? 0 : 0);
@@ -632,6 +799,31 @@ VoxelWorld::Built VoxelWorld::build(const Job& job) const {
             }
         }
     if (L == 0) {
+        // Dörfer: Straße, dann Häuser
+        auto groundAt = [&](i32 x, i32 z) -> i32 {
+            const i32 lx = x - bx0, lz = z - bz0;
+            if (lx < -1 || lx > C || lz < -1 || lz > C) return INT_MIN;
+            return cols[(size_t)(lz + 1) * CP + (lx + 1)].top;
+        };
+        auto setV = [&](i32 x, i32 y, i32 z, u8 b, int mode) {
+            const i32 lx = x - bx0, lz = z - bz0;
+            if (lx < -1 || lx > C || lz < -1 || lz > C || y < ymin || y > ymax) return;
+            u8& v = vol->at(lx, y, lz);
+            if (mode == 1 && v != BAir && v != BWater) return;
+            v = b;
+        };
+        for (const Village& vg : m_villages) {
+            if (vg.x1 < bx0 - 1 || vg.x0 > bx0 + C || vg.z1 < bz0 - 1 || vg.z0 > bz0 + C) continue;
+            for (i32 x = vg.streetX0; x <= vg.streetX1; ++x)
+                for (i32 z = vg.streetZ - 1; z <= vg.streetZ + 1; ++z) {
+                    const i32 gy = groundAt(x, z);
+                    if (gy != INT_MIN) setV(x, gy, z, (x + z) % 5 == 0 ? BCobble : BGravel, 0);
+                }
+            for (const House& hs : vg.houses) {
+                if (hs.x0 - 8 > bx0 + C || hs.x0 + hs.W + 8 < bx0 - 1 || hs.z0 - 10 > bz0 + C || hs.z0 + hs.D + 10 < bz0 - 1) continue;
+                buildHouse(hs, setV, groundAt);
+            }
+        }
         for (const TreeSpec& t : trees)
             placeTree(t, [&](i32 x, i32 y, i32 z, u8 b, bool force) {
                 const i32 lx = x - bx0, lz = z - bz0;
@@ -648,7 +840,7 @@ VoxelWorld::Built VoxelWorld::build(const Job& job) const {
 
     // ── Netz ──
     const Volume& V = *vol;
-    auto solid = [&](i32 lx, i32 y, i32 lz) { return isSolid(V.get(lx, y, lz)); };
+    auto solid = [&](i32 lx, i32 y, i32 lz) { return isOpaque(V.get(lx, y, lz)); };   // verdeckt Nachbarflächen
     static const glm::ivec3 kDir[6] = { { 1, 0, 0 }, { -1, 0, 0 }, { 0, 1, 0 }, { 0, -1, 0 }, { 0, 0, 1 }, { 0, 0, -1 } };
     // Flächenachsen U, V passend zum Shader (oben/unten: x,z; ±x: z,y; ±z: x,y)
     static const glm::ivec3 kU[6] = { { 0, 0, 1 }, { 0, 0, 1 }, { 1, 0, 0 }, { 1, 0, 0 }, { 1, 0, 0 }, { 1, 0, 0 } };
@@ -712,12 +904,65 @@ VoxelWorld::Built VoxelWorld::build(const Job& job) const {
         for (u32 k : t) ii.push_back(i0 + k);
     };
 
+    // Sonderformen (Zaun, Tür): Quader innerhalb des Blocks, alle Seiten gezeichnet
+    auto emitBox = [&](i32 lx, i32 y, i32 lz, glm::vec3 a, glm::vec3 b2, u8 blk) {
+        const BlockInfo& bi = kBlocks[blk];
+        const glm::vec3 o((f32)(bx0 + lx), (f32)y, (f32)(bz0 + lz));
+        for (i32 f = 0; f < 6; ++f) {
+            const glm::ivec3 d = kDir[f];
+            const glm::vec3 U(kU[f]), Vv(kV[f]);
+            const u8 layer = f == 2 ? bi.top : f == 3 ? bi.bottom : bi.side;
+            const u8 flags = f == 2 || f == 3 ? (u8)(bi.flags & ~FBlockUV) : bi.sideFlags;
+            // Flächenebene und Ausdehnung in U/V
+            glm::vec3 base = a;
+            if (d.x > 0) base.x = b2.x; if (d.y > 0) base.y = b2.y; if (d.z > 0) base.z = b2.z;
+            const glm::vec3 ext = b2 - a;
+            const glm::vec3 eu = U * glm::dot(U, ext), ev = Vv * glm::dot(Vv, ext);
+            const glm::vec3 p0 = o + base * glm::vec3(std::abs(d.x), std::abs(d.y), std::abs(d.z))
+                                   + a * (glm::vec3(1.f) - glm::vec3(std::abs(d.x), std::abs(d.y), std::abs(d.z)));
+            const glm::vec3 cs[4] = { p0, p0 + eu, p0 + eu + ev, p0 + ev };
+            const u32 i0 = (u32)out.v.size();
+            for (const glm::vec3& c : cs) {
+                const glm::vec3 pw = c * fS;
+                BlockVertex v;
+                v.x = pw.x; v.y = pw.y; v.z = pw.z;
+                v.tint = packTint(glm::vec3(1.f), 1.f);
+                v.layer = layer; v.face = (u8)f; v.flags = flags; v.edgeSize = sizeBits;
+                out.v.push_back(v);
+                mn = glm::min(mn, pw); mx = glm::max(mx, pw);
+            }
+            const bool ccw = glm::dot(glm::cross(U, Vv), glm::vec3(d)) > 0.f;
+            u32 t[6] = { 0, 1, 2, 0, 2, 3 };
+            if (!ccw) { std::swap(t[1], t[2]); std::swap(t[4], t[5]); }
+            for (u32 k : t) out.idx.push_back(i0 + k);
+        }
+    };
+    auto emitShape = [&](i32 lx, i32 y, i32 lz, u8 b) {
+        const u8 shape = kBlocks[b].shape;
+        auto joins = [&](i32 dx, i32 dz) { const u8 n = V.get(lx + dx, y, lz + dz); return n == BFence || isOpaque(n); };
+        if (shape == SFence) {
+            emitBox(lx, y, lz, { 0.38f, 0.f, 0.38f }, { 0.62f, 1.0f, 0.62f }, b);   // Pfosten
+            for (const f32 ry : { 0.32f, 0.70f }) {                               // zwei Latten zu Nachbarn
+                if (joins(-1, 0)) emitBox(lx, y, lz, { 0.f, ry, 0.44f }, { 0.38f, ry + 0.14f, 0.56f }, b);
+                if (joins( 1, 0)) emitBox(lx, y, lz, { 0.62f, ry, 0.44f }, { 1.f, ry + 0.14f, 0.56f }, b);
+                if (joins(0, -1)) emitBox(lx, y, lz, { 0.44f, ry, 0.f }, { 0.56f, ry + 0.14f, 0.38f }, b);
+                if (joins(0,  1)) emitBox(lx, y, lz, { 0.44f, ry, 0.62f }, { 0.56f, ry + 0.14f, 1.f }, b);
+            }
+        } else if (shape == SDoor) {
+            // Platte in der Wandebene (Wand links/rechts entlang x → Tür quer in x)
+            const bool alongX = isOpaque(V.get(lx - 1, y, lz)) || isOpaque(V.get(lx + 1, y, lz));
+            if (alongX) emitBox(lx, y, lz, { 0.f, 0.f, 0.42f }, { 1.f, 1.f, 0.58f }, b);
+            else        emitBox(lx, y, lz, { 0.42f, 0.f, 0.f }, { 0.58f, 1.f, 1.f }, b);
+        }
+    };
+
     for (i32 lz = 0; lz < C; ++lz)
         for (i32 lx = 0; lx < C; ++lx) {
             const Col& col = cols[(size_t)(lz + 1) * CP + (lx + 1)];
             for (i32 y = ymin; y <= ymax; ++y) {
                 const u8 b = V.get(lx, y, lz);
                 if (b == BAir) continue;
+                if (b < BCount && kBlocks[b].shape != SCube) { emitShape(lx, y, lz, b); continue; }
                 if (b == BWater) {
                     // Wasseroberfläche: je Ecke die Tiefe (Mittel der vier Säulen) → weiches Ufer mit Schaum
                     if (V.get(lx, y + 1, lz) == BAir) {
@@ -729,11 +974,14 @@ VoxelWorld::Built VoxelWorld::build(const Job& job) const {
                         const f32 wy = (f32)(y + 1) * fS - 0.12f * fS;
                         for (i32 k = 0; k < 4; ++k) {
                             const i32 cx = (k == 1 || k == 2) ? 1 : 0, cz = (k >= 2) ? 1 : 0;
-                            f32 dsum = 0.f;
+                            // Tiefe an der Ecke: Mittel der Wassersäulen; grenzt Land an, schmaler Uferschaum
+                            f32 dsum = 0.f; int nw = 0; bool land = false;
                             for (i32 q = 0; q < 4; ++q) {
                                 const i32 sx = std::clamp(lx + cx - 1 + (q & 1), -1, C), sz = std::clamp(lz + cz - 1 + (q >> 1), -1, C);
-                                dsum += colDepth(sx, sz);
+                                const f32 dq = colDepth(sx, sz);
+                                if (dq > 0.f) { dsum += dq; ++nw; } else land = true;
                             }
+                            dsum = land ? 0.25f * 4.f : (nw ? dsum / (f32)nw * 4.f : 0.f);
                             WaterVertex wv{};
                             wv.x = (f32)(bx0 + lx + cx) * fS; wv.y = wy; wv.z = (f32)(bz0 + lz + cz) * fS;
                             wv.depth = dsum * 0.25f; wv.pad = 0.f; wv.fx = 0.f; wv.fz = 0.f;
@@ -749,7 +997,13 @@ VoxelWorld::Built VoxelWorld::build(const Job& job) const {
                     if (solid(n.x, n.y, n.z)) {
                         // Schürze am Rand: verdeckt Lücken zu gröberen/feineren Nachbarstücken
                         const bool border = (f == 0 && lx == C - 1) || (f == 1 && lx == 0) || (f == 4 && lz == C - 1) || (f == 5 && lz == 0);
-                        if (border && y <= col.top && y > col.top - 4) emit(out.v, out.idx, lx, y, lz, f, b, false, true, 0.f);
+                        if (border) {
+                            // Tiefe nach der Steilheit: am Hang klaffen die Stufen weiter auseinander
+                            const i32 nx = std::clamp(n.x, -1, C), nz = std::clamp(n.z, -1, C);
+                            const i32 dh = std::abs(col.top - cols[(size_t)(nz + 1) * CP + (nx + 1)].top);
+                            const i32 depth = 4 + dh * 2;
+                            if (y <= col.top && y > col.top - depth && y >= ymin) emit(out.v, out.idx, lx, y, lz, f, b, false, true, 0.f);
+                        }
                         continue;
                     }
                     if (f == 3 && y == ymin) continue;

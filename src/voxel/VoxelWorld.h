@@ -108,6 +108,23 @@ public:
         u8& at(i32 lx, i32 y, i32 lz) { return data[((size_t)(y - ymin) * (kChunk + 2) + (lz + 1)) * (kChunk + 2) + (lx + 1)]; }
     };
     struct EditPt { i32 x, y, z; u8 b; };
+    // Häuser und Dörfer (prozedural; Lage und Form aus dem Ort und einer Zufallszahl)
+    struct House {
+        i32 x0 = 0, z0 = 0;        // Ecke der Grundfläche (Welt-Blockkoordinaten)
+        i32 W = 7, D = 6;          // Breite (entlang der Straße) und Tiefe, W ≥ D (First entlang W)
+        bool flip = false;         // Vorderseite zeigt nach +z (Häuser nördlich der Straße)
+        u8  style = 0;             // 0 Fachwerk, 1 Stein, 2 Holz (Stämme), 3 Hütte (Bretter)
+        u8  floors = 1;
+        u8  roof = 0;              // 0 Ziegel rot, 1 Schiefer
+        bool porch = false, chimney = false;
+        i32 base = 0;              // Höhe des Bodens (Oberkante Fundament)
+        u32 seed = 1;
+    };
+    struct Village {
+        i32 x0 = 0, x1 = 0, z0 = 0, z1 = 0;   // Umriss (für Bäume: dort keine)
+        i32 streetZ = 0, streetX0 = 0, streetX1 = 0;
+        std::vector<House> houses;
+    };
 
 private:
     struct Mesh {
@@ -159,6 +176,8 @@ private:
     void destroyMesh(Mesh& m);
     void markDirty(i32 bx, i32 bz);
     void loadEdits();
+    void planVillages();
+    std::vector<Village> m_villages;   // nach start() nur noch gelesen (auch von den Threads)
     std::vector<EditPt> editsAround(i32 cx, i32 cz) const;
 
     WorldData* m_world = nullptr;

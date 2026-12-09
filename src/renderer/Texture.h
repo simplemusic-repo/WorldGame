@@ -13,6 +13,9 @@ bgfx::TextureHandle loadTextureMipmapped(const std::string& path, u64 samplerFla
 #include <vector>
 // mehrere gleich große Bilder als Texturliste (2D-Array) mit Mipmaps;
 // kleinere Bilder werden auf die Größe des ersten gestreckt
+// wie loadTextureMipmapped, aber Pixel in der Schlüsselfarbe (z. B. heller Hintergrund eines
+// Haut-Tilesets) werden mit der Farbe der Nachbarpixel aufgefüllt (keine Löcher, keine hellen Ränder)
+bgfx::TextureHandle loadTextureFilled(const std::string& path, u8 keyR, u8 keyG, u8 keyB, int tol, u64 samplerFlags = 0);
 bgfx::TextureHandle loadTextureArray(const std::vector<std::string>& paths, u64 samplerFlags = 0);
 
 } // namespace wg

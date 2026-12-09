@@ -213,7 +213,7 @@ void main()
         col  = mix(col, vec3(0.97, 1.0, 1.0), ring * 0.9);
     }
     // klar: im Flachen sieht man den Grund (Steine, Sand), tiefer wird es blau und deckend
-    float alpha = mix(0.14, 1.0, smoothstep(0.0, 7.0, depth));
+    float alpha = mix(0.55, 1.0, smoothstep(0.0, 5.0, depth));   // im Flachen weniger durchsichtig, Ufer klar begrenzt
     alpha = max(alpha, foam * 0.9);
     alpha = mix(alpha, 1.0, fres * 0.35);
 

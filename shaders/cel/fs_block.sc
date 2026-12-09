@@ -22,6 +22,7 @@ uniform vec4 u_camPos;
 uniform vec4 u_fogColor;
 uniform vec4 u_fogParams;    // x = Beginn, y = Ende des Dunstes am Rand der Sicht
 uniform vec4 u_hl;           // markierter Block (xyz), w = an
+uniform vec4 u_uw;           // unter Wasser: x = an (0…1), y = Höhe des Wasserspiegels über der Kamera
 
 float bitOf(float v, float b) { return mod(floor(v / b), 2.0); }
 
@@ -39,6 +40,9 @@ void main()
     vec2 fuv = abs(n.y) > 0.5 ? p.xz : (abs(n.x) > 0.5 ? p.zy : p.xy);
     vec2 buv = fract(fuv / S + 1e-4);
     vec2 tuv = abs(n.y) > 0.5 ? fuv * 0.5 : vec2(fuv.x, -fuv.y) * 0.5;   // Textur: 2 m, Seiten aufrecht
+    float flags0 = floor(v_info.y + 0.5);
+    if (mod(floor(flags0 / 64.0), 2.0) > 0.5)                              // Fenster, Tür: ein Bild je Block
+        tuv = abs(n.y) > 0.5 ? buv : vec2(buv.x, 1.0 - buv.y);
 
     vec3 tex = texture2DArray(s_blocks, vec3(tuv, layer)).rgb;
     vec3 tint = v_color0.rgb * 2.0;
@@ -66,12 +70,18 @@ void main()
 
     if (leaf > 0.5)
     {
-        // Blattbüschel: helle Polster, dunkle Lücken dazwischen
-        vec2  q  = fuv * 2.2 / S;
-        float c1 = wg_noise(q * 2.0 + vec2(3.1, 7.7));
-        float c2 = wg_noise(q * 4.3 + vec2(11.0, 2.0));
-        col *= 0.78 + 0.40 * smoothstep(0.35, 0.75, c1);
-        col *= mix(0.50, 1.0, smoothstep(0.20, 0.34, c2));
+        // Laub aus einzelnen gemalten Blättern (Alpha = Blatt), dunkle Lücken dazwischen;
+        // an freien Kanten franst es blattförmig aus (keine harten Würfel)
+        float needle = step(23.5, layer);
+        vec4  lt = texture2DArray(s_blocks, vec3(tuv * 1.4, layer));
+        col = mix(lt.rgb * 0.42, lt.rgb, lt.a) * tint;
+        float e  = mod(floor(v_flow.x + 0.5), 16.0);
+        vec4  eb4 = vec4(bitOf(e, 1.0), bitOf(e, 2.0), bitOf(e, 4.0), bitOf(e, 8.0));
+        vec4  dd = vec4(buv.x, 1.0 - buv.x, buv.y, 1.0 - buv.y);
+        vec4  dm = mix(vec4_splat(1.0), dd, eb4);
+        float de = min(min(dm.x, dm.y), min(dm.z, dm.w));
+        float band = mix(0.24, 0.36, needle) * (1.0 - smoothstep(30.0 * S, 80.0 * S, length(p - u_camPos.xyz)));
+        if (de < band && lt.a < 0.5) discard;
     }
     if (logTop > 0.5)
     {
@@ -107,12 +117,20 @@ void main()
     float aoK   = 0.52 + 0.48 * ao;
     vec3  c     = col * mix(shadowC, lightC, lit) * faceK * aoK;
 
+    // Fenster leuchten nachts warm (Glas: bläuliche Bildpunkte der Fenstertextur)
+    if (mod(floor(flags / 128.0), 2.0) > 0.5)
+    {
+        float night = 1.0 - smoothstep(0.25, 0.75, dot(lc.rgb, vec3_splat(0.333)));
+        float glass = smoothstep(0.05, 0.15, tex.b - tex.r);
+        c = mix(c, vec3(1.0, 0.78, 0.42) * (0.8 + 0.2 * tex.g), glass * night * 0.9);
+    }
+
     // ── Konturen (Comic): an Silhouettenkanten kräftig, sonst ein zarter Blockrand ──
     vec2  fw  = fwidth(fuv / S) * 1.4 + 1e-4;
     vec4  d   = vec4(buv.x, 1.0 - buv.x, buv.y, 1.0 - buv.y);
     vec4  ln  = vec4_splat(1.0) - smoothstep(vec4(fw.x, fw.x, fw.y, fw.y) * 0.6, vec4(fw.x, fw.x, fw.y, fw.y) * 1.6, d);
     vec4  eb  = vec4(bitOf(edges, 1.0), bitOf(edges, 2.0), bitOf(edges, 4.0), bitOf(edges, 8.0));
-    float strong = max(max(ln.x * eb.x, ln.y * eb.y), max(ln.z * eb.z, ln.w * eb.w));
+    float strong = max(max(ln.x * eb.x, ln.y * eb.y), max(ln.z * eb.z, ln.w * eb.w)) * (1.0 - leaf);
     float soft   = 0.0;   // keine Linien zwischen aneinanderliegenden Blöcken, nur an freien Kanten
     float dist   = length(p - u_camPos.xyz);
     float lineFade = 1.0 - smoothstep(35.0 * S, 100.0 * S, dist);
@@ -128,5 +146,15 @@ void main()
     c = wg_wash(c, 1.0);
     c = wg_aerial(c, dist, u_fogColor.rgb);
     c = mix(c, u_fogColor.rgb, smoothstep(u_fogParams.x, u_fogParams.y, dist));
+    // unter Wasser: Sicht nur wenige Meter, je tiefer desto dunkler
+    if (u_uw.x > 0.001)
+    {
+        float camDepth = u_uw.y;                                   // Kamera so tief unter dem Spiegel
+        float fragDepth = max(u_uw.z - p.y, 0.0);                  // Punkt so tief unter dem Spiegel
+        float dark = exp(-(camDepth + fragDepth) * 0.045);
+        vec3  murk = vec3(0.10, 0.32, 0.34) * (0.25 + 0.75 * dark) * (u_lightColor.rgb * 0.7 + 0.3);
+        float fogA = 1.0 - exp(-dist / mix(9.0, 22.0, dark));
+        c = mix(c * mix(0.35, 1.0, dark), murk, fogA * u_uw.x);
+    }
     gl_FragColor = vec4(clamp(c, 0.0, 1.0), 1.0);
 }

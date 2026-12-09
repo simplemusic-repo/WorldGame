@@ -88,6 +88,10 @@ static void voxelView(const wg::GraphicsSettings& g, f32& lod0, f32& maxDist) {
     static const f32 md[] = { 6000.f, 12000.f, 20000.f, 32000.f };
     const int v = std::clamp(g.view, 0, 3);
     lod0 = r0[v]; maxDist = md[v];
+    // Nebel: dahinter wird nichts mehr berechnet (spart Leistung)
+    static const f32 fogEnd[] = { 1e9f, 4000.f, 1500.f, 600.f };
+    maxDist = std::min(maxDist, fogEnd[std::clamp(g.fog, 0, 3)] * 1.05f);
+    lod0 = std::min(lod0, maxDist * 0.5f);
 }
 
 int main(int /*argc*/, char** /*argv*/) {
@@ -121,7 +125,7 @@ int main(int /*argc*/, char** /*argv*/) {
             "......OOBBBBBO..",
             "........OOOOO...",
         };
-        constexpr int W = 16, H = 17, S = 8, T = 22;   // Kunstpixel, Unterteilung, Zielbreite (klein wie in WoW)
+        constexpr int W = 16, H = 17, S = 8, T = 44;   // Kunstpixel, Unterteilung, Zielbreite
         auto cell = [&](int x, int y) -> char {
             if (x < 0 || y < 0 || x >= W * S || y >= H * S) return '.';
             const char* r = kHand[y / S];
@@ -432,6 +436,7 @@ int main(int /*argc*/, char** /*argv*/) {
     auto s_scene = bgfx::createUniform("s_scene", bgfx::UniformType::Sampler);
     auto u_post  = bgfx::createUniform("u_post", bgfx::UniformType::Vec4);
     auto u_water = bgfx::createUniform("u_water", bgfx::UniformType::Vec4);   // Kamera unter Wasser
+    auto u_uw    = bgfx::createUniform("u_uw", bgfx::UniformType::Vec4);      // Sicht unter Wasser (Blöcke)
     f32 underwater = 0.f;
     bgfx::VertexLayout postLayout;
     postLayout.begin().add(bgfx::Attrib::Position, 3, bgfx::AttribType::Float)
@@ -782,7 +787,9 @@ int main(int /*argc*/, char** /*argv*/) {
             const float lc[4] = { dayNight.lightColor.r, dayNight.lightColor.g, dayNight.lightColor.b, dayNight.ambient };
             const glm::vec3 cp = camera.position();
             const float cpos[4] = { cp.x, cp.y, cp.z, 0.f };
-            const float fogP[4] = { maxD * 0.55f, maxD * 0.97f, 1.f, 0.f };
+            // Dunst am Rand der Sicht; mit Nebel (Einstellung) früher und dichter
+            const f32 fs = gfx.fog > 0 ? maxD * 0.25f : maxD * 0.55f;
+            const float fogP[4] = { fs, maxD * 0.95f, 1.f, 0.f };
             {   // Wasser: Figur (Schaumringe), Ursprung (Meerestiefe), Qualität, kein Loch
                 const glm::vec3 pp = player.position();
                 const float up[4] = { pp.x, pp.y, pp.z, 0.f };
@@ -800,6 +807,18 @@ int main(int /*argc*/, char** /*argv*/) {
             bgfx::setUniform(u_fogParams, fogP);
             { const glm::vec4 wr = footpaths.rect(); bgfx::setUniform(u_wearRect, &wr[0]); }
             bgfx::setUniform(u_hl, hl);
+            {   // Kamera unter Wasser: wie tief, wo ist der Spiegel? (für trübe Sicht in der Tiefe)
+                const glm::vec3 c = camera.position();
+                const i32 ix = (i32)std::floor(c.x), iz = (i32)std::floor(c.z);
+                i32 iy = (i32)std::floor(c.y + 0.15f);
+                f32 uw[4] = { 0.f, 0.f, 0.f, 0.f };
+                if (voxels.blockAt(ix, iy, iz) == wg::BWater) {
+                    while (iy < (i32)std::floor(c.y) + 400 && voxels.blockAt(ix, iy + 1, iz) == wg::BWater) ++iy;
+                    const f32 surf = (f32)(iy + 1) - 0.12f;
+                    uw[0] = 1.f; uw[1] = std::max(surf - c.y, 0.f); uw[2] = surf;
+                }
+                bgfx::setUniform(u_uw, uw);
+            }
             {   // Schattenwerte direkt vor den Blöcken (gelten sicher für alle folgenden Zeichnungen)
                 const glm::vec3 pp = player.position();
                 const float spar[4] = { shadowAmount, 1.f / kShadowSize, pp.x, pp.z };
@@ -1033,6 +1052,7 @@ int main(int /*argc*/, char** /*argv*/) {
     bgfx::destroy(skyVb);
     bgfx::destroy(postVb);
     bgfx::destroy(u_water);
+    bgfx::destroy(u_uw);
     if (bgfx::isValid(shadowFb)) bgfx::destroy(shadowFb);
     if (bgfx::isValid(sceneFb)) bgfx::destroy(sceneFb);
     for (auto& fb : blurFb) if (bgfx::isValid(fb)) bgfx::destroy(fb);
