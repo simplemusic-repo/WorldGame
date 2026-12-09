@@ -763,24 +763,33 @@ TreeField::Chunk TreeField::build(i32 cx, i32 cz, bool far, bool leafy, WorldDat
                         // Krone wie im Vorbild, gewachsen statt aus Ballen gebaut: der Stamm teilt sich
                         // in 4–6 Äste, die sich in Zweige verzweigen; die Blätter wachsen in kleinen
                         // Büscheln an den Zweigspitzen und entlang der Zweige. Fern: einfache Ballen.
-                        const int nl = (thin || birch ? 4 : 5) + (int)(rng.f() * 1.99f);
+                        // jeder Baum anders: Zahl, Richtung, Länge und Ansatzhöhe der Äste zufällig,
+                        // die Krone neigt sich etwas zur Seite (zum Licht), mal ein kurzer Ast
+                        const int nl = (thin || birch ? 3 : 4) + (int)(rng.f() * 3.99f);
                         const f32 a0 = rng.f() * 6.2831f;
+                        const f32 la = rng.f() * 6.2831f, lean2 = 0.3f * rng.f();   // Kronenneigung
+                        const glm::vec3 lightDir(std::cos(la), 0.f, std::sin(la));
                         std::vector<glm::vec3> tips;
                         for (int k = 0; k < nl; ++k) {
-                            const f32 a = a0 + 6.2831f * (f32)k / (f32)nl + (rng.f() - 0.5f) * 0.8f;
-                            const f32 rise = (birch ? 1.1f : thin ? 0.85f : 0.62f) + 0.3f * rng.f();
-                            const glm::vec3 dir = glm::normalize(glm::vec3(std::cos(a), rise, std::sin(a)));
-                            const f32 len = cr * (0.95f + 0.3f * rng.f());
+                            const f32 a = a0 + 6.2831f * (f32)k / (f32)nl + (rng.f() - 0.5f) * 1.7f;   // unregelmäßig
+                            f32 rise = (birch ? 1.1f : thin ? 0.85f : 0.62f) * (0.6f + 0.8f * rng.f());
+                            if (k == 0) rise = 2.6f + 1.5f * rng.f();   // ein Ast wächst mittig nach oben und trägt die Kronenmitte
+                            const glm::vec3 dir = glm::normalize(glm::vec3(std::cos(a), rise, std::sin(a)) + lightDir * lean2);
+                            const bool stub = rng.f() < 0.15f;   // mal ein kurzer Ast
+                            const f32 len = cr * (stub ? 0.5f : 0.7f + 0.7f * rng.f());
+                            // Ansatz mal tiefer am Stamm, mal ganz oben
+                            const glm::vec3 base = glm::vec3(x, y, z) + (top - glm::vec3(x, y, z)) * (0.75f + 0.25f * rng.f())
+                                                 - glm::vec3(0.f, cr * 0.15f, 0.f);
                             if (far) {   // fern: wenige große Blätter am Astende (billig, aber nicht eckig)
-                                const f32 rs = cr * (0.6f + 0.15f * rng.f());
+                                const f32 rs = cr * (0.6f + 0.15f * rng.f()) * (stub ? 0.6f : 1.f);
                                 t_leafCap = 10; t_leafSize = 2.4f;
-                                blob(m, top + dir * len + glm::vec3(0.f, rs * 0.25f, 0.f), glm::vec3(rs, rs * 0.85f, rs),
+                                blob(m, base + dir * len + glm::vec3(0.f, rs * 0.25f, 0.f), glm::vec3(rs, rs * 0.85f, rs),
                                      leaf * (0.88f + 0.22f * rng.f()), rng, true, PLeaf, 0.75f);
                                 t_leafCap = 0; t_leafSize = 1.f;
                                 continue;
                             }
                             // Ast mit Zweigen (nah zwei Verzweigungsebenen, mittel eine)
-                            limb(m, top - glm::vec3(0.f, cr * 0.15f, 0.f), dir, len * 0.62f, tr * 0.5f, t_leafy ? 2 : 1,
+                            limb(m, base, dir, len * 0.62f, tr * (0.4f + 0.2f * rng.f()), 2,
                                  barkC, birch ? PBirch : PTrunk, rng, 0.1f, &tips, false);
                         }
                         if (far) {
@@ -788,18 +797,17 @@ TreeField::Chunk TreeField::build(i32 cx, i32 cz, bool far, bool leafy, WorldDat
                             blob(m, top + glm::vec3(0.f, cr * 1.0f, 0.f), glm::vec3(cr * 0.7f), leaf, rng, true, PLeaf, 0.7f);
                         }
                         // Blattbüschel an Zweigspitzen und entlang der Zweige (Anzahl je Büschel begrenzt)
-                        t_leafCap = t_leafy ? 56 : 22;
-                        t_leafSize = t_leafy ? 1.4f : 1.3f;
+                        // Belaubung je Baum etwas anders (mal dichter, mal lockerer)
+                        const f32 dens = 0.8f + 0.45f * rng.f();
+                        t_leafCap = (int)((t_leafy ? 56.f : 16.f) * dens);
+                        t_leafSize = t_leafy ? 1.4f : 1.5f;
                         for (const glm::vec3& tp : tips) {
-                            const f32 rs = cr * (t_leafy ? 0.25f : 0.38f) * (0.85f + 0.3f * rng.f());
+                            const f32 rs = cr * (t_leafy ? 0.25f : 0.30f) * (0.85f + 0.3f * rng.f());
                             blob(m, tp + glm::vec3(0.f, rs * 0.25f, 0.f), glm::vec3(rs, rs * 0.8f, rs),
                                  leaf * (0.86f + 0.24f * rng.f()), rng, true, PLeaf, 0.75f);
                         }
                         // oben zur Mitte hin geschlossen (sonst wirkt die Krone kahl)
-                        if (!far) {
-                            const f32 rc = cr * 0.55f;
-                            blob(m, top + glm::vec3(0.f, cr * 0.9f, 0.f), glm::vec3(rc, rc * 0.75f, rc), leaf * 0.95f, rng, true, PLeaf, 0.7f);
-                        }
+                        // Kronenmitte trägt der mittlere Ast (kein schwebendes Büschel)
                         t_leafCap = 0; t_leafSize = 1.f;
                     }
                     ch.trunks.push_back({ x, z, tr + 0.1f });
@@ -852,7 +860,8 @@ void TreeField::updateLevel(std::unordered_map<i64, Chunk>& map, f32 chunk, i32 
     const i32 fcx = (i32)std::floor(focus.x / chunk), fcz = (i32)std::floor(focus.z / chunk);
     for (auto it = map.begin(); it != map.end();) {
         const i32 cx = (i32)(it->first >> 32), cz = (i32)(u32)(it->first & 0xFFFFFFFF);
-        if (std::abs(cx - fcx) > radius + 1 || std::abs(cz - fcz) > radius + 1) { destroy(it->second); it = map.erase(it); }
+        // fertige Stücke etwas länger behalten: beim Hin- und Herlaufen nichts neu rechnen
+        if (std::abs(cx - fcx) > radius + 2 || std::abs(cz - fcz) > radius + 2) { destroy(it->second); it = map.erase(it); }
         else ++it;
     }
     const u64 t0 = SDL_GetPerformanceCounter();
