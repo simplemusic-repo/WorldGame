@@ -8,7 +8,8 @@ SAMPLER2D(s_rockTex, 1);
 
 vec3 wg_rockSample(vec2 uv)
 {
-    return texture2DBias(s_rockTex, uv, 2.0).rgb;
+    // Steinkachel aus dem Tileset (bläulich) → auf neutrales Grau geeicht
+    return texture2DBias(s_rockTex, uv, 1.2).rgb * vec3(0.84, 0.75, 0.66);
 }
 
 // p = Weltposition, n = Normale, scale = Wiederholungen pro Meter,
@@ -131,8 +132,9 @@ vec3 wg_top2(vec2 xz, float scale, float which)
     vec2 o2 = vec2(xz.x * 0.8 + xz.y * 0.6, -xz.x * 0.6 + xz.y * 0.8) * scale * 0.67 + vec2(0.29, 0.53);
     float m = smoothstep(0.35, 0.65, wg_noise(xz * 0.017 + vec2(which * 9.0, 3.0)));
     vec3 a, b;
-    if (which > 0.5) { a = texture2DBias(s_gravelTex, o1, 1.8).rgb; b = texture2DBias(s_gravelTex, o2, 1.8).rgb; }
-    else             { a = texture2DBias(s_slabTex,   o1, 1.8).rgb; b = texture2DBias(s_slabTex,   o2, 1.8).rgb; }
+    // Kacheln aus dem Tileset, auf Steingrau geeicht (Moos/Gras-Fugen bleiben leicht sichtbar)
+    if (which > 0.5) { a = texture2DBias(s_gravelTex, o1, 1.0).rgb; b = texture2DBias(s_gravelTex, o2, 1.0).rgb; a *= vec3(0.73, 0.68, 0.98); b *= vec3(0.73, 0.68, 0.98); }
+    else             { a = texture2DBias(s_slabTex,   o1, 1.0).rgb; b = texture2DBias(s_slabTex,   o2, 1.0).rgb; a *= vec3(0.80, 0.78, 0.90); b *= vec3(0.80, 0.78, 0.90); }
     vec3 c = mix(a, b, m);
     float l = dot(c, vec3(0.299, 0.587, 0.114));
     return mix(c, vec3_splat(l), 0.15);

@@ -34,7 +34,8 @@ vec3 wg_forestTex(vec2 q, float bias)
     vec2 a = q * 0.24;
     vec2 b = vec2(q.x * 0.81 - q.y * 0.59, q.x * 0.59 + q.y * 0.81) * 0.19 + vec2(0.37, 0.71);
     float m = smoothstep(0.3, 0.7, wg_noise(q * 0.09 + vec2(4.0, 2.0)));
-    return mix(texture2DBias(s_forestTex, a, bias).rgb, texture2DBias(s_forestTex, b, bias).rgb, m);
+    // Kachel aus dem Tileset (Gras mit Erdflecken), auf die Waldboden-Grundfarbe geeicht
+    return mix(texture2DBias(s_forestTex, a, bias).rgb, texture2DBias(s_forestTex, b, bias).rgb, m) * vec3(0.395, 0.298, 0.474);
 }
 
 float snowLine(float alat)
@@ -110,7 +111,7 @@ void main()
             vec3  cp  = texture2DBias(s_crackTex, rq * 0.12, 0.8).rgb / vec3(0.939, 0.727, 0.470);
             float crk = smoothstep(0.55, 0.75, wg_noise(q * 0.008 + vec2(7.0, 3.0)) * 0.8 + wg_noise(q * 0.05) * 0.2);
             vec3  dp  = mix(sp, cp, max(crk * sandE * 0.3, dryE * (0.3 + 0.6 * crk)));
-            dp  = mix(dp, vec3_splat(dot(dp, vec3(0.333))), 0.25);   // Sand nicht zitronengelb
+            dp  = mix(dp, vec3_splat(dot(dp, vec3(0.333))), 0.45);   // Sand nicht zitronengelb
             pat = mix(pat, dp, clamp(sandE + dryE * 0.8, 0.0, 1.0));
         }
         vec3  tinted = pat * v_color0.rgb;
@@ -392,6 +393,7 @@ void main()
     float soft  = smoothstep(-0.35, 0.75, ndl);
     // Seegrund: nur weiches Licht (harte Stufen würden durchs Wasser als Linien wirken)
     float lf    = clamp((water ? soft : mix(toon, soft, 0.35)) + ndlB * 0.6, 0.0, 1.0) * sh;
+    lf = max(lf, snowA * 0.5);   // Schnee im Schatten bleibt hell (zartes Blau, nie grau)
     vec3  lit   = wg_shade(col, lf, n.y, u_lightColor);
     // Glanz nach Rauheit: nasser Fels und Schnee glänzen, Erde/Gras bleiben stumpf
     {

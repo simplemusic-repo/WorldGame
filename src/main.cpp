@@ -19,6 +19,7 @@
 #include "ui/WorldMap.h"
 #include "ui/GameMenu.h"
 #include "vegetation/Grass.h"
+#include "vegetation/Plants.h"
 #include "vegetation/Rocks.h"
 #include "sky/Clouds.h"
 #include "sky/DayNight.h"
@@ -176,6 +177,8 @@ int main(int /*argc*/, char** /*argv*/) {
     wg::DetailPatch detail;       // feiner Boden um die Figur
     wg::GrassField  grass;        // wogendes Gras um die Figur
     grass.setQuality(gfx.grassDensity(), gfx.grassRadius());
+    wg::PlantField  plants;       // gemalte Blumen und Kräuter (Tileset)
+    plants.density = std::min(1.f, gfx.grassDensity() * 1.5f);
     wg::UiRenderer  ui;
     wg::WorldMap    worldMap;     // Minikarte + Weltkarte (M)
     wg::RockField   rocks;        // Steine und Felsbrocken
@@ -187,6 +190,7 @@ int main(int /*argc*/, char** /*argv*/) {
     ui.init();
     clouds.init();
     bgfx::ProgramHandle grassProgram = wg::createGrassProgram();
+    bgfx::ProgramHandle plantProgram = wg::createPlantProgram();
     bgfx::ProgramHandle waterProgram = wg::createWaterProgram();
     bgfx::ProgramHandle rockProgram  = wg::createRockProgram();
     bgfx::ProgramHandle treeProgram  = wg::createTreeProgram();
@@ -313,6 +317,8 @@ int main(int /*argc*/, char** /*argv*/) {
     auto s_snowTex = bgfx::createUniform("s_snowTex", bgfx::UniformType::Sampler);
     bgfx::TextureHandle snowTex = wg::loadTextureMipmapped(assets + "/textures/snow.jpg");
     wg::setSnowTexture(s_snowTex, snowTex);
+    auto s_plantTex = bgfx::createUniform("s_plantTex", bgfx::UniformType::Sampler);
+    bgfx::TextureHandle plantTex = wg::loadTextureMipmapped(assets + "/textures/plants.png", BGFX_SAMPLER_U_CLAMP | BGFX_SAMPLER_V_CLAMP);
     auto s_sandTex  = bgfx::createUniform("s_sandTex",  bgfx::UniformType::Sampler);
     auto s_crackTex = bgfx::createUniform("s_crackTex", bgfx::UniformType::Sampler);
     wg::setDesertTextures(s_sandTex, wg::loadTextureMipmapped(assets + "/textures/sand.jpg"),
@@ -341,6 +347,7 @@ int main(int /*argc*/, char** /*argv*/) {
         tiles.init(tileCfg, &world, origin);
         detail.release();
         grass.release();
+        plants.release();
         rocks.release();
         trees.release();
         worldMap.resetMinimap();
@@ -409,6 +416,8 @@ int main(int /*argc*/, char** /*argv*/) {
                 renderer.setResetFlags(gfx.resetFlags());
                 if (gfx.shadowMapSize() != (shadowsOk ? kShadowSize : 0)) makeShadowMap(gfx.shadowMapSize());
                 grass.setQuality(gfx.grassDensity(), gfx.grassRadius());
+                plants.density = std::min(1.f, gfx.grassDensity() * 1.5f);
+                plants.release();
                 gfx.save();
                 break;
             case wg::GameMenu::Action::ToggleDisplayMode:
@@ -533,6 +542,7 @@ int main(int /*argc*/, char** /*argv*/) {
             if (control) worldMap.handleMinimapInput(window, sw, sh);
             detail.update(player.position(), world, origin);
             grass.update(player.position(), world, origin);
+            plants.update(player.position(), world, origin);
             rocks.update(player.position(), world, origin);
             trees.update(player.position(), world, origin);
             if (control) player.update(window, dt, world, origin);
@@ -723,6 +733,7 @@ int main(int /*argc*/, char** /*argv*/) {
                 bgfx::setUniform(u_grassFade, gf);
                 bgfx::setUniform(u_rockFade, rf);
                 if (bgfx::isValid(grassProgram)) grass.draw(VIEW_NEAR, grassProgram);
+                if (bgfx::isValid(plantProgram) && bgfx::isValid(plantTex)) plants.draw(VIEW_NEAR, plantProgram, s_plantTex, plantTex);
                 if (bgfx::isValid(rockProgram))  rocks.draw(VIEW_NEAR, rockProgram);
                 if (bgfx::isValid(treeProgram)) {   // Bäume: nah fein, fern schlicht (gegenläufig überblendet)
                     const f32 farEnd = wg::TreeField::kFarRadius * wg::TreeField::kFarChunk - 40.f;
@@ -835,6 +846,10 @@ int main(int /*argc*/, char** /*argv*/) {
     menu.shutdown();
     ui.shutdown();
     if (bgfx::isValid(grassProgram)) bgfx::destroy(grassProgram);
+    plants.release();
+    if (bgfx::isValid(plantProgram)) bgfx::destroy(plantProgram);
+    if (bgfx::isValid(plantTex)) bgfx::destroy(plantTex);
+    bgfx::destroy(s_plantTex);
     trees.release();
     for (auto p : { waterProgram, rockProgram, cloudProgram, treeProgram, shadowTreeProgram })
         if (bgfx::isValid(p)) bgfx::destroy(p);

@@ -49,7 +49,7 @@ const glm::vec3 kClimateColor[(int)Climate::Count] = {
     { 86, 146,  62},   // Gemäßigt
     {156, 168,  84},   // Mediterran
     {176, 184, 102},   // Steppe
-    {230, 200, 140},   // Wüste
+    {224, 198, 150},   // Wüste
     {196, 176,  92},   // Savanne
     { 34, 112,  50},   // Regenwald
 };
@@ -90,7 +90,7 @@ const glm::vec3 kVegColor[(int)Vegetation::Count] = {
     {136, 188,  74},   // Grasland / Steppe
     {196, 176,  92},   // Savanne
     {176, 160,  96},   // Trockenbusch
-    {230, 200, 140},   // Wüste
+    {224, 198, 150},   // Wüste
     { 40, 128,  56},   // tropischer Regenwald
     {120, 150,  64},   // tropischer Trockenwald
     {118, 174,  70},   // lichter Wald

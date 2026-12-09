@@ -53,6 +53,7 @@ bgfx::ProgramHandle createTextProgram();
 bgfx::ProgramHandle createSkyProgram();         // Himmel, Sonne, Mond, Sterne
 bgfx::ProgramHandle createShadowSkinProgram();  // Schattenkarte: Figur
 bgfx::ProgramHandle createTreeProgram();        // Bäume, Sträucher, Tafelberge
+bgfx::ProgramHandle createPlantProgram();   // gemalte Blumen/Kräuter (Tileset)
 bgfx::ProgramHandle createShadowTreeProgram();  // Schattenkarte: Bäume
 bgfx::ProgramHandle createShadowRockProgram();  // Schattenkarte: Steine    // Schrift (Abstandsfeld)    // Figur mit Skelett und Textur
 
