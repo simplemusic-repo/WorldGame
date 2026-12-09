@@ -117,7 +117,9 @@ void main()
         float sh = 1.0 - smoothstep(0.0, 0.5, L);
         float hi = smoothstep(0.45, 1.0, L);
         col *= mix(vec3_splat(1.0), vec3(0.86, 0.99, 1.10), sh * 0.55);
-        col *= mix(vec3_splat(1.0), vec3(1.07, 1.01, 0.88), hi * 0.6);
+        // warmes Licht – aber Weiß (Schnee, Wolken) bleibt weiß
+        float satH = max(col.r, max(col.g, col.b)) - min(col.r, min(col.g, col.b));
+        col *= mix(vec3_splat(1.0), vec3(1.07, 1.01, 0.88), hi * 0.6 * smoothstep(0.04, 0.2, satH));
         // satter (gedeckte Farben mehr als schon satte)
         float sat = max(col.r, max(col.g, col.b)) - min(col.r, min(col.g, col.b));
         col = mix(vec3_splat(lumaOf(col)), col, 0.92 + 0.12 * (1.0 - sat) - 0.12 * sat);

@@ -178,7 +178,7 @@ GrassField::Chunk GrassField::build(i32 cx, i32 cz, i32 lod, WorldData& world, c
         o.toLatLon({ x, 0.f, z }, la, lo);
         const GrassStyle st = styleAt(world, la, lo);
         // im Wald unter den Bäumen wächst kaum Gras (nur vereinzelte Büschel)
-        if (rng.f() < forestFloorAt(world, la, lo, x, z) * 0.88f * (1.f - forestGrassAt(x, z))) continue;
+        if (rng.f() < forestFloorAt(world, la, lo, x, z) * 0.72f * (1.f - forestGrassAt(x, z))) continue;   // Unterwuchs in Büscheln
         if (rng.f() < pathAt(x, z) * 1.3f) continue;   // auf Trampelpfaden kaum Gras
         if (pondAt(world, o, x, z)) continue;           // nicht im Tümpel
         const f32 y = heightAt(x, z);

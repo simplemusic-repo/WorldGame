@@ -371,13 +371,14 @@ void main()
         // leicht körnig, ganz selten ein Glitzern – alles dezent
         float sd   = wg_fbm(q * 0.045 + vec2(5.0, 1.0)) * 0.55 + wg_fbm(q * 0.16 + vec2(2.0, 9.0)) * 0.35
                    + wg_noise(q * 1.7) * 0.10;
-        vec3  snowC = mix(vec3(0.70, 0.76, 0.87), vec3(0.86, 0.89, 0.93), smoothstep(0.30, 0.70, sd));
+        vec3  snowC = mix(vec3(0.80, 0.85, 0.93), vec3(0.93, 0.95, 0.97), smoothstep(0.30, 0.70, sd));   // weiß, Mulden zart blau
         if (tq > 0.5)
         {   // gemalte Schneekachel (zwei gedrehte Lagen), auf die Grundfarbe geeicht
-            vec3 st = mix(texture2DBias(s_snowTex, q * 0.09, 0.8).rgb,
-                          texture2DBias(s_snowTex, vec2(q.x * 0.8 - q.y * 0.6, q.x * 0.6 + q.y * 0.8) * 0.061 + vec2(0.3, 0.7), 0.8).rgb,
+            vec3 st = mix(texture2DBias(s_snowTex, q * 0.09, 2.2).rgb,
+                          texture2DBias(s_snowTex, vec2(q.x * 0.8 - q.y * 0.6, q.x * 0.6 + q.y * 0.8) * 0.061 + vec2(0.3, 0.7), 2.2).rgb,
                           smoothstep(0.35, 0.65, wg_noise(q * 0.01)));
-            snowC *= mix(vec3_splat(1.0), st / vec3(0.857, 0.912, 0.991), 0.8 * midW) * 0.95;
+            // Textur nur als zarte Struktur (keine blauen „Leopardenflecken“)
+            snowC *= mix(vec3_splat(1.0), st / vec3(0.857, 0.912, 0.991), 0.28 * midW) * 0.97;
         }
         snowC *= 0.98 + 0.03 * wg_noise(q * 2.5) * nearW;                      // feines Korn
         col = mix(col, snowC, s);   // nicht überstrahlt
