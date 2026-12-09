@@ -241,7 +241,11 @@ def do_band(con, rel, x0, x1, out):
     cctx = zstd.ZstdCompressor(level=19)
     local = f"{out}/band_{x0}.parquet"
     t0 = time.time()
-    con.execute(f"COPY ({select_sql(rel, x0, -90, x1, 90)} ORDER BY floor(sx), sy) TO '{local}' (FORMAT parquet, ROW_GROUP_SIZE 50000)")
+    # Geometrie als rohe WKB-Bytes ablegen (sonst schreibt DuckDB einen eigenen Geometrietyp)
+    con.execute(f"COPY (SELECT * REPLACE (CAST(g AS BLOB) AS g) FROM ({select_sql(rel, x0, -90, x1, 90)}) ORDER BY floor(sx), sy) "
+                f"TO '{local}' (FORMAT parquet, ROW_GROUP_SIZE 50000)")
+    n_local = con.execute(f"SELECT count(*) FROM read_parquet('{local}')").fetchone()[0]
+    print(f"  {n_local:,} Zeilen zwischengespeichert", flush=True)
     print(f"Streifen {x0}..{x1}: geladen in {time.time() - t0:.0f} s", flush=True)
     parts, total = [], 0
     for lx in range(x0, x1):
@@ -251,7 +255,11 @@ def do_band(con, rel, x0, x1, out):
             if not rows:
                 continue
             b = new_buckets()
-            total += bucket_rows(rows, b)
+            got = bucket_rows(rows, b)
+            if got == 0 and total == 0:
+                st, cl, sc, rf, af, g, sx, sy = rows[0]
+                print(f"  Warnung: {len(rows)} Zeilen, keine erkannt – Beispiel {st} {cl} {type(g)} {bytes(g)[:12]!r}", flush=True)
+            total += got
             parts += compress(b, cctx)
         print(f"  {lx}°: {total:,} Segmente, {time.time() - t0:.0f} s", flush=True)
     os.remove(local)
