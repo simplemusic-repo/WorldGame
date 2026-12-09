@@ -547,6 +547,8 @@ TreeField::Chunk TreeField::build(i32 cx, i32 cz, bool far, bool leafy, WorldDat
                 if (!far && pondAt(world, o, x, z)) continue;               // nicht im Tümpel
                 m.base = { x, y, z };
                 const size_t vStart = m.v.size(), tStart = ch.trunks.size();
+                glm::vec3 fallCol(-1.f);   // Laubbaum: Farbe der Blätter, die am Boden liegen
+                f32 fallR = 0.f;
                 const f32 nearTop = sstep(tree - 500.f, tree, hm);         // zur Baumgrenze: Nadelbäume, kleiner
                 const f32 needle = std::clamp(sp.needle + nearTop, 0.f, 1.f);
                 const f32 age = 0.7f + 0.5f * (gradientNoise(x / 160.0 - 9.0, z / 160.0 + 4.0) * 0.5f + 0.5f);   // Altersklasse des Bestands
@@ -744,6 +746,7 @@ TreeField::Chunk TreeField::build(i32 cx, i32 cz, bool far, bool leafy, WorldDat
                     // breite, schwere Kronen wie im Vorbild (Laubbäume oft breiter als hoch)
                     const f32 cr = (birch ? 2.6f : thin ? 3.7f : 4.4f) * sc * (sp.tropical ? 1.2f : 1.f);
                     const glm::vec3 barkC = birch ? glm::vec3(0.8f, 0.78f, 0.72f) : glm::vec3(0.36f, 0.33f, 0.29f);
+                    if (!dead) { fallCol = leaf; fallR = cr; }
                     if (dead || sparse) {
                         std::vector<glm::vec3> tips;
                         const int nl = 3 + (int)(rng.f() * 2.f);
@@ -820,6 +823,32 @@ TreeField::Chunk TreeField::build(i32 cx, i32 cz, bool far, bool leafy, WorldDat
                     v.x = x + (v.x - x) * kTreeScale; v.y = y + (v.y - y) * kTreeScale; v.z = z + (v.z - z) * kTreeScale;
                 }
                 for (size_t i = tStart; i < ch.trunks.size(); ++i) ch.trunks[i].r *= kTreeScale;
+                // ganz nah: unter Laubbäumen liegen hier und da einzelne Blätter am Boden
+                // (auch auf Pfaden), dichter am Stamm, lockerer zum Kronenrand
+                if (!far && t_leafy && fallCol.x >= 0.f) {
+                    const int nf = 70 + (int)(rng.f() * 50.f);
+                    const f32 R = fallR * kTreeScale * 0.85f;
+                    for (int k = 0; k < nf; ++k) {
+                        const f32 a = rng.f() * 6.2831f, d = R * (0.08f + 0.92f * rng.f() * rng.f());   // dichter am Stamm
+                        const f32 lx = x + std::cos(a) * d, lz = z + std::sin(a) * d;
+                        const f32 ly = detailedHeight(world, o, lx, lz, 1.f, nullptr) + 0.035f;
+                        if (waterY != kNoWater && ly < waterY + 0.05f) continue;
+                        // Farbe: wie die Krone, teils schon gelb/braun (länger gefallen)
+                        const f32 age2 = rng.f();
+                        const glm::vec3 lc = glm::mix(fallCol, glm::mix(glm::vec3(0.78f, 0.62f, 0.22f), glm::vec3(0.50f, 0.36f, 0.20f), rng.f()),
+                                                      age2 * age2 * 0.85f) * (0.85f + 0.25f * rng.f());
+                        const f32 len = 0.24f + 0.16f * rng.f(), wid = len * (0.5f + 0.15f * rng.f()), rot = rng.f() * 6.2831f;
+                        const glm::vec3 ax(std::cos(rot), 0.f, std::sin(rot)), sd(-ax.z, 0.f, ax.x);
+                        const glm::vec3 c(lx, ly, lz), tilt(0.f, (rng.f() - 0.5f) * 0.05f, 0.f);
+                        const u32 pc = packC(lc, PLeaf, 0.f), b0 = (u32)m.v.size();
+                        m.base = c;
+                        m.vert(c - ax * len, { 0, 1, 0 }, pc);
+                        m.vert(c + sd * wid + tilt, { 0, 1, 0 }, pc);
+                        m.vert(c + ax * len * 1.1f, { 0, 1, 0 }, pc);
+                        m.vert(c - sd * wid - tilt, { 0, 1, 0 }, pc);
+                        m.idx.insert(m.idx.end(), { b0, b0 + 1, b0 + 2, b0, b0 + 2, b0 + 3 });
+                    }
+                }
             }
         }
 
