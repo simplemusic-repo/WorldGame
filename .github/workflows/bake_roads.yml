@@ -1,0 +1,39 @@
+name: Bake Roads
+
+# Manuell: Straßen, Wege und Gleise aus Overture Maps (© OpenStreetMap-Mitwirkende, ODbL) backen.
+# measure = Größenbericht je Klasse + weltweite Anzahl (für die Hochrechnung)
+on:
+  workflow_dispatch:
+    inputs:
+      regions:
+        description: "Regionen name:xmin,ymin,xmax,ymax (Leerzeichen getrennt)"
+        default: "bodensee:8.8,47.4,9.9,47.95 deutschland:5.8,47.2,15.1,55.1"
+      measure:
+        description: "Größenbericht"
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+jobs:
+  roads:
+    name: Road Baker
+    runs-on: ubuntu-latest
+    timeout-minutes: 240
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Python-Pakete
+        run: pip install duckdb==1.1.3 zstandard
+      - name: Backen
+        run: |
+          ARGS=""
+          for r in ${{ inputs.regions }}; do ARGS="$ARGS --region $r"; done
+          python tools/road_baker/bake_roads.py --out out $ARGS ${{ inputs.measure && '--measure' || '' }}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: roads
+          path: out/
