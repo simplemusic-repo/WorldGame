@@ -14,7 +14,7 @@ namespace wg {
 namespace {
 
 constexpr f32 kPi = 3.14159265358979f;
-constexpr f32 kCell = 36.f;   // Kandidaten-Raster für Bäume (m)
+constexpr f32 kCell = 24.f;   // Kandidaten-Raster für Bäume (m) – Wälder dicht wie echte
 constexpr f32 kTreeScale = 5.f;   // Bäume groß wie in BotW (Figur ~1 m)
 thread_local bool t_leafy = false;   // ganz nahe Stücke: Kronen aus einzelnen Blättern
 
@@ -490,7 +490,9 @@ TreeField::Chunk TreeField::build(i32 cx, i32 cz, bool far, bool leafy, WorldDat
                 const f32 forestN = forestNoise(x, z);
                 const f32 cover = coverAt(sp.cover, x, z); (void)forestN;
                 const f32 grove = sstep(0.62f, 0.85f, forestN) * sp.lone * 6.f;     // Haine
-                f32 p = (cover * 0.95f + sp.lone + grove * 0.3f) * density * (slot ? 0.55f : 1.f);
+                // Einzelbäume stehen in kleinen Gruppen beisammen, nicht gleichmäßig verstreut
+                const f32 clump = sstep(0.55f, 0.75f, gradientNoise(x / 90.0 + 31.0, z / 90.0 - 17.0) * 0.5f + 0.5f);
+                f32 p = (cover * 0.97f + sp.lone * 2.5f * clump + grove * 0.3f * clump) * density * (slot ? 0.75f : 1.f);
                 // Palmen: in Oasen der Wüste (kleine Gruppen) und zwischen Tropenbäumen
                 const f32 oasis = sp.desert ? sstep(0.30f, 0.42f, gradientNoise(x / 650.0 + 5.0, z / 650.0 - 3.0)) : 0.f;
                 p = std::max(p, oasis * 0.9f * density);
@@ -506,11 +508,14 @@ TreeField::Chunk TreeField::build(i32 cx, i32 cz, bool far, bool leafy, WorldDat
                 const f32 sx = groundAt(x + 2.f, z) - groundAt(x - 2.f, z), sz = groundAt(x, z + 2.f) - groundAt(x, z - 2.f);
                 if (std::sqrt(sx * sx + sz * sz) * 0.25f > 0.9f) continue; // nicht an Felswänden
                 if (meadowBareAt(x, z) > 0.5f) continue;                   // nicht auf kahlen Flächen
+                if (!far && pondAt(world, o, x, z)) continue;               // nicht im Tümpel
                 m.base = { x, y, z };
                 const size_t vStart = m.v.size(), tStart = ch.trunks.size();
                 const f32 nearTop = sstep(tree - 500.f, tree, hm);         // zur Baumgrenze: Nadelbäume, kleiner
                 const f32 needle = std::clamp(sp.needle + nearTop, 0.f, 1.f);
-                const f32 sc = (0.75f + 0.5f * rng.f()) * (1.f - 0.4f * nearTop);
+                const f32 age = 0.7f + 0.5f * (gradientNoise(x / 160.0 - 9.0, z / 160.0 + 4.0) * 0.5f + 0.5f);   // Altersklasse des Bestands
+                const f32 r0 = rng.f();
+                const f32 sc = age * (0.62f + 0.6f * r0 * r0 + 0.15f * rng.f()) * (1.f - 0.4f * nearTop);
                 const glm::vec3 tint(0.9f + 0.2f * rng.f(), 0.9f + 0.2f * rng.f(), 0.9f + 0.15f * rng.f());
                 if (isBush) {
                     // Strauch: mal grün, mal bunt (rosa, blauviolett) wie in BotW
@@ -634,9 +639,11 @@ TreeField::Chunk TreeField::build(i32 cx, i32 cz, bool far, bool leafy, WorldDat
                     ch.trunks.push_back({ x, z, 0.25f * sc });
                 } else {
                     // Laubbaum: dick (rund), dünn (hoch), Birke
-                    const f32 kind = rng.f();
-                    const bool birch = !sp.tropical && kind < (std::abs(lat) > 45.0 ? 0.04f + 0.85f * birchStand(x, z) : 0.04f);
-                    const bool thin = !birch && kind < 0.55f;
+                    // ein Bestand = eine Art und Wuchsform (wie gepflanzt/gewachsen), nur ganz selten ein Fremder
+                    const f32 standK = gradientNoise(x / 220.0 + 55.0, z / 220.0 - 21.0) * 0.5f + 0.5f;
+                    const f32 kind = rng.f() < 0.95f ? standK : rng.f();
+                    const bool birch = !sp.tropical && std::abs(lat) > 45.0 && birchStand(x, z) > 0.5f && rng.f() < 0.95f;
+                    const bool thin = !birch && kind < 0.5f;
                     const f32 H = (birch ? 10.f : thin ? 11.f : 7.f) * sc * (1.f + 0.3f * rng.f()) * (sp.tropical ? 1.3f : 1.f);
                     const f32 tr = (birch ? 0.16f : thin ? 0.2f : 0.42f) * sc + 0.06f;
                     const glm::vec3 lean((rng.f() - 0.5f) * 0.8f, 0.f, (rng.f() - 0.5f) * 0.8f);
@@ -647,11 +654,13 @@ TreeField::Chunk TreeField::build(i32 cx, i32 cz, bool far, bool leafy, WorldDat
                     glm::vec3 leaf = sp.tropical ? glm::vec3(0.16f, 0.38f, 0.16f) : birch ? glm::vec3(0.46f, 0.62f, 0.24f)
                                                                                          : glm::vec3(0.30f, 0.52f, 0.20f);
                     // wie in Genshin: hier und da ein gelber oder orangeroter Baum zwischen den grünen
+                    // Laubfarbe je Bestand (ganze Haine gelb/orange), selten ein einzelner bunter Baum
                     if (!sp.tropical) {
-                        const f32 au = rng.f();
-                        if (au < 0.07f) leaf = glm::vec3(0.86f, 0.64f, 0.16f);
-                        else if (au < 0.11f) leaf = glm::vec3(0.88f, 0.46f, 0.14f);
-                        else if (au < 0.20f) leaf = glm::vec3(0.56f, 0.72f, 0.22f);   // hellgrün-gelblich
+                        const f32 au = gradientNoise(x / 300.0 - 71.0, z / 300.0 + 13.0) * 0.5f + 0.5f;
+                        const f32 one = rng.f();
+                        if (au > 0.82f || one < 0.015f) leaf = glm::vec3(0.86f, 0.64f, 0.16f);
+                        else if (au < 0.12f) leaf = glm::vec3(0.88f, 0.46f, 0.14f);
+                        else if (au > 0.70f) leaf = glm::vec3(0.56f, 0.72f, 0.22f);   // hellgrün-gelblich
                     }
                     leaf *= tint;
                     // Äste (nur nah)
@@ -673,8 +682,8 @@ TreeField::Chunk TreeField::build(i32 cx, i32 cz, bool far, bool leafy, WorldDat
                     // Belaubung wechselt: meist voll, manche licht (Äste sichtbar, Blattbüschel
                     // an den Zweigenden), einzelne ganz kahl und knorrig (abgestorben)
                     const f32 fk = rng.f();
-                    const bool dead = !sp.tropical && fk < 0.07f;
-                    const bool sparse = !dead && fk < 0.36f;
+                    const bool dead = !sp.tropical && fk < 0.03f;
+                    const bool sparse = !dead && fk < 0.12f;
                     const f32 cr = (thin || birch ? 2.2f : 3.6f) * sc * (sp.tropical ? 1.2f : 1.f);
                     const glm::vec3 barkC = birch ? glm::vec3(0.8f, 0.78f, 0.72f) : glm::vec3(0.36f, 0.33f, 0.29f);
                     if (dead || sparse) {

@@ -51,6 +51,10 @@ if sys.argv[1] == 'vorschau':
     print(len(sets[0]), len(sets[1]), len(sets[2]))
 else:
     pick = [int(v) for v in sys.argv[6].split(',')]
+    # Felder 62/63: Seerosenblätter und Seerose (liegen flach auf Tümpeln)
+    lily = comps(wald, 900, 1000, 420)
+    allc += [lily[0], lily[1]]
+    pick = pick[:62] + [len(allc) - 2, len(allc) - 1]
     C = 128; atlas = Image.new('RGBA', (8 * C, 8 * C), (0, 0, 0, 0))
     for k, idx in enumerate(pick[:64]):
         c = allc[idx]

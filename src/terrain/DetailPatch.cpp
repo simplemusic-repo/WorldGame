@@ -224,7 +224,79 @@ f32 smoothHeightAt(WorldData& world, f64 lat, f64 lon) {
     return catmull(rows[0], rows[1], rows[2], rows[3], v) + mesaAt(world, lat, lon);
 }
 
+static f32 detailedHeightBase(WorldData& world, const WorldOrigin& o, f32 x, f32 z, f32 weight, bool* waterOut);
+
+// ── Kleine Tümpel (selten): flache Mulde mit Wasser und Seerosen ──
+namespace {
+constexpr f32 kPondCell = 180.f;
+u32 pondHash(i32 gx, i32 gz, u32 salt) {
+    u32 h = (u32)gx * 0x8da6b343u ^ (u32)gz * 0xd8163841u ^ salt;
+    h ^= h >> 13; h *= 0x5bd1e995u; h ^= h >> 15;
+    return h;
+}
+f32 pondU(u32 h) { return (f32)(h & 0xFFFFFF) / (f32)0x1000000; }
+}
+
+Pond pondInCell(WorldData& world, const WorldOrigin& o, i32 gx, i32 gz) {
+    Pond p;
+    if (pondU(pondHash(gx, gz, 0x71u)) > 0.09f) return p;   // nur in jeder ~11. Zelle
+    // Ergebnis merken (Höhenabfragen sind teuer); Ursprung gehört zum Schlüssel
+    thread_local std::unordered_map<i64, Pond> cache;
+    thread_local f64 cLat = 1e9, cLon = 1e9;
+    if (cLat != o.lat0 || cLon != o.lon0 || cache.size() > 8192) { cache.clear(); cLat = o.lat0; cLon = o.lon0; }
+    const i64 key = ((i64)gx << 32) ^ (u32)gz;
+    if (auto it = cache.find(key); it != cache.end()) return it->second;
+    p.cx = (gx + 0.2f + 0.6f * pondU(pondHash(gx, gz, 0x13u))) * kPondCell;
+    p.cz = (gz + 0.2f + 0.6f * pondU(pondHash(gx, gz, 0x29u))) * kPondCell;
+    p.R  = 4.5f + 6.f * pondU(pondHash(gx, gz, 0x47u));
+    p.ph = pondU(pondHash(gx, gz, 0x5au)) * 6.2831f;
+    f64 lat, lon;
+    o.toLatLon({ p.cx, 0.f, p.cz }, lat, lon);
+    const Vegetation v = vegetationAt(world, lat, lon);
+    bool ok = v != Vegetation::Desert && v != Vegetation::Ice && v != Vegetation::Water && v != Vegetation::DryScrub
+           && waterLevelAt(world, lat, lon) == kNoWater;
+    f32 lo = 1e30f, hi = -1e30f;
+    if (ok)
+        for (int k = 0; k < 8; ++k) {
+            const f32 a = k * 0.785f;
+            const f32 h = detailedHeightBase(world, o, p.cx + std::cos(a) * p.R * 1.2f, p.cz + std::sin(a) * p.R * 1.2f, 1.f, nullptr);
+            lo = std::min(lo, h); hi = std::max(hi, h);
+        }
+    ok = ok && hi - lo < 0.9f && WorldData::realHeight(lo / o.heightScale) < 2200.f;   // nur auf ebenem Boden
+    p.ok = ok;
+    p.waterY = lo - 0.18f;
+    cache[key] = p;
+    return p;
+}
+
+// 0 = außerhalb … 1 = Mitte (unregelmäßiger Rand)
+f32 pondShape(const Pond& p, f32 x, f32 z) {
+    const f32 dx = x - p.cx, dz = z - p.cz;
+    const f32 a = std::atan2(dz, dx);
+    const f32 R = p.R * (1.f + 0.22f * std::sin(3.f * a + p.ph) + 0.12f * std::sin(5.f * a - p.ph * 1.7f));
+    const f32 r = std::sqrt(dx * dx + dz * dz) / R;
+    return std::clamp(1.f - r * r, 0.f, 1.f);
+}
+
+bool pondAt(WorldData& world, const WorldOrigin& o, f32 x, f32 z, Pond* out) {
+    const Pond p = pondInCell(world, o, (i32)std::floor(x / kPondCell), (i32)std::floor(z / kPondCell));
+    if (!p.ok) return false;
+    if (std::abs(x - p.cx) > p.R * 1.6f || std::abs(z - p.cz) > p.R * 1.6f) return false;
+    if (out) *out = p;
+    return pondShape(p, x, z) > 0.f;
+}
+
 f32 detailedHeight(WorldData& world, const WorldOrigin& o, f32 x, f32 z, f32 weight, bool* waterOut) {
+    const f32 h = detailedHeightBase(world, o, x, z, weight, waterOut);
+    Pond p;
+    if (weight > 0.5f && pondAt(world, o, x, z, &p)) {
+        const f32 d = pondShape(p, x, z);
+        return h - 1.7f * std::pow(d, 0.7f);   // Mulde: Rand wird zum Ufer
+    }
+    return h;
+}
+
+static f32 detailedHeightBase(WorldData& world, const WorldOrigin& o, f32 x, f32 z, f32 weight, bool* waterOut) {
     f64 lat, lon;
     o.toLatLon({ x, 0.f, z }, lat, lon);
     if (waterOut) {
@@ -415,6 +487,12 @@ DetailPatch::Built DetailPatch::compute(glm::vec2 c, WorldData& world, const Wor
             }
     }
     Built r;
+    // Tümpel: Ufer/Grund wie am See färben (nasser Rand, Seegrund)
+    for (size_t k = 0; k < verts.size(); ++k) {
+        Pond pd;
+        if (!pondAt(world, o, verts[k].x, verts[k].z, &pd)) continue;
+        verts[k].abgr = (verts[k].abgr & 0x00FFFFFFu) | shoreAlpha((pd.waterY - h[k]) / o.heightScale);
+    }
     r.c = c; r.verts = std::move(verts); r.water = std::move(wv); r.anyWater = anyWater;
     return r;
 }

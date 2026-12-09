@@ -38,7 +38,7 @@ struct Rng {
 struct RockStyle { f32 small, big; bool sandstone; };
 RockStyle styleFor(Vegetation v) {   // große Brocken nur selten
     switch (v) {
-        case Vegetation::Desert:        return { 0.020f,  0.00007f, true  };
+        case Vegetation::Desert:        return { 0.012f,  0.00060f, true  };   // große runde Brocken wie in BotW
         case Vegetation::DryScrub:      return { 0.010f,  0.00004f, true  };
         case Vegetation::Savanna:       return { 0.003f,  0.00002f, true  };
         case Vegetation::Mediterranean: return { 0.004f,  0.00008f, false };
@@ -173,7 +173,7 @@ RockField::Chunk RockField::build(i32 cx, i32 cz, WorldData& world, const WorldO
     // überall ganz normale graue Steine (BotW: helles, leicht warmes Grau);
     // in trockenen Gegenden (st.sandstone) ohne Moos und etwas heller
     (void)ground;
-    const glm::vec3 rockBase = st.sandstone ? glm::vec3(0.76f, 0.74f, 0.72f) : glm::vec3(0.72f, 0.70f, 0.68f);
+    const glm::vec3 rockBase = st.sandstone ? glm::vec3(0.82f, 0.68f, 0.52f) : glm::vec3(0.72f, 0.70f, 0.68f);   // Sandstein warm
     const f32 moss = st.sandstone ? 0.f : 1.f;   // Moos nur in grünen Gegenden
 
     std::vector<RockVertex> v;
@@ -212,7 +212,8 @@ RockField::Chunk RockField::build(i32 cx, i32 cz, WorldData& world, const WorldO
         const f32 slopeF = sl * sl * (3.f - 2.f * sl);
         const f32 grow = rng.f();
         if (big) size *= 1.f + slopeF * (1.5f + 4.5f * grow * grow);
-        const f32 sink = big ? slopeF * (0.45f + 0.15f * rng.f()) : slopeF * 0.25f;
+        if (big && st.sandstone) size *= 1.4f + 1.2f * rng.f();   // Wüste: mächtige, rund geschliffene Brocken
+        const f32 sink = big ? std::max(slopeF * (0.45f + 0.15f * rng.f()), st.sandstone ? 0.25f + 0.15f * rng.f() : 0.f) : slopeF * 0.25f;   // im Sand halb eingesunken
         const glm::vec3 c = rockBase * (0.85f + 0.3f * rng.f());
         ch.colliders.push_back(addRock(v, idx, rng, { x, y, z }, size, c, moss, grad, sink));
         // Große Brocken haben oft kleine Begleiter

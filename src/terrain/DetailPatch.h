@@ -41,6 +41,13 @@ f32 groundDetailAt(f64 lat, f64 lon);
 f32 groundBumpsAt(WorldData& world, f64 lat, f64 lon, f32 smoothM);
 // Bodenhöhe (Welt-y) mit glattem Untergrund + Unebenheiten; weight 0 = grobes Gelände
 f32 detailedHeight(WorldData& world, const WorldOrigin& o, f32 x, f32 z, f32 weight, bool* water);
+
+// Kleine Tümpel (selten, auf ebenen Wiesen/in Wäldern): Mitte, Radius, Wasserspiegel
+struct Pond { bool ok = false; f32 cx = 0.f, cz = 0.f, R = 0.f, waterY = 0.f, ph = 0.f; };
+Pond pondInCell(WorldData& world, const WorldOrigin& o, i32 gx, i32 gz);
+f32  pondShape(const Pond& p, f32 x, f32 z);          // 0 außen … 1 Mitte
+bool pondAt(WorldData& world, const WorldOrigin& o, f32 x, f32 z, Pond* out = nullptr);
+
 // Bodenfarbe mit natürlichen Farbflecken (RGB 0..255)
 glm::vec3 groundTint(f64 x, f64 z, const glm::vec3& base);
 

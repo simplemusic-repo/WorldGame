@@ -45,4 +45,18 @@ private:
     std::unordered_map<i64, Chunk> m_chunks;
 };
 
+// Wasserflächen der kleinen Tümpel (siehe pondInCell): flache Scheiben mit
+// dem normalen Wasser-Shader, der Rand verschwindet unter dem Ufer
+class PondWater {
+public:
+    ~PondWater();
+    void release();
+    void update(const glm::vec3& focus, WorldData& world, const WorldOrigin& origin);
+    void draw(bgfx::ViewId view, bgfx::ProgramHandle program) const;
+private:
+    struct Mesh { bgfx::VertexBufferHandle vb = BGFX_INVALID_HANDLE; bgfx::IndexBufferHandle ib = BGFX_INVALID_HANDLE; };
+    std::unordered_map<i64, Mesh> m_ponds;   // je Zelle (leer = kein Tümpel)
+    f64 m_lat0 = 1e9, m_lon0 = 1e9;
+};
+
 } // namespace wg

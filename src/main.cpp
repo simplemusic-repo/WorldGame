@@ -178,6 +178,7 @@ int main(int /*argc*/, char** /*argv*/) {
     wg::GrassField  grass;        // wogendes Gras um die Figur
     grass.setQuality(gfx.grassDensity(), gfx.grassRadius());
     wg::PlantField  plants;       // gemalte Blumen und Kräuter (Tileset)
+    wg::PondWater   ponds;        // kleine Tümpel
     plants.density = std::min(1.f, gfx.grassDensity() * 1.5f);
     wg::UiRenderer  ui;
     wg::WorldMap    worldMap;     // Minikarte + Weltkarte (M)
@@ -348,11 +349,16 @@ int main(int /*argc*/, char** /*argv*/) {
         detail.release();
         grass.release();
         plants.release();
+        ponds.release();
         rocks.release();
         trees.release();
         worldMap.resetMinimap();
         detail.update({ 0.f, 0.f, 0.f }, world, origin);   // feinen Boden gleich bauen
-        player.place({ 0.f, standY(0.f, 0.f), 0.f }, player.heading());
+        {   // Test: WG_POS="x,z" setzt die Figur an eine lokale Stelle
+            f32 px = 0.f, pz = 0.f;
+            if (const char* ps = std::getenv("WG_POS")) std::sscanf(ps, "%f,%f", &px, &pz);
+            player.place({ px, standY(px, pz), pz }, player.heading());
+        }
         player.applyCamera(camera, world, origin);
         clouds.update(0.f, camera.position(), player.position().y, true);
         flying = false;
@@ -459,7 +465,11 @@ int main(int /*argc*/, char** /*argv*/) {
         }
         if (worldReady && !playerPlaced) {
             detail.update({ 0.f, 0.f, 0.f }, world, origin);
-            player.place({ 0.f, standY(0.f, 0.f), 0.f }, std::getenv("WG_HEADING") ? (f32)std::atof(std::getenv("WG_HEADING")) : 0.f);
+            {   // Test: WG_POS="x,z" setzt die Figur an eine lokale Stelle
+                f32 px = 0.f, pz = 0.f;
+                if (const char* ps = std::getenv("WG_POS")) std::sscanf(ps, "%f,%f", &px, &pz);
+                player.place({ px, standY(px, pz), pz }, std::getenv("WG_HEADING") ? (f32)std::atof(std::getenv("WG_HEADING")) : 0.f);
+            }
             if (std::getenv("WG_HPROFILE"))
                 for (f32 dx = -600.f; dx <= 600.f; dx += 50.f)
                     SDL_Log("Profil x=%.0f: %.1f", dx, wg::detailedHeight(world, origin, dx, 0.f, 1.f, nullptr));   // Blick nach Süden (+z) zu den Alpen
@@ -557,6 +567,7 @@ int main(int /*argc*/, char** /*argv*/) {
             detail.update(player.position(), world, origin);
             grass.update(player.position(), world, origin);
             plants.update(player.position(), world, origin);
+            ponds.update(player.position(), world, origin);
             rocks.update(player.position(), world, origin);
             trees.update(player.position(), world, origin);
             if (control) player.update(window, dt, world, origin);
@@ -763,6 +774,7 @@ int main(int /*argc*/, char** /*argv*/) {
                 else if (bgfx::isValid(charProgram))
                     gnome.draw(VIEW_NEAR, charProgram, player.worldMatrix(), player.floorY());
                 if (bgfx::isValid(waterProgram)) detail.drawWater(VIEW_NEAR, waterProgram);   // durchsichtig: zuletzt
+                if (bgfx::isValid(waterProgram)) ponds.draw(VIEW_NEAR, waterProgram);
             }
         }
 
@@ -861,6 +873,7 @@ int main(int /*argc*/, char** /*argv*/) {
     ui.shutdown();
     if (bgfx::isValid(grassProgram)) bgfx::destroy(grassProgram);
     plants.release();
+    ponds.release();
     if (bgfx::isValid(plantProgram)) bgfx::destroy(plantProgram);
     if (bgfx::isValid(plantTex)) bgfx::destroy(plantTex);
     bgfx::destroy(s_plantTex);

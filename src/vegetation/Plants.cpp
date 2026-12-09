@@ -87,6 +87,7 @@ PlantField::Chunk PlantField::build(i32 cx, i32 cz, WorldData& world, const Worl
         const f32 grp = gradientNoise(x / 18.0 + 3.0, z / 18.0 - 11.0) + 0.5f * gradientNoise(x / 6.0 - 7.0, z / 6.0 + 2.0);
         if (rng.f() > sstep(-0.05f, 0.55f, grp) * 0.9f + 0.03f) continue;
         if (pathAt(x, z) > 0.3f) continue;   // nicht auf Pfaden
+        if (pondAt(world, o, x, z)) continue; // nicht im Tümpel
         const f32 y = detailedHeight(world, o, x, z, 1.f, nullptr);
         if (waterY != kNoWater && y < waterY + 0.15f) continue;
         const f32 gx = detailedHeight(world, o, x + 0.6f, z, 1.f, nullptr) - y;
@@ -109,7 +110,7 @@ PlantField::Chunk PlantField::build(i32 cx, i32 cz, WorldData& world, const Worl
             cell = 32 + (i32)(std::clamp(sortN + (rng.f() - 0.5f) * 0.5f, 0.f, 0.999f) * 16.f);
             size = 0.7f + 0.6f * rng.f();
         } else {
-            cell = 48 + (i32)(std::clamp(sortN + (rng.f() - 0.5f) * 0.5f, 0.f, 0.999f) * 16.f);
+            cell = 48 + (i32)(std::clamp(sortN + (rng.f() - 0.5f) * 0.5f, 0.f, 0.999f) * 14.f);
             size = 0.55f + 0.45f * rng.f();
         }
         const f32 u0 = (f32)(cell % 8) / 8.f, v0 = (f32)(cell / 8) / 8.f, du = 1.f / 8.f;
@@ -133,6 +134,29 @@ PlantField::Chunk PlantField::build(i32 cx, i32 cz, WorldData& world, const Worl
             idx.insert(idx.end(), { b, b + 1, b + 2, b, b + 2, b + 3 });
         }
     }
+    // Seerosen auf Tümpeln, deren Mitte in diesem Stück liegt (flach auf dem Wasser)
+    for (i32 gz = (i32)std::floor((z0 - 20.f) / 180.f); gz <= (i32)std::floor((z0 + kChunk + 20.f) / 180.f); ++gz)
+        for (i32 gx = (i32)std::floor((x0 - 20.f) / 180.f); gx <= (i32)std::floor((x0 + kChunk + 20.f) / 180.f); ++gx) {
+            const Pond pd = pondInCell(world, o, gx, gz);
+            if (!pd.ok || pd.cx < x0 || pd.cx >= x0 + kChunk || pd.cz < z0 || pd.cz >= z0 + kChunk) continue;
+            Rng pr((u32)(gx * 9973) ^ (u32)(gz * 7919) ^ 0x11ccu);
+            const int n = 4 + (int)(pr.f() * 8.f);
+            for (int k = 0; k < n; ++k) {
+                const f32 a = pr.f() * 6.2831f, r = pd.R * (0.2f + 0.6f * pr.f());
+                const f32 x = pd.cx + std::cos(a) * r, z = pd.cz + std::sin(a) * r;
+                if (pondShape(pd, x, z) < 0.25f) continue;
+                const i32 cell = pr.f() < 0.25f ? 63 : 62;
+                const f32 size = 1.0f + 0.7f * pr.f(), rot = pr.f() * 6.2831f;
+                const f32 u0 = (f32)(cell % 8) / 8.f, v0 = (f32)(cell / 8) / 8.f, du = 1.f / 8.f;
+                const glm::vec3 ax(std::cos(rot) * size * 0.5f, 0.f, std::sin(rot) * size * 0.5f), az(-ax.z, 0.f, ax.x);
+                const u32 b = (u32)v.size();
+                auto put = [&](glm::vec3 off, f32 uu, f32 vv) {
+                    v.push_back({ x, pd.waterY + 0.22f, z, off.x, off.y, off.z, 0xFFFFFFFFu, u0 + uu * du, v0 + vv * du });
+                };
+                put(-ax - az, 0.02f, 0.99f); put(ax - az, 0.98f, 0.99f); put(ax + az, 0.98f, 0.01f); put(-ax + az, 0.02f, 0.01f);
+                idx.insert(idx.end(), { b, b + 1, b + 2, b, b + 2, b + 3, b, b + 2, b + 1, b, b + 3, b + 2 });
+            }
+        }
     if (idx.empty()) return ch;
     ch.mn = glm::vec3(x0, y0 - 60.f, z0); ch.mx = glm::vec3(x0 + kChunk, y0 + 60.f, z0 + kChunk);
     ch.vb = bgfx::createVertexBuffer(bgfx::copy(v.data(), (u32)(v.size() * sizeof(GrassVertex))), GrassVertex::layout);
@@ -173,6 +197,70 @@ void PlantField::draw(bgfx::ViewId view, bgfx::ProgramHandle program, bgfx::Unif
                      | BGFX_STATE_BLEND_ALPHA_TO_COVERAGE);
         bindShadowMap();
         bgfx::setTexture(0, sampler, atlas);
+        bgfx::submit(view, program);
+    }
+}
+
+PondWater::~PondWater() { release(); }
+void PondWater::release() {
+    for (auto& [k, m] : m_ponds) {
+        if (bgfx::isValid(m.vb)) bgfx::destroy(m.vb);
+        if (bgfx::isValid(m.ib)) bgfx::destroy(m.ib);
+    }
+    m_ponds.clear();
+}
+void PondWater::update(const glm::vec3& focus, WorldData& world, const WorldOrigin& o) {
+    if (m_lat0 != o.lat0 || m_lon0 != o.lon0) { release(); m_lat0 = o.lat0; m_lon0 = o.lon0; }
+    const i32 fx = (i32)std::floor(focus.x / 180.f), fz = (i32)std::floor(focus.z / 180.f);
+    for (auto it = m_ponds.begin(); it != m_ponds.end();) {
+        const i32 gx = (i32)(it->first >> 32), gz = (i32)(u32)(it->first & 0xFFFFFFFF);
+        if (std::abs(gx - fx) > 3 || std::abs(gz - fz) > 3) {
+            if (bgfx::isValid(it->second.vb)) bgfx::destroy(it->second.vb);
+            if (bgfx::isValid(it->second.ib)) bgfx::destroy(it->second.ib);
+            it = m_ponds.erase(it);
+        } else ++it;
+    }
+    int built = 0;
+    for (i32 gz = fz - 2; gz <= fz + 2 && built < 2; ++gz)
+        for (i32 gx = fx - 2; gx <= fx + 2 && built < 2; ++gx) {
+            const i64 key = ((i64)gx << 32) ^ (u32)gz;
+            if (m_ponds.count(key)) continue;
+            Mesh& m = m_ponds[key];
+            const Pond pd = pondInCell(world, o, gx, gz);
+            ++built;
+            if (!pd.ok) continue;
+            constexpr int RINGS = 8, SEG = 36;
+            std::vector<WaterVertex> wv;
+            std::vector<u16> idx;
+            for (int r = 0; r <= RINGS; ++r)
+                for (int s = 0; s < SEG; ++s) {
+                    const f32 rad = pd.R * 1.6f * (f32)r / RINGS, a = 6.2831f * s / SEG;
+                    const f32 x = pd.cx + std::cos(a) * rad, z = pd.cz + std::sin(a) * rad;
+                    const f32 g = detailedHeight(world, o, x, z, 1.f, nullptr);
+                    WaterVertex w{};
+                    w.x = x; w.z = z;
+                    const f32 dep = pd.waterY - g;
+                    if (dep > 0.f) { w.y = pd.waterY; w.depth = dep / o.heightScale; }
+                    else           { w.y = std::min(g, pd.waterY) - 0.6f; w.depth = 0.f; }   // unter dem Ufer verstecken
+                    wv.push_back(w);
+                    if (r < RINGS) {
+                        const u16 i0 = (u16)(r * SEG + s), i1 = (u16)(r * SEG + (s + 1) % SEG);
+                        const u16 j0 = (u16)((r + 1) * SEG + s), j1 = (u16)((r + 1) * SEG + (s + 1) % SEG);
+                        idx.insert(idx.end(), { i0, j0, i1, i1, j0, j1 });
+                    }
+                }
+            m.vb = bgfx::createVertexBuffer(bgfx::copy(wv.data(), (u32)(wv.size() * sizeof(WaterVertex))), WaterVertex::layout);
+            m.ib = bgfx::createIndexBuffer(bgfx::copy(idx.data(), (u32)(idx.size() * sizeof(u16))));
+        }
+}
+void PondWater::draw(bgfx::ViewId view, bgfx::ProgramHandle program) const {
+    for (const auto& [k, m] : m_ponds) {
+        if (!bgfx::isValid(m.vb)) continue;
+        bgfx::setVertexBuffer(0, m.vb);
+        bgfx::setIndexBuffer(m.ib);
+        bgfx::setState(BGFX_STATE_WRITE_RGB | BGFX_STATE_WRITE_A | BGFX_STATE_DEPTH_TEST_LESS
+                       | BGFX_STATE_BLEND_ALPHA | BGFX_STATE_MSAA);
+        bindShadowMap();
         bgfx::submit(view, program);
     }
 }
