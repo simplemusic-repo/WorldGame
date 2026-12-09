@@ -535,6 +535,7 @@ void VoxelWorld::start(WorldData* world, const WorldOrigin& origin) {
     m_origin = origin;
     m_stop = false;
     m_lastFocus = glm::vec2(1e30f);
+    m_lastFocusY = 1e30f;
     m_forceDesired = true;
     loadEdits();
     planVillages();
@@ -621,18 +622,24 @@ void VoxelWorld::destroyMesh(Mesh& m) {
 }
 
 // ── Viertelbaum: nah fein, fern grob ───────────────────────
-void VoxelWorld::refine(i32 L, i32 cx, i32 cz, const glm::vec2& f, std::vector<u64>& out) const {
+void VoxelWorld::refine(i32 L, i32 cx, i32 cz, const glm::vec3& f, f32 hMin, f32 hMax, std::vector<u64>& out) const {
     const f32 size = (f32)(C << L);
     const f32 x0 = (f32)cx * size, z0 = (f32)cz * size;
+    // Höhe des Stücks: aus dem fertigen Netz (gröbere Stufe gibt die Schätzung an die feineren weiter)
+    if (auto it = m_chunks.find(key(L, cx, cz)); it != m_chunks.end() && it->second.ready && it->second.mesh.tris > 0) {
+        hMin = it->second.mesh.mn.y; hMax = it->second.mesh.mx.y;
+    }
     const f32 dx = std::max({ x0 - f.x, 0.f, f.x - (x0 + size) });
-    const f32 dz = std::max({ z0 - f.y, 0.f, f.y - (z0 + size) });
-    const f32 d = std::sqrt(dx * dx + dz * dz);
+    const f32 dz = std::max({ z0 - f.z, 0.f, f.z - (z0 + size) });
+    // echte Entfernung, auch in der Höhe: das Tal tief unter einem Berg ist weit weg (grob, schnell gebaut)
+    const f32 dy = hMin <= hMax ? std::max({ hMin - f.y, 0.f, f.y - hMax }) : 0.f;
+    const f32 d = std::sqrt(dx * dx + dz * dz + dy * dy);
     if (d > m_maxDist) return;
     // Teilungsabstand je Stufe: Ring jeder Stufe mindestens 1,5 Chunks breit
     f32 D = m_lod0;
     for (i32 l = 2; l <= L; ++l) D = std::max(2.5f * (f32)(C << l), D + 1.5f * (f32)(C << l));
     if (L > 0 && d < D) {
-        for (i32 k = 0; k < 4; ++k) refine(L - 1, cx * 2 + (k & 1), cz * 2 + (k >> 1), f, out);
+        for (i32 k = 0; k < 4; ++k) refine(L - 1, cx * 2 + (k & 1), cz * 2 + (k >> 1), f, hMin, hMax, out);
         return;
     }
     out.push_back(key(L, cx, cz));
@@ -645,7 +652,7 @@ void VoxelWorld::computeDesired(const glm::vec3& focus) {
     const i32 r = (i32)std::ceil(m_maxDist / top) + 1;
     const i32 fx = (i32)std::floor(f.x / top), fz = (i32)std::floor(f.y / top);
     for (i32 z = fz - r; z <= fz + r; ++z)
-        for (i32 x = fx - r; x <= fx + r; ++x) refine(kMaxLevel, x, z, f, want);
+        for (i32 x = fx - r; x <= fx + r; ++x) refine(kMaxLevel, x, z, focus, 1.f, 0.f, want);   // ohne Höhe: hMin > hMax
     m_desired = want;
 
     // Aufträge: was fehlt, nach Entfernung (nahe und feine zuerst)
@@ -761,9 +768,12 @@ void VoxelWorld::update(const glm::vec3& focus) {
             for (; i < res.size(); ++i) m_results.push_back(std::move(res[i]));
         }
     }
-    if (m_forceDesired || glm::length(f - m_lastFocus) > 4.f) {
+    if (uploaded && m_clock - m_lastDesiredT > 0.5) m_forceDesired = true;   // neue Höhen bekannt
+    if (m_forceDesired || glm::length(f - m_lastFocus) > 4.f || std::abs(focus.y - m_lastFocusY) > 4.f) {
         m_forceDesired = false;
         m_lastFocus = f;
+        m_lastFocusY = focus.y;
+        m_lastDesiredT = m_clock;
         computeDesired(focus);
         // unbenutzte Stücke nach einer Weile freigeben
         for (auto it = m_chunks.begin(); it != m_chunks.end();) {

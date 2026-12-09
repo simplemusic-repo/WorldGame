@@ -174,7 +174,7 @@ private:
     void worker();
     Built build(const Job& job) const;
     void computeDesired(const glm::vec3& focus);
-    void refine(i32 L, i32 cx, i32 cz, const glm::vec2& f, std::vector<u64>& out) const;
+    void refine(i32 L, i32 cx, i32 cz, const glm::vec3& f, f32 hMin, f32 hMax, std::vector<u64>& out) const;
     void rebuildDrawList();
     void upload(Built& b);
     void destroyMesh(Mesh& m);
@@ -194,6 +194,8 @@ private:
     std::vector<u64> m_desired;
     std::vector<u64> m_drawList;
     glm::vec2 m_lastFocus{ 1e30f };
+    f32 m_lastFocusY = 1e30f;
+    f64 m_lastDesiredT = 0.0;   // Höhen neu fertiger grober Stücke fließen in die Detailwahl ein
     bool m_forceDesired = true;
     f64 m_clock = 0.0;
     u64 m_tris = 0;
