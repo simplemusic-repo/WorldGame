@@ -1,66 +1,64 @@
 #!/usr/bin/env python3
 """
-Road Baker – Straßen, Wege und Gleise aus Overture Maps (OpenStreetMap) kompakt backen.
+Road Baker v2 – Straßennetz und Gleise aus Overture Maps (© OpenStreetMap-Mitwirkende, ODbL).
 
-Läuft in GitHub Actions (Workflow "Bake Roads"). Liest die Overture-Segmente direkt
-aus dem öffentlichen S3-Speicher (nur die nötigen Spalten, nur der gewünschte Ausschnitt)
-und schreibt ein sehr kleines Binärformat:
+Inhalt (weltweit, eine Datei roads.bin):
+  Autobahn, Schnellstraße, Bundesstraße, Landstraße, Kreisstraße und alle Schienen.
+  Ortsstraßen, Zufahrten und Feldwege erzeugt das Spiel selbst (spart ~90 % der Daten).
 
-  Datei:  "WGRD" u32 version | u32 tileCount | f32 tileDeg | index[tileCount] | Kacheln (zstd)
-  index:  i32 tileX, i32 tileY, u32 offset, u32 size
-  Kachel: varint segCount, dann je Segment:
-          u8  typ (Bits 0-4 Klasse, Bit 5 Brücke, Bit 6 Tunnel, Bit 7 Auffahrt)
-          varint Punktzahl
-          Punkte als Zickzack-Varint-Differenzen in 1e-5° (≈ 1,1 m), der erste Punkt
-          relativ zum ersten Punkt des vorigen Segments (Kachelecke beim ersten)
+Dateiformat roads.bin:
+  "WGRD" u32 version=2 | u32 tileCount | f32 tileDeg (1°) | index[tileCount] (i32 tx, i32 ty, u64 offset, u32 size)
+  Kacheln zstd-gepackt (einzeln ladbar). Eine Kachel (entpackt):
+    varint gruppen
+    je Gruppe: u8 typ (Bits 0-4 Klasse, Bit 5 Brücke, Bit 6 Tunnel, Bit 7 Auffahrt)
+               varint linien, je Linie varint punkte
+    danach zwei Ströme über alle Gruppen: alle x-Werte, dann alle y-Werte, je Punkt als Zickzack-Varint
+    in Einheiten von 1e-5°. Erster Punkt einer Linie: Differenz zum letzten Punkt der vorigen Linie
+    (ganz am Anfang zur Kachelecke). Weitere Punkte: Abweichung von der Vorhersage
+    „gleiche Schrittweite wie zuvor“ (gerade Strecken kosten fast nichts).
 
 Klassen (Straße und Schiene sind getrennte Netze – ein Zug fährt nie auf der Autobahn):
    0 Autobahn   1 Schnellstraße   2 Bundesstraße   3 Landstraße   4 Kreisstraße
-   5 Ortsstraße 6 Zufahrt/Gasse   7 Feldweg        8 Pfad/Radweg/Reitweg
   16 Eisenbahn 17 Schmalspur     18 Stadtbahn     19 Straßenbahn 20 U-Bahn 21 Sonstige Bahn
 
-Modus --measure: zusätzlich Bericht über Größen je Klasse und Vereinfachung sowie
-weltweite Anzahl je Klasse (für die Hochrechnung).
+Modi:
+  --measure name:xmin,ymin,xmax,ymax   Größenbericht für eine Region
+  --band x0,x1                         Längenstreifen backen → out/part_<x0>.bin (Matrix in GitHub Actions)
+  --merge dir                          Teile zusammenfügen → out/roads.bin + roads_info.json
 """
-import argparse, io, json, math, os, struct, sys, time, urllib.request
+import argparse, glob, json, math, os, struct, time, urllib.request
 from collections import defaultdict
 
-import duckdb
-import zstandard as zstd
-
-ROAD = {
-    "motorway": 0, "trunk": 1, "primary": 2, "secondary": 3, "tertiary": 4,
-    "residential": 5, "living_street": 5, "unclassified": 5,
-    "service": 6, "track": 7, "path": 8, "cycleway": 8, "bridleway": 8,
-}
+ROAD = {"motorway": 0, "trunk": 1, "primary": 2, "secondary": 3, "tertiary": 4}
 RAIL = {"standard_gauge": 16, "narrow_gauge": 17, "light_rail": 18, "tram": 19,
         "subway": 20, "monorail": 21, "funicular": 21, "unknown": 21}
 NAMES = {0: "Autobahn", 1: "Schnellstrasse", 2: "Bundesstrasse", 3: "Landstrasse", 4: "Kreisstrasse",
-         5: "Ortsstrasse", 6: "Zufahrt/Gasse", 7: "Feldweg", 8: "Pfad/Radweg",
          16: "Eisenbahn", 17: "Schmalspur", 18: "Stadtbahn", 19: "Strassenbahn", 20: "U-Bahn", 21: "sonst. Bahn"}
-MAIN = {0, 1, 2, 3, 4, 16, 17, 18, 19, 20, 21}   # Hauptnetz (weltweit im Spiel)
-
-Q = 1e5          # 1e-5° je Einheit
+TILE = 1.0          # Kachelgröße in Grad
+TOL_M = 3.0         # Vereinfachung in Metern (in der Blockwelt nicht sichtbar)
+Q = 1e5             # 1e-5° je Einheit (≈ 1,1 m)
 
 
 def latest_release():
     try:
         with urllib.request.urlopen("https://stac.overturemaps.org/catalog.json", timeout=30) as r:
-            cat = json.load(r)
-        rel = cat.get("latest")
-        if rel:
-            return rel
+            rel = json.load(r).get("latest")
+            if rel:
+                return rel
     except Exception as e:
         print("STAC nicht erreichbar:", e)
     return "2026-11-18.0"
 
 
-def connect():
+def connect(threads=4):
+    import duckdb
     con = duckdb.connect()
     for ext in ("httpfs", "spatial"):
         con.execute(f"INSTALL {ext}; LOAD {ext};")
     con.execute("SET s3_region='us-west-2';")
-    con.execute("SET threads=8;")
+    con.execute(f"SET threads={threads};")
+    con.execute("SET enable_object_cache=true;")
+    con.execute("SET preserve_insertion_order=false;")
     return con
 
 
@@ -68,16 +66,28 @@ def src(rel):
     return f"s3://overturemaps-us-west-2/release/{rel}/theme=transportation/type=segment/*"
 
 
+def select_sql(rel, x0, y0, x1, y1):
+    """gefilterte, vereinfachte Segmente, deren Startpunkt im Rechteck liegt"""
+    classes = ",".join(f"'{c}'" for c in ROAD)
+    return f"""
+        SELECT subtype, class, subclass,
+               CAST(road_flags AS VARCHAR) AS rf, CAST(rail_flags AS VARCHAR) AS af,
+               ST_AsWKB(ST_Simplify(geometry, {TOL_M / 111320.0})) AS g,
+               ST_X(ST_StartPoint(geometry)) AS sx, ST_Y(ST_StartPoint(geometry)) AS sy
+        FROM read_parquet('{src(rel)}', hive_partitioning=1)
+        WHERE (subtype = 'rail' OR (subtype = 'road' AND class IN ({classes})))
+          AND bbox.xmax >= {x0} AND bbox.xmin < {x1} AND bbox.ymax >= {y0} AND bbox.ymin < {y1}
+          AND ST_X(ST_StartPoint(geometry)) >= {x0} AND ST_X(ST_StartPoint(geometry)) < {x1}
+          AND ST_Y(ST_StartPoint(geometry)) >= {y0} AND ST_Y(ST_StartPoint(geometry)) < {y1}
+    """
+
+
 def classify(subtype, cls, subcls, rflags, aflags):
     rflags = rflags or ""
     aflags = aflags or ""
     if subtype == "road":
         c = ROAD.get(cls)
-        if c is None:
-            return None
-        if subcls in ("driveway", "parking_aisle", "cycle_crossing"):
-            return None
-        if "is_under_construction" in rflags or "is_abandoned" in rflags:
+        if c is None or "is_under_construction" in rflags or "is_abandoned" in rflags:
             return None
         f = 0
         if "is_bridge" in rflags: f |= 32
@@ -87,23 +97,25 @@ def classify(subtype, cls, subcls, rflags, aflags):
     if subtype == "rail":
         if any(k in aflags for k in ("is_disused", "is_abandoned", "is_under_construction")):
             return None
-        c = RAIL.get(cls or "unknown", 21)
         f = 0
         if "is_bridge" in aflags: f |= 32
         if "is_tunnel" in aflags: f |= 64
-        return c | f
+        return RAIL.get(cls or "unknown", 21) | f
     return None
 
 
-def parse_wkb_line(b):
-    # WKB LineString (2D), Byte-Reihenfolge laut erstem Byte
-    le = b[0] == 1
-    e = "<" if le else ">"
-    t = struct.unpack_from(e + "I", b, 1)[0]
-    if t & 0xFF != 2:
+def parse_line(b):
+    e = "<" if b[0] == 1 else ">"
+    if struct.unpack_from(e + "I", b, 1)[0] & 0xFF != 2:
         return None
     n = struct.unpack_from(e + "I", b, 5)[0]
-    return struct.unpack_from(e + f"{2 * n}d", b, 9)
+    v = struct.unpack_from(e + f"{2 * n}d", b, 9)
+    out = []
+    for i in range(0, 2 * n, 2):
+        p = (round(v[i] * Q), round(v[i + 1] * Q))
+        if not out or p != out[-1]:
+            out.append(p)
+    return out if len(out) >= 2 else None
 
 
 def varint(out, v):
@@ -114,129 +126,194 @@ def varint(out, v):
 
 
 def zz(v):
-    return (v << 1) ^ (v >> 63) if v < 0 else v << 1
+    return (v << 1) if v >= 0 else ((-v) << 1) - 1
 
 
-def fetch(con, rel, bbox, tol_deg):
-    x0, y0, x1, y1 = bbox
-    simp = f"ST_Simplify(geometry, {tol_deg})" if tol_deg > 0 else "geometry"
-    sql = f"""
-        SELECT subtype, class, subclass,
-               CAST(road_flags AS VARCHAR) AS rf, CAST(rail_flags AS VARCHAR) AS af,
-               ST_AsWKB({simp}) AS g
-        FROM read_parquet('{src(rel)}', hive_partitioning=1)
-        WHERE subtype IN ('road', 'rail')
-          AND bbox.xmin < {x1} AND bbox.xmax > {x0} AND bbox.ymin < {y1} AND bbox.ymax > {y0}
-    """
-    cur = con.execute(sql)
-    while True:
-        rows = cur.fetchmany(200000)
-        if not rows:
-            break
-        for st, cl, sc, rf, af, g in rows:
-            t = classify(st, cl, sc, rf, af)
-            if t is None:
-                continue
-            pts = parse_wkb_line(bytes(g))
-            if not pts or len(pts) < 4:
-                continue
-            yield t, pts
+def chains(lines):
+    """Stücke gleicher Art an echten Verbindungsstellen (genau zwei Enden) zu langen Linien verbinden"""
+    ends = defaultdict(list)
+    for i, l in enumerate(lines):
+        ends[l[0]].append(i)
+        ends[l[-1]].append(i)
+    used = [False] * len(lines)
+    out = []
+    for i in range(len(lines)):
+        if used[i]:
+            continue
+        used[i] = True
+        cur = list(lines[i])
+        for forward in (True, False):
+            while True:
+                p = cur[-1] if forward else cur[0]
+                at = ends.get(p, ())
+                if len(at) != 2:
+                    break
+                cand = [j for j in at if not used[j]]
+                if not cand:
+                    break
+                j = cand[0]
+                used[j] = True
+                l = lines[j]
+                if forward:
+                    cur.extend(l[1:] if l[0] == p else l[::-1][1:])
+                else:
+                    seg = l if l[-1] == p else l[::-1]
+                    cur = seg[:-1] + cur
+        out.append(cur)
+    return out
 
 
-def encode(segs, tile_deg, bbox):
-    """segs: Liste (typ, [lon, lat, …]) → (Dateibytes, Bytes je Klasse roh)"""
-    tiles = defaultdict(list)
-    for t, pts in segs:
-        tx = math.floor(pts[0] / tile_deg)
-        ty = math.floor(pts[1] / tile_deg)
-        tiles[(tx, ty)].append((t, pts))
-    per_class = defaultdict(int)
-    blobs = []
-    cctx = zstd.ZstdCompressor(level=19)
-    for (tx, ty), lst in sorted(tiles.items()):
-        # räumlich sortieren → kleine Differenzen zwischen den Segmenten
-        lst.sort(key=lambda s: (round(s[1][1] * 200), s[1][0]))
-        raw = bytearray()
-        varint(raw, len(lst))
-        px, py = round(tx * tile_deg * Q), round(ty * tile_deg * Q)
-        for t, pts in lst:
-            start = len(raw)
-            raw.append(t)
-            q = [(round(pts[i] * Q), round(pts[i + 1] * Q)) for i in range(0, len(pts), 2)]
-            # doppelte Punkte (nach dem Runden) entfernen
-            qq = [q[0]]
-            for p in q[1:]:
-                if p != qq[-1]:
-                    qq.append(p)
-            varint(raw, len(qq))
+def encode_tile(groups, tx, ty):
+    head, xs, ys = bytearray(), bytearray(), bytearray()
+    varint(head, len(groups))
+    lx, ly = round(tx * TILE * Q), round(ty * TILE * Q)
+    for t in sorted(groups):
+        ls = chains(groups[t])
+        ls.sort(key=lambda l: (l[0][1] // 2000, l[0][0] if (l[0][1] // 2000) % 2 == 0 else -l[0][0]))
+        head.append(t)
+        varint(head, len(ls))
+        for l in ls:
+            varint(head, len(l))
+            x, y = l[0]
+            varint(xs, zz(x - lx)); varint(ys, zz(y - ly))
+            dx = dy = 0
+            px, py = x, y
+            for k in range(1, len(l)):
+                x, y = l[k]
+                # Vorhersage: gleicher Schritt wie zuvor (nur ab dem dritten Punkt)
+                ex, ey = (px + dx, py + dy) if k >= 2 else (px, py)
+                varint(xs, zz(x - ex)); varint(ys, zz(y - ey))
+                dx, dy = x - px, y - py
+                px, py = x, y
             lx, ly = px, py
-            for k, (x, y) in enumerate(qq):
-                varint(raw, zz(x - lx)); varint(raw, zz(y - ly))
-                lx, ly = x, y
-                if k == 0:
-                    px, py = x, y
-            per_class[t & 31] += len(raw) - start
-        blobs.append((tx, ty, cctx.compress(bytes(raw)), len(raw)))
-    head = bytearray(b"WGRD")
-    head += struct.pack("<IIf", 1, len(blobs), tile_deg)
-    off = 16 + 16 * len(blobs)
-    idx = bytearray()
-    for tx, ty, b, _ in blobs:
-        idx += struct.pack("<iiII", tx, ty, off, len(b))
-        off += len(b)
-    data = bytes(head) + bytes(idx) + b"".join(b for _, _, b, _ in blobs)
-    raw_total = sum(r for *_, r in blobs)
-    return data, per_class, raw_total
+    return bytes(head + xs + ys)
+
+
+def bucket_rows(rows, buckets):
+    n = 0
+    for st, cl, sc, rf, af, g, sx, sy in rows:
+        t = classify(st, cl, sc, rf, af)
+        if t is None or g is None:
+            continue
+        l = parse_line(bytes(g))
+        if not l:
+            continue
+        buckets[(math.floor(sx / TILE), math.floor(sy / TILE))][t].append(l)
+        n += 1
+    return n
+
+
+def compress(buckets, cctx):
+    out = []
+    for (tx, ty), groups in buckets.items():
+        raw = encode_tile(groups, tx, ty)
+        out.append((tx, ty, len(raw), cctx.compress(raw)))
+    return out
+
+
+def new_buckets():
+    return defaultdict(lambda: defaultdict(list))
+
+
+def do_measure(con, rel, spec):
+    import zstandard as zstd
+    name, box = spec.split(":")
+    x0, y0, x1, y1 = [float(v) for v in box.split(",")]
+    t0 = time.time()
+    b = new_buckets()
+    n = bucket_rows(con.execute(select_sql(rel, x0, y0, x1, y1)).fetchall(), b)
+    per = defaultdict(int)
+    for groups in b.values():
+        for t, ls in groups.items():
+            per[t & 31] += sum(len(l) for l in ls)
+    res = compress(b, zstd.ZstdCompressor(level=19))
+    raw = sum(r[2] for r in res)
+    pk = sum(len(r[3]) for r in res)
+    rep = [f"== {name} {box}: {n:,} Segmente ({time.time() - t0:.0f} s)",
+           f"   roh {raw / 1e6:.2f} MB   gepackt {pk / 1e6:.2f} MB   Faktor {raw / max(pk, 1):.2f}"]
+    for k in sorted(per):
+        rep.append(f"     {NAMES[k]:<16} {per[k]:>10,} Punkte")
+    return rep
+
+
+def do_band(con, rel, x0, x1, out):
+    import zstandard as zstd
+    cctx = zstd.ZstdCompressor(level=19)
+    local = f"{out}/band_{x0}.parquet"
+    t0 = time.time()
+    con.execute(f"COPY ({select_sql(rel, x0, -90, x1, 90)} ORDER BY floor(sx), sy) TO '{local}' (FORMAT parquet, ROW_GROUP_SIZE 50000)")
+    print(f"Streifen {x0}..{x1}: geladen in {time.time() - t0:.0f} s", flush=True)
+    parts, total = [], 0
+    for lx in range(x0, x1):
+        for ly in range(-90, 90, 10):
+            rows = con.execute(f"SELECT * FROM read_parquet('{local}') WHERE sx >= {lx} AND sx < {lx + 1} "
+                               f"AND sy >= {ly} AND sy < {ly + 10}").fetchall()
+            if not rows:
+                continue
+            b = new_buckets()
+            total += bucket_rows(rows, b)
+            parts += compress(b, cctx)
+        print(f"  {lx}°: {total:,} Segmente, {time.time() - t0:.0f} s", flush=True)
+    os.remove(local)
+    with open(f"{out}/part_{x0}.bin", "wb") as f:
+        for tx, ty, raw, blob in parts:
+            f.write(struct.pack("<iiII", tx, ty, raw, len(blob)))
+            f.write(blob)
+    print(f"fertig: {total:,} Segmente, {len(parts)} Kacheln, {sum(len(p[3]) for p in parts) / 1e6:.1f} MB, "
+          f"{time.time() - t0:.0f} s")
+
+
+def do_merge(d, out, rel):
+    tiles, raw = [], 0
+    for fn in sorted(glob.glob(f"{d}/**/part_*.bin", recursive=True)):
+        data = open(fn, "rb").read()
+        p = 0
+        while p < len(data):
+            tx, ty, r, n = struct.unpack_from("<iiII", data, p)
+            p += 16
+            tiles.append((tx, ty, data[p:p + n]))
+            raw += r
+            p += n
+    tiles.sort(key=lambda r: (r[1], r[0]))
+    head = b"WGRD" + struct.pack("<IIf", 2, len(tiles), TILE)
+    off = len(head) + 20 * len(tiles)
+    with open(f"{out}/roads.bin", "wb") as f:
+        f.write(head)
+        for tx, ty, blob in tiles:
+            f.write(struct.pack("<iiQI", tx, ty, off, len(blob)))
+            off += len(blob)
+        for _, _, blob in tiles:
+            f.write(blob)
+    with open(f"{out}/roads_info.json", "w") as f:
+        json.dump({"overture": rel, "tileDeg": TILE, "toleranceM": TOL_M, "tiles": len(tiles), "bytes": off,
+                   "attribution": "© OpenStreetMap-Mitwirkende (ODbL), Overture Maps Foundation"}, f, indent=1)
+    print(f"roads.bin: {len(tiles)} Kacheln, roh {raw / 1e6:.1f} MB, Datei {off / 1e6:.1f} MB")
 
 
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--out", default="out")
     ap.add_argument("--release", default="")
-    ap.add_argument("--region", action="append", default=[], help="name:xmin,ymin,xmax,ymax")
-    ap.add_argument("--tile", type=float, default=0.25)
-    ap.add_argument("--tol", type=float, default=1.0, help="Vereinfachung in Metern")
-    ap.add_argument("--measure", action="store_true")
+    ap.add_argument("--measure", action="append", default=[])
+    ap.add_argument("--band", default="")
+    ap.add_argument("--merge", default="")
     a = ap.parse_args()
     os.makedirs(a.out, exist_ok=True)
     rel = a.release or latest_release()
     print("Overture-Release:", rel, flush=True)
+    if a.merge:
+        do_merge(a.merge, a.out, rel)
+        return
     con = connect()
-    rep = io.StringIO()
-    rep.write(f"Overture {rel}\n\n")
-
-    for ri, spec in enumerate(a.region):
-        name, box = spec.split(":")
-        bbox = [float(v) for v in box.split(",")]
-        tols = [a.tol] + ([0.0, 3.0] if a.measure and ri == 0 else [])   # Varianten nur an der ersten Region
-        for tol in tols:
-            t0 = time.time()
-            segs = list(fetch(con, rel, bbox, tol / 111320.0))
-            data, per_class, raw = encode(segs, a.tile, bbox)
-            fn = f"{a.out}/roads_{name}.bin" if tol == a.tol else f"{a.out}/roads_{name}_tol{tol:g}.bin"
-            with open(fn, "wb") as f:
-                f.write(data)
-            main_raw = sum(v for k, v in per_class.items() if k in MAIN)
-            rep.write(f"== {name} {bbox}  Vereinfachung {tol:g} m  ({time.time() - t0:.0f} s)\n")
-            rep.write(f"   Segmente {len(segs):,}   roh {raw / 1e6:.2f} MB   gepackt {len(data) / 1e6:.2f} MB"
-                      f"   (Faktor {raw / max(len(data), 1):.1f})\n")
-            for k in sorted(per_class):
-                rep.write(f"     {NAMES[k]:<16} {per_class[k] / 1e6:8.2f} MB roh\n")
-            rep.write(f"   davon Hauptnetz roh {main_raw / 1e6:.2f} MB, Rest {(raw - main_raw) / 1e6:.2f} MB\n\n")
-            print(rep.getvalue().splitlines()[-1], flush=True)
-
+    if a.band:
+        x0, x1 = [int(v) for v in a.band.split(",")]
+        do_band(con, rel, x0, x1, a.out)
     if a.measure:
-        # weltweite Anzahl je Klasse (liest nur kleine Spalten) – für die Hochrechnung
-        t0 = time.time()
-        rows = con.execute(f"""
-            SELECT subtype, class, subclass, count(*) FROM read_parquet('{src(rel)}', hive_partitioning=1)
-            WHERE subtype IN ('road','rail') GROUP BY ALL ORDER BY 4 DESC""").fetchall()
-        rep.write(f"== Welt: Segmente je Klasse ({time.time() - t0:.0f} s)\n")
-        for st, cl, sc, n in rows:
-            rep.write(f"   {st:<5} {str(cl):<15} {str(sc):<15} {n:>13,}\n")
-    with open(f"{a.out}/report.txt", "w") as f:
-        f.write(rep.getvalue())
-    print(rep.getvalue())
+        rep = [f"Overture {rel}"]
+        for spec in a.measure:
+            rep += do_measure(con, rel, spec)
+        print("\n".join(rep))
+        open(f"{a.out}/report.txt", "w").write("\n".join(rep) + "\n")
 
 
 if __name__ == "__main__":
