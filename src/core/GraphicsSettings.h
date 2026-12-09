@@ -24,6 +24,7 @@ struct GraphicsSettings {
     int view       = 2;   // Sichtweite: 0 nah, 1 mittel, 2 weit, 3 sehr weit
     int clouds     = 1;   // 0 aus, 1 an
     int aa         = 2;   // Kantenglättung: 0 aus, 1 weich (FXAA), 2 weich + 2×, 3 weich + 4× (MSAA)
+    int look       = 1;   // Farbstimmung (Kontrast, Glanz, Tiefenwirkung): 0 aus, 1 an
     int scale      = 0;   // Auflösung: 0 auto, 1 50 %, 2 67 %, 3 75 %, 4 85 %, 5 100 %
     int vsync      = 1;   // 0 aus, 1 an
 

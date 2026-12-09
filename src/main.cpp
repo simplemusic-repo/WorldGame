@@ -279,6 +279,9 @@ int main(int /*argc*/, char** /*argv*/) {
     u16 sceneW = 0, sceneH = 0;
     int sceneAa = -1, sceneScale = -1;
     u32 sceneForW = 0, sceneForH = 0;
+    bgfx::FrameBufferHandle blurFb[3] = { BGFX_INVALID_HANDLE, BGFX_INVALID_HANDLE, BGFX_INVALID_HANDLE };
+    bgfx::TextureHandle blurTex[3] = { BGFX_INVALID_HANDLE, BGFX_INVALID_HANDLE, BGFX_INVALID_HANDLE };
+    u16 halfW = 8, halfH = 8, qW = 8, qH = 8;
     auto makeSceneFb = [&]() {
         const u32 w = renderer.width(), h = renderer.height();
         if (bgfx::isValid(sceneFb) && sceneForW == w && sceneForH == h && sceneAa == gfx.aa && sceneScale == gfx.scale) return;
@@ -300,10 +303,23 @@ int main(int /*argc*/, char** /*argv*/) {
         bgfx::TextureHandle depth = bgfx::createTexture2D(sceneW, sceneH, false, 1, dfmt, msaaD | clampF);
         bgfx::TextureHandle att[2] = { sceneColor, depth };
         sceneFb = bgfx::createFrameBuffer(2, att, true);
+        // Glanz/Tiefenwirkung: verkleinertes (½) und weichgezeichnetes (¼) Bild
+        for (auto& fb : blurFb) if (bgfx::isValid(fb)) bgfx::destroy(fb);
+        const u64 rtF = BGFX_TEXTURE_RT | clampF;
+        halfW = std::max<u16>(sceneW / 2, 8); halfH = std::max<u16>(sceneH / 2, 8);
+        qW = std::max<u16>(sceneW / 4, 8); qH = std::max<u16>(sceneH / 4, 8);
+        blurTex[0] = bgfx::createTexture2D(halfW, halfH, false, 1, bgfx::TextureFormat::BGRA8, rtF);
+        blurTex[1] = bgfx::createTexture2D(qW, qH, false, 1, bgfx::TextureFormat::BGRA8, rtF);
+        blurTex[2] = bgfx::createTexture2D(qW, qH, false, 1, bgfx::TextureFormat::BGRA8, rtF);
+        for (int i = 0; i < 3; ++i) blurFb[i] = bgfx::createFrameBuffer(1, &blurTex[i], true);
         sceneForW = w; sceneForH = h; sceneAa = gfx.aa; sceneScale = gfx.scale;
     };
     makeSceneFb();
     bgfx::ProgramHandle postProgram = wg::createPostProgram();
+    bgfx::ProgramHandle downProgram = wg::createDownProgram();
+    bgfx::ProgramHandle blurProgram = wg::createBlurProgram();
+    auto s_blur  = bgfx::createUniform("s_blur", bgfx::UniformType::Sampler);
+    auto u_grade = bgfx::createUniform("u_grade", bgfx::UniformType::Vec4);
     auto s_scene = bgfx::createUniform("s_scene", bgfx::UniformType::Sampler);
     auto u_post  = bgfx::createUniform("u_post", bgfx::UniformType::Vec4);
     bgfx::VertexLayout postLayout;
@@ -687,7 +703,7 @@ int main(int /*argc*/, char** /*argv*/) {
         const bgfx::ViewId VIEW_SHADOW = 0, VIEW_FAR = 1, VIEW_NEAR = 2;
         makeSceneFb();   // Größe/Einstellung geändert? neu anlegen
         const u16 vw = sceneW, vh = sceneH;
-        const bgfx::ViewId VIEW_POST = 3;
+        const bgfx::ViewId VIEW_DOWN = 3, VIEW_BLUR_H = 4, VIEW_BLUR_V = 5, VIEW_POST = 6;
         bgfx::setViewFrameBuffer(VIEW_FAR, sceneFb);
         bgfx::setViewFrameBuffer(VIEW_NEAR, sceneFb);
         auto proj = [&](f32 n, f32 f) { camera.nearPlane = n; camera.farPlane = f; return camera.projectionMatrix(); };
@@ -848,7 +864,27 @@ int main(int /*argc*/, char** /*argv*/) {
             }
         }
 
-        // ── Szenenbild → Bildschirm (Kantenglättung, beim Hochskalieren nachschärfen)
+        // ── Glanz/Tiefenwirkung: verkleinern, dann waagerecht + senkrecht weichzeichnen
+        const bool look = gfx.look && bgfx::isValid(downProgram) && bgfx::isValid(blurProgram);
+        if (look) {
+            auto pass = [&](bgfx::ViewId vid, bgfx::FrameBufferHandle fb, u16 w, u16 h, bgfx::ProgramHandle prog,
+                            bgfx::TextureHandle src, f32 px, f32 py) {
+                bgfx::setViewFrameBuffer(vid, fb);
+                bgfx::setViewRect(vid, 0, 0, w, h);
+                bgfx::setViewClear(vid, BGFX_CLEAR_NONE);
+                bgfx::touch(vid);
+                const float pp[4] = { px, py, 0.f, 0.f };
+                bgfx::setUniform(u_post, pp);
+                bgfx::setTexture(0, s_scene, src);
+                bgfx::setVertexBuffer(0, postVb);
+                bgfx::setState(BGFX_STATE_WRITE_RGB | BGFX_STATE_WRITE_A);
+                bgfx::submit(vid, prog);
+            };
+            pass(VIEW_DOWN, blurFb[0], halfW, halfH, downProgram, sceneColor, 1.f / sceneW, 1.f / sceneH);
+            pass(VIEW_BLUR_H, blurFb[1], qW, qH, blurProgram, blurTex[0], 2.f / halfW, 0.f);
+            pass(VIEW_BLUR_V, blurFb[2], qW, qH, blurProgram, blurTex[1], 0.f, 2.f / qH);
+        }
+        // ── Szenenbild → Bildschirm (Kantenglättung, Farbstimmung, beim Hochskalieren nachschärfen)
         {
             bgfx::setViewFrameBuffer(VIEW_POST, BGFX_INVALID_HANDLE);
             bgfx::setViewRect(VIEW_POST, 0, 0, (u16)renderer.width(), (u16)renderer.height());
@@ -859,7 +895,12 @@ int main(int /*argc*/, char** /*argv*/) {
                 const float pp[4] = { 1.f / sceneW, 1.f / sceneH, gfx.fxaa() ? 1.f : 0.f,
                                       std::clamp((up - 1.f) * 0.9f, 0.f, 0.45f) };
                 bgfx::setUniform(u_post, pp);
+                static const char* gEnv = std::getenv("WG_GRADE");   // Test: "glanz,tiefe,vignette"
+                float gr[4] = { look ? 1.f : 0.f, 0.35f, 0.55f, 0.45f };
+                if (gEnv) std::sscanf(gEnv, "%f,%f,%f", &gr[1], &gr[2], &gr[3]);
+                bgfx::setUniform(u_grade, gr);
                 bgfx::setTexture(0, s_scene, sceneColor);
+                bgfx::setTexture(1, s_blur, look ? blurTex[2] : sceneColor);
                 bgfx::setVertexBuffer(0, postVb);
                 bgfx::setState(BGFX_STATE_WRITE_RGB | BGFX_STATE_WRITE_A);
                 bgfx::submit(VIEW_POST, postProgram);
@@ -871,12 +912,12 @@ int main(int /*argc*/, char** /*argv*/) {
             worldMap.update(pLat, pLon, dt);
             const f32 hd = player.heading();
             const f32 mapAngle = std::atan2(std::sin(hd), -std::cos(hd));   // 0 = Norden, im Uhrzeigersinn
-            ui.begin(4, sw, sh);
+            ui.begin(7, sw, sh);
             if (worldMap.isOpen()) worldMap.drawMap(ui, sw, sh, pLat, pLon, mapAngle);
             else                   worldMap.drawMinimap(ui, sw, sh, pLat, pLon, mapAngle);
         }
         if (menu.visible()) {
-            if (!worldReady) ui.begin(4, sw, sh);
+            if (!worldReady) ui.begin(7, sw, sh);
             menu.draw(ui, sw, sh);
             // Figurenauswahl: jede Figur stehend in ihrer Karte (eigene Ansicht je Karte)
             f32 cardA = 0.f;
@@ -985,7 +1026,9 @@ int main(int /*argc*/, char** /*argv*/) {
     if (bgfx::isValid(shadowFb)) bgfx::destroy(shadowFb);   // zerstört auch die Schattentextur
     if (bgfx::isValid(sceneFb)) bgfx::destroy(sceneFb);
     if (bgfx::isValid(postProgram)) bgfx::destroy(postProgram);
-    bgfx::destroy(postVb); bgfx::destroy(s_scene); bgfx::destroy(u_post);
+    bgfx::destroy(postVb); bgfx::destroy(s_scene); bgfx::destroy(u_post); bgfx::destroy(s_blur); bgfx::destroy(u_grade);
+    for (auto& fb : blurFb) if (bgfx::isValid(fb)) bgfx::destroy(fb);
+    for (auto p : { downProgram, blurProgram }) if (bgfx::isValid(p)) bgfx::destroy(p);
     renderer.shutdown();
     window.shutdown();
     curl_global_cleanup();

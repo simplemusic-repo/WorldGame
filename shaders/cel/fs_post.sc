@@ -11,7 +11,9 @@ $input v_info
 #include <bgfx_shader.sh>
 
 SAMPLER2D(s_scene, 0);
+SAMPLER2D(s_blur, 1);  // stark weichgezeichnetes Bild (¼ Größe): Glanz und Tiefenwirkung
 uniform vec4 u_post;   // xy = Größe eines Szenen-Pixels (uv), z = Kantenglättung an, w = Nachschärfen
+uniform vec4 u_grade;  // x = Farbstimmung an (0/1), y = Glanz, z = Tiefenwirkung (lokaler Kontrast), w = Vignette
 
 float lumaOf(vec3 c) { return dot(c, vec3(0.299, 0.587, 0.114)); }
 vec3  tap(vec2 uv)   { return texture2DLod(s_scene, uv, 0.0).rgb; }
@@ -92,5 +94,40 @@ void main()
         vec3 blur = (tap(uv + vec2(px.x, 0.0)) + tap(uv - vec2(px.x, 0.0)) + tap(uv + vec2(0.0, px.y)) + tap(uv - vec2(0.0, px.y))) * 0.25;
         col = clamp(col + (cM - blur) * u_post.w, 0.0, 1.0);
     }
-    gl_FragColor = vec4(col, 1.0);
+
+    // ── Farbstimmung wie in gemalten Abenteuerspielen ──────────
+    if (u_grade.x > 0.5)
+    {
+        vec3  blur = texture2D(s_blur, uv).rgb;
+        float L    = lumaOf(col);
+        float Lb   = lumaOf(blur);
+        // Tiefenwirkung: lokaler Kontrast (Dinge heben sich vom Hintergrund ab,
+        // Ecken und Spalten werden dunkler – wie Umgebungsverdeckung)
+        // vor allem abdunkeln (Spalten, Ränder), kaum aufhellen → keine hellen Säume
+        float detail = clamp(L - Lb, -0.2, 0.05);
+        col *= 1.0 + detail * u_grade.z * (detail < 0.0 ? 2.4 : 1.0);
+        // Glanz: helle Flächen strahlen weich über ihre Ränder
+        vec3 glow = max(blur - vec3_splat(0.58), vec3_splat(0.0));
+        col += glow * glow * u_grade.y * 2.4 + blur * u_grade.y * 0.05;
+        // Kontrast: S-Kurve (tiefe Schatten, helle Lichter)
+        col = clamp(col * 0.93, 0.0, 1.0);   // etwas weniger hell: Farben werden tiefer statt greller
+        col = mix(col, col * col * (3.0 - 2.0 * col), 0.5);
+        // Schatten türkis-blau, Licht warm-golden
+        L = lumaOf(col);
+        float sh = 1.0 - smoothstep(0.0, 0.5, L);
+        float hi = smoothstep(0.45, 1.0, L);
+        col *= mix(vec3_splat(1.0), vec3(0.86, 0.99, 1.10), sh * 0.55);
+        col *= mix(vec3_splat(1.0), vec3(1.07, 1.01, 0.88), hi * 0.6);
+        // satter (gedeckte Farben mehr als schon satte)
+        float sat = max(col.r, max(col.g, col.b)) - min(col.r, min(col.g, col.b));
+        col = mix(vec3_splat(lumaOf(col)), col, 1.0 + 0.22 * (1.0 - sat) - 0.12 * sat);
+        // grelles Gelbgrün dämpfen (tiefes Grün wie im Vorbild)
+        float yg = clamp((col.g - col.b) * 1.5, 0.0, 1.0) * clamp((col.r - col.b) * 2.0, 0.0, 1.0);
+        col = mix(col, col * vec3(0.86, 0.92, 0.92), yg * 0.5);
+        // dunkle Bildecken
+        vec2  vq  = uv - 0.5;
+        float vig = 1.0 - dot(vq, vq) * u_grade.w * 1.6;
+        col *= clamp(vig, 0.0, 1.0);
+    }
+    gl_FragColor = vec4(clamp(col, 0.0, 1.0), 1.0);
 }

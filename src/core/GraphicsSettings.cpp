@@ -96,6 +96,7 @@ bool GraphicsSettings::load() {
         else if (!std::strcmp(key, "aa"))         aa = val;
         else if (!std::strcmp(key, "vsync"))      vsync = val;
         else if (!std::strcmp(key, "scale"))      scale = val;
+        else if (!std::strcmp(key, "look"))       look = val;
         else if (!std::strcmp(key, "cfgver"))     ver = val;
     }
     std::fclose(f);
@@ -110,8 +111,8 @@ bool GraphicsSettings::load() {
 void GraphicsSettings::save() const {
     FILE* f = std::fopen(path().c_str(), "w");
     if (!f) return;
-    std::fprintf(f, "cfgver 3\npreset %d\nshadows %d\ngrass %d\ngrassRange %d\nterrain %d\nwater %d\nview %d\nclouds %d\naa %d\nvsync %d\nscale %d\n",
-                 preset, shadows, grass, grassRange, terrain, water, view, clouds, aa, vsync, scale);
+    std::fprintf(f, "cfgver 3\npreset %d\nshadows %d\ngrass %d\ngrassRange %d\nterrain %d\nwater %d\nview %d\nclouds %d\naa %d\nvsync %d\nscale %d\nlook %d\n",
+                 preset, shadows, grass, grassRange, terrain, water, view, clouds, aa, vsync, scale, look);
     std::fclose(f);
 }
 

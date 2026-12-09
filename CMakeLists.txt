@@ -178,7 +178,7 @@ if(WG_COMPILE_SHADERS)
         OUT_FILES_VAR WG_VS_FILES
         AS_HEADERS)
     bgfx_compile_shaders(TYPE FRAGMENT
-        SHADERS ${WG_SHADER_SRC}/fs_terrain.sc ${WG_SHADER_SRC}/fs_char.sc ${WG_SHADER_SRC}/fs_grass.sc ${WG_SHADER_SRC}/fs_ui.sc ${WG_SHADER_SRC}/fs_water.sc ${WG_SHADER_SRC}/fs_cloud.sc ${WG_SHADER_SRC}/fs_map.sc ${WG_SHADER_SRC}/fs_skin.sc ${WG_SHADER_SRC}/fs_rock.sc ${WG_SHADER_SRC}/fs_text.sc ${WG_SHADER_SRC}/fs_sky.sc ${WG_SHADER_SRC}/fs_shadow_rock.sc ${WG_SHADER_SRC}/fs_shadow_skin.sc ${WG_SHADER_SRC}/fs_tree.sc ${WG_SHADER_SRC}/fs_shadow_tree.sc ${WG_SHADER_SRC}/fs_plant.sc ${WG_SHADER_SRC}/fs_post.sc
+        SHADERS ${WG_SHADER_SRC}/fs_terrain.sc ${WG_SHADER_SRC}/fs_char.sc ${WG_SHADER_SRC}/fs_grass.sc ${WG_SHADER_SRC}/fs_ui.sc ${WG_SHADER_SRC}/fs_water.sc ${WG_SHADER_SRC}/fs_cloud.sc ${WG_SHADER_SRC}/fs_map.sc ${WG_SHADER_SRC}/fs_skin.sc ${WG_SHADER_SRC}/fs_rock.sc ${WG_SHADER_SRC}/fs_text.sc ${WG_SHADER_SRC}/fs_sky.sc ${WG_SHADER_SRC}/fs_shadow_rock.sc ${WG_SHADER_SRC}/fs_shadow_skin.sc ${WG_SHADER_SRC}/fs_tree.sc ${WG_SHADER_SRC}/fs_shadow_tree.sc ${WG_SHADER_SRC}/fs_plant.sc ${WG_SHADER_SRC}/fs_post.sc ${WG_SHADER_SRC}/fs_down.sc ${WG_SHADER_SRC}/fs_blur.sc
         VARYING_DEF ${WG_SHADER_SRC}/varying.def.sc
         INCLUDE_DIRS ${WG_SHADER_SRC}
         OUTPUT_DIR ${WG_SHADER_OUT}

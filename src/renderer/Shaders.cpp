@@ -34,6 +34,8 @@
 #include "fs_plant.sc.bin.h"
 #include "vs_post.sc.bin.h"
 #include "fs_post.sc.bin.h"
+#include "fs_down.sc.bin.h"
+#include "fs_blur.sc.bin.h"
 
 #if WG_MACOS
     #define WG_SHADER(name) name##_mtl
@@ -226,6 +228,16 @@ bgfx::ProgramHandle createPlantProgram() {
 bgfx::ProgramHandle createPostProgram() {
     bgfx::ShaderHandle vs = make(WG_SHADER(vs_post), sizeof(WG_SHADER(vs_post)), "vs_post");
     bgfx::ShaderHandle fs = make(WG_SHADER(fs_post), sizeof(WG_SHADER(fs_post)), "fs_post");
+    return bgfx::createProgram(vs, fs, true);
+}
+bgfx::ProgramHandle createDownProgram() {
+    bgfx::ShaderHandle vs = make(WG_SHADER(vs_post), sizeof(WG_SHADER(vs_post)), "vs_post");
+    bgfx::ShaderHandle fs = make(WG_SHADER(fs_down), sizeof(WG_SHADER(fs_down)), "fs_down");
+    return bgfx::createProgram(vs, fs, true);
+}
+bgfx::ProgramHandle createBlurProgram() {
+    bgfx::ShaderHandle vs = make(WG_SHADER(vs_post), sizeof(WG_SHADER(vs_post)), "vs_post");
+    bgfx::ShaderHandle fs = make(WG_SHADER(fs_blur), sizeof(WG_SHADER(fs_blur)), "fs_blur");
     return bgfx::createProgram(vs, fs, true);
 }
 bgfx::ProgramHandle createShadowTreeProgram() {

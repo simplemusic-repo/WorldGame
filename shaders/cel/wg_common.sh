@@ -55,7 +55,8 @@ vec3 wg_shade(vec3 col, float f, float ny, vec4 lc)
 {
     // Halbkugel-Licht: von oben Himmel (bläulich), von unten Boden (grünlich warm)
     vec3 sky    = vec3_splat(lc.a) * mix(vec3(0.26, 0.28, 0.24), vec3(0.38, 0.41, 0.46), ny * 0.5 + 0.5);
-    vec3 dark   = lc.rgb * 0.56 * vec3(0.80, 0.88, 1.10) + sky * vec3(0.86, 0.94, 1.14);
+    // Schatten tiefer als früher (wie im Vorbild: kräftiger Licht/Schatten-Kontrast)
+    vec3 dark   = lc.rgb * 0.40 * vec3(0.80, 0.88, 1.10) + sky * vec3(0.74, 0.86, 1.08);
     vec3 bright = lc.rgb * 1.10 + sky;
     return col * mix(dark, bright, f);
 }

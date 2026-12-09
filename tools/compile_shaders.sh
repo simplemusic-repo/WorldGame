@@ -31,7 +31,7 @@ for s in vs_terrain vs_char vs_grass vs_ui vs_water vs_rock vs_cloud vs_skin vs_
     compile $s vertex metal osx metal mtl
     compile $s vertex spirv linux spirv spv
 done
-for s in fs_terrain fs_char fs_grass fs_ui fs_water fs_cloud fs_map fs_skin fs_rock fs_text fs_sky fs_shadow_rock fs_shadow_skin fs_tree fs_shadow_tree fs_plant fs_post; do
+for s in fs_terrain fs_char fs_grass fs_ui fs_water fs_cloud fs_map fs_skin fs_rock fs_text fs_sky fs_shadow_rock fs_shadow_skin fs_tree fs_shadow_tree fs_plant fs_post fs_down fs_blur; do
     compile $s fragment metal osx metal mtl
     compile $s fragment spirv linux spirv spv
 done

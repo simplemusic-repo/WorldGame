@@ -305,6 +305,7 @@ const std::vector<GRow>& gRows() {
         { "Sichtweite",    { "Nah", "Mittel", "Weit", "Sehr weit" },            &GraphicsSettings::view },
         { "Wolken",        { "Aus", "An" },                                     &GraphicsSettings::clouds },
         { "Kantenglättung", { "Aus", "Weich", "Weich + 2x", "Weich + 4x" },     &GraphicsSettings::aa },
+        { "Farbstimmung",  { "Aus", "An" },                                     &GraphicsSettings::look },
         { "Auflösung",     { "Auto", "50 %", "67 %", "75 %", "85 %", "100 %" }, &GraphicsSettings::scale },
         { "VSync",         { "Aus", "An" },                                     &GraphicsSettings::vsync },
     };
