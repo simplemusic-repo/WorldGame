@@ -701,8 +701,8 @@ TreeField::Chunk TreeField::build(i32 cx, i32 cz, bool far, bool leafy, WorldDat
                                 // nah: dichte, hängende Zweigfläche, darauf fransige Nadelbüschel
                                 frond(m, root, dir, len, droop, len * (0.55f + 0.15f * rng.f()),
                                       gc * (0.9f + 0.2f * rng.f()), 0.3f + 0.6f * f, rng);
-                                t_leafCap = 8; t_leafSize = 0.5f; t_leafNarrow = 0.3f;   // feine Nadeln
-                                const int nt = 2 + (int)(len / (R * 0.4f));
+                                t_leafCap = 6; t_leafSize = 0.55f; t_leafNarrow = 0.3f;   // feine Nadeln (sparsam)
+                                const int nt = f < 0.6f ? 2 : 1;   // oben (kleine Etagen) genügt eins
                                 for (int j = 1; j <= nt; ++j) {
                                     const f32 u = (f32)j / (f32)nt;
                                     const glm::vec3 pp = root + dir * len * u - glm::vec3(0.f, droop * u * u, 0.f);
