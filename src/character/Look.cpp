@@ -215,6 +215,15 @@ void paint(std::vector<u8>& img, int w, int h, const Look& lk) {
     fill(kClothPatch, [&](int x, int y) {     // grober Stoff, waldgrün
         return glm::vec3(58, 104, 66) * (0.88f + 0.10f * (((x / 4) + (y / 4)) % 2) + 0.08f * hash(x / 8, y / 8 + 170));
     });
+    fill(kLinenPatch, [&](int x, int y) {     // Leinen: feines Gewebe, Saum oben und unten
+        const bool hem = (int)(y - kLinenPatch.y0) < 5 || (int)(kLinenPatch.y1 - y) < 5;
+        return glm::vec3(214, 200, 170) * ((hem ? 0.86f : 0.95f) + 0.05f * (((x / 3) + (y / 3)) % 2) + 0.05f * hash(x / 8, y / 8 + 240));
+    });
+    fill(kPantsPatch, [&](int x, int y) {     // Wanderhose: olivgrüner fester Stoff mit Längsnaht
+        const bool seam = ((x - (int)kPantsPatch.x0) / 4) % 8 == 0;
+        return glm::vec3(96, 110, 72) * ((seam ? 0.8f : 0.92f) + 0.08f * hash(x / 8, y / 8 + 260));
+    });
+    fill(kSolePatch, [&](int x, int y) { return glm::vec3(58, 38, 24) * (0.9f + 0.12f * hash(x / 8, y / 8 + 280)); });
     fill(kCopperPatch, [&](int x, int y) {    // gehämmertes Kupfer mit Glanz
         const f32 shine = 0.85f + 0.3f * std::max(0.f, 1.f - std::abs((f32)(x - y - 60) / 30.f));
         return glm::vec3(196, 112, 58) * (shine + 0.12f * (hash(x / 8, y / 8 + 210) - 0.5f));

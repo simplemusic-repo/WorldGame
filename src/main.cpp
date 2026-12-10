@@ -722,6 +722,7 @@ int main(int /*argc*/, char** /*argv*/) {
                     charWin.open = bagOpen = true;
                     inv.add(wg::GLeatherCap); inv.add(wg::GTravelCloak);
                     heroLook.gear[wg::GShoulders] = wg::GCopperPauldrons;
+                    heroLook.gear[wg::GChest] = wg::GLinenShirt; heroLook.gear[wg::GLegs] = wg::GWalkingPants; heroLook.gear[wg::GFeet] = wg::GLeatherShoes;
                 }
                 if (!std::strcmp(ut, "map")) { double la, lo; origin.toLatLon(player.position(), la, lo); worldMap.setOpen(true, la, lo); }
             }
@@ -766,15 +767,14 @@ int main(int /*argc*/, char** /*argv*/) {
             // Aktionsleiste (später Kampffähigkeiten): Taste 1–9 löst das Feld aus (kurzes Aufleuchten)
             for (int i = 0; i < 9; ++i)
                 if (window.keyPressed((SDL_Scancode)(SDL_SCANCODE_1 + i))) actionFlash[i] = 0.25f;
-            if (window.keyPressed(SDL_SCANCODE_E) && !flying) {
+            if (window.keyPressed(SDL_SCANCODE_B) && !flying) {   // Taschen öffnen/schließen
                 bagOpen = !bagOpen;
                 if (!bagOpen && !charWin.open) inv.returnHeld();
                 SDL_SetRelativeMouseMode(SDL_FALSE);
             }
-            if (window.keyPressed(SDL_SCANCODE_C) && !flying) {   // Charakterfenster (öffnet die Tasche mit)
+            if (window.keyPressed(SDL_SCANCODE_C) && !flying) {   // Charakterfenster öffnen/schließen (unabhängig von den Taschen)
                 charWin.open = !charWin.open;
-                if (charWin.open) bagOpen = true;
-                else if (!bagOpen) inv.returnHeld();
+                if (!charWin.open && !bagOpen) inv.returnHeld();
                 SDL_SetRelativeMouseMode(SDL_FALSE);
             }
         }
@@ -1262,15 +1262,64 @@ int main(int /*argc*/, char** /*argv*/) {
                     std::snprintf(sub, sizeof sub, "Stufe %d  ·  %s", curChar ? curChar->level : 1, wg::looks::raceName(heroLook.skin));
                     charWin.draw(ui, menu, uiFont, sw, sh, curChar ? curChar->name : std::string("Gast"), sub, heroLook, gearHover, badSlot, (f32)timeSec);
                 }
+                // Taschenleiste unten rechts (wie in WoW, 5 Plätze; der erste ist der Rucksack)
+                const f32 bsl = std::round(slot * 0.9f), bgap = std::round(bsl * 0.14f);
+                const f32 barW = 5.f * bsl + 4.f * bgap;
+                const f32 barX = (f32)sw - barW - std::round(slot * 0.55f), barY = y0 + (slot - bsl) * 0.5f;
+                {
+                    const f32 pad = std::round(bsl * 0.30f);
+                    ui.image({ barX - pad, barY + bsl * 0.5f }, glm::vec2(bsl * 1.25f), -(f32)timeSec * 0.35f, menu.gearTex(), { 1, 1, 1, 1 });
+                    ui.nineSlice(barX - pad, barY - pad, barW + 2.f * pad, bsl + 2.f * pad, menu.panelTex(), { 256, 256 }, 72.f,
+                                 std::round(bsl * 0.6f), { 1, 1, 1, 1 });
+                    const bool shift = window.keyDown(SDL_SCANCODE_LSHIFT) || window.keyDown(SDL_SCANCODE_RSHIFT);
+                    for (int b = 0; b < 5; ++b) {
+                        const f32 x = barX + (f32)b * (bsl + bgap);
+                        const bool over = mx >= x && mx < x + bsl && my >= barY && my < barY + bsl;
+                        const bool lit = b == 0 && bagOpen;
+                        const f32 fr = std::round(bsl * (over ? 0.08f : 0.05f));
+                        ui.rect(x - fr, barY - fr, bsl + 2.f * fr, bsl + 2.f * fr,
+                                lit ? glm::vec4(0.95f, 0.70f, 0.40f, 1.f) : over ? glm::vec4(0.80f, 0.52f, 0.30f, 1.f) : glm::vec4(0.55f, 0.32f, 0.17f, 1.f));
+                        ui.rect(x, barY, bsl, bsl, glm::vec4(0.07f, 0.08f, 0.10f, 0.92f));
+                        const f32 u = bsl / 16.f;
+                        auto px = [&](f32 a, f32 c, f32 w, f32 h, const glm::vec4& col) { ui.rect(x + a * u, barY + c * u, w * u, h * u, col); };
+                        if (b == 0) {   // Rucksack: Leder mit Klappe und Schnalle
+                            const glm::vec4 L(0.55f, 0.36f, 0.20f, 1.f), D(0.36f, 0.22f, 0.12f, 1.f), H(0.72f, 0.50f, 0.30f, 1.f), G(0.92f, 0.70f, 0.32f, 1.f);
+                            px(5, 2, 6, 2, D); px(3, 4, 10, 10, L); px(3, 4, 10, 4, H); px(3, 8, 10, 1, D); px(7, 7, 2, 3, G); px(3, 13, 10, 1, D);
+                        } else {        // leerer Taschenplatz: angedeutete Tasche
+                            const glm::vec4 E(0.35f, 0.40f, 0.48f, 0.35f);
+                            px(5, 3, 6, 2, E); px(4, 5, 8, 8, E);
+                        }
+                        if (over && window.leftClicked()) {
+                            if (shift) bagOpen = !bagOpen;            // Umschalt-Klick: alle Taschen
+                            else if (b == 0) bagOpen = !bagOpen;      // Klick: diese Tasche
+                            if (!bagOpen && !charWin.open) inv.returnHeld();
+                        }
+                        if (over && uiFont.valid() && inv.held.empty()) {
+                            wg::TextStyle ts; ts.outlineWidth = 0.22f;
+                            const std::string tip = b == 0 ? "Rucksack (16 Plätze)  ·  B" : "Leerer Taschenplatz";
+                            const f32 tp = std::round(slot * 0.30f);
+                            uiFont.draw(ui, std::min(mx + 12.f, (f32)sw - uiFont.measure(tip, tp) - 8.f), my - tp * 1.6f, tp, tip, ts);
+                        }
+                    }
+                }
                 if (bagOpen) {
-                    const f32 bs = std::round(slot * 1.1f), bg = std::round(bs * 0.12f);
-                    const f32 bw = 4.f * bs + 3.f * bg, bx = std::round(((f32)sw - bw) * 0.5f), by = std::round((f32)sh * 0.5f - bw * 0.62f);
-                    const f32 frame = std::round(bs * 0.35f);
-                    ui.rect(bx - frame, by - frame * 1.9f, bw + 2.f * frame, bw + frame * 2.9f, glm::vec4(0.36f, 0.25f, 0.16f, 0.94f));
-                    ui.rect(bx - frame * 0.6f, by - frame * 0.4f, bw + frame * 1.2f, bw + frame * 0.8f, glm::vec4(0.22f, 0.15f, 0.10f, 0.9f));
-                    if (uiFont.valid()) {
-                        wg::TextStyle ts; ts.color = glm::vec4(0.92f, 0.97f, 1.f, 1.f); ts.outlineWidth = 0.18f;
-                        uiFont.drawCentered(ui, (f32)sw * 0.5f, by - frame * 1.15f, std::round(bs * 0.42f), "Tasche", ts);
+                    // Fenster des Rucksacks rechts über der Taschenleiste (wie in WoW)
+                    const f32 bs = std::round(slot * 1.0f), bg = std::round(bs * 0.12f);
+                    const f32 bw = 4.f * bs + 3.f * bg;
+                    const f32 bx = std::round((f32)sw - bw - slot * 0.9f), by = std::round(barY - bw - slot * 1.1f);
+                    // Menüstil: Steinrahmen, Holzschild mit Namen, kleines Zahnrad
+                    const f32 frame = std::round(bs * 0.55f);
+                    ui.nineSlice(bx - frame, by - frame * 1.2f, bw + 2.f * frame, bw + frame * 2.2f, menu.panelTex(), { 256, 256 }, 72.f,
+                                 std::round(bs * 0.7f), { 1, 1, 1, 0.97f });
+                    const f32 tw = bw * 0.78f, th = std::round(bs * 0.62f), tx = bx + (bw - tw) * 0.5f, ty = by - frame * 1.2f - th * 0.45f;
+                    ui.image({ tx + tw, ty + th * 0.5f }, glm::vec2(th * 1.15f), (f32)timeSec * 0.3f, menu.gearTex(), { 1, 1, 1, 1 });
+                    ui.nineSlice(tx, ty, tw, th, menu.plaqueTex(), { 320, 96 }, 44.f, std::round(th * 0.55f), { 1, 1, 1, 1 });
+                    {
+                        wg::TextStyle plq;
+                        plq.color = { 0.08f, 0.13f, 0.20f, 1.f };
+                        plq.outline = { 0.92f, 0.97f, 1.f, 0.55f };
+                        plq.outlineWidth = 0.06f;
+                        menu.titleFont().drawCentered(ui, tx + tw * 0.5f, ty + th * 0.5f, std::round(th * 0.5f), "Rucksack", plq);
                     }
                     for (int k = 0; k < wg::Inventory::kBag; ++k)
                         drawSlot(wg::Inventory::kHotbar + k, bx + (f32)(k % 4) * (bs + bg), by + (f32)(k / 4) * (bs + bg), bs, false);
@@ -1471,7 +1520,7 @@ int main(int /*argc*/, char** /*argv*/) {
             else if (flying)
                 bgfx::dbgTextPrintf(1, 2, 0x07, "FLUG: WASD | Q/E runter/hoch | Shift schnell | Maus halten: umsehen | F landen");
             else
-                bgfx::dbgTextPrintf(1, 2, 0x07, "1-9: Aktionsleiste | E: Tasche | Mausrad: Zoom | F3: Ansicht | ESC: Menue | M: Karte");
+                bgfx::dbgTextPrintf(1, 2, 0x07, "1-9: Aktionsleiste | B: Tasche | C: Charakter | Mausrad: Zoom | F3: Ansicht | ESC: Menue | M: Karte");
             break;
         }
 

@@ -20,7 +20,7 @@ namespace wg {
 
 constexpr u8 kFirstGear = 200;
 
-enum GearId : u8 { GLeatherCap = kFirstGear, GTravelCloak, GCopperPauldrons, GearEnd };
+enum GearId : u8 { GLeatherCap = kFirstGear, GTravelCloak, GCopperPauldrons, GLinenShirt, GWalkingPants, GLeatherShoes, GearEnd };
 
 struct GearDef {
     u8 id;
@@ -34,6 +34,9 @@ inline constexpr GearDef kGear[] = {
     { GLeatherCap,      "Lederkappe",            GHead,      { 0.58f, 0.38f, 0.22f }, "Platzhalter – weiches Leder" },
     { GTravelCloak,     "Wanderumhang",          GBack,      { 0.26f, 0.48f, 0.30f }, "Platzhalter – grober Stoff" },
     { GCopperPauldrons, "Kupferschulterstücke",  GShoulders, { 0.85f, 0.50f, 0.26f }, "Platzhalter – gehämmertes Kupfer" },
+    { GLinenShirt,      "Leinenhemd",            GChest,     { 0.86f, 0.80f, 0.66f }, "Einstiegskleidung – grobes Leinen" },
+    { GWalkingPants,    "Wanderhose",            GLegs,      { 0.40f, 0.45f, 0.30f }, "Einstiegskleidung – fester Stoff" },
+    { GLeatherShoes,    "Lederschuhe",           GFeet,      { 0.48f, 0.30f, 0.17f }, "Einstiegskleidung – weiches Leder" },
 };
 
 inline bool isGear(u8 id) { return id >= kFirstGear && id < GearEnd; }

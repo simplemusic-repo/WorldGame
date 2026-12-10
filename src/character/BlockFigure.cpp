@@ -157,6 +157,10 @@ void addGearParts(std::vector<FigVertex>& v, const PartDef& pd, int part, const 
         }
         break;
     case 1:   // Rumpf
+        if (lk.gear[GChest] == GLinenShirt)
+            addPatchBox(v, pd, { -5.45f, 2.0f, -3.2f }, { 5.45f, 11.15f, 3.2f }, kLinenPatch);
+        if (lk.gear[GLegs] == GWalkingPants)   // Hosenbund am Rumpf
+            addPatchBox(v, pd, { -5.5f, -0.05f, -3.25f }, { 5.5f, 2.3f, 3.25f }, kPantsPatch);
         if (lk.gear[GBack] == GTravelCloak) {
             addPatchBox(v, pd, { -5.1f, -2.0f, -3.8f }, { 5.1f, 11.0f, -3.0f }, kClothPatch);
             addPatchBox(v, pd, { -5.45f, 10.2f, -3.9f }, { 5.45f, 11.2f, -2.2f }, kClothPatch);   // Kragen über den Schultern
@@ -165,11 +169,21 @@ void addGearParts(std::vector<FigVertex>& v, const PartDef& pd, int part, const 
         }
         break;
     case 2: case 3:   // Arme
+        if (lk.gear[GChest] == GLinenShirt)   // kurze Ärmel
+            addPatchBox(v, pd, { -1.95f, -3.6f, -1.95f }, { 1.95f, 0.7f, 1.95f }, kLinenPatch);
         if (lk.gear[GShoulders] == GCopperPauldrons) {
             const f32 out = part == 2 ? -1.f : 1.f;   // nach außen etwas weiter
             addPatchBox(v, pd, { -2.3f + out * 0.35f, -2.4f, -2.3f }, { 2.3f + out * 0.35f, 1.4f, 2.3f }, kCopperPatch);
             addPatchBox(v, pd, { -1.2f + out * 0.35f, 1.4f, -1.8f }, { 1.2f + out * 0.35f, 2.1f, 1.8f }, kCopperPatch);
             addPatchBox(v, pd, { -2.4f + out * 0.35f, -2.6f, -2.4f }, { 2.4f + out * 0.35f, -2.1f, 2.4f }, kLeatherPatch);   // Lederrand
+        }
+        break;
+    case 4: case 5:   // Beine
+        if (lk.gear[GLegs] == GWalkingPants)
+            addPatchBox(v, pd, { -2.65f, -8.4f, -2.65f }, { 2.65f, 0.1f, 2.65f }, kPantsPatch);
+        if (lk.gear[GFeet] == GLeatherShoes) {
+            addPatchBox(v, pd, { -2.7f, -10.4f, -2.7f }, { 2.7f, -8.2f, 3.3f }, kLeatherPatch);
+            addPatchBox(v, pd, { -2.75f, -11.05f, -2.75f }, { 2.75f, -10.4f, 3.4f }, kSolePatch);
         }
         break;
     default: break;

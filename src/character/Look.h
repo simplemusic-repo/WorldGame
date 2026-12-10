@@ -69,6 +69,10 @@ constexpr Patch kSkinPatch  { 478.f, 210.f, 538.f, 270.f };
 constexpr Patch kLeatherPatch { 478.f, 278.f, 538.f, 338.f };   // Ausrüstung: Leder
 constexpr Patch kClothPatch   { 478.f, 346.f, 538.f, 406.f };   // Ausrüstung: Stoff (Umhang)
 constexpr Patch kCopperPatch  { 478.f, 414.f, 538.f, 474.f };   // Ausrüstung: Kupfer
+// freie Fläche unten zwischen den Beinen der beiden Figuren
+constexpr Patch kLinenPatch   { 448.f, 712.f, 508.f, 772.f };   // Leinenhemd
+constexpr Patch kPantsPatch   { 448.f, 784.f, 508.f, 844.f };   // Wanderhose
+constexpr Patch kSolePatch    { 448.f, 856.f, 508.f, 916.f };   // Schuhsohle (dunkles Leder)
 
 // Tileset (RGBA8, Hintergrund schon gefüllt) für dieses Aussehen bemalen
 void paint(std::vector<u8>& rgba, int w, int h, const Look& look);

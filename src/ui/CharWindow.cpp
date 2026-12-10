@@ -63,6 +63,15 @@ void CharWindow::drawGearIcon(UiRenderer& ui, f32 x, f32 y, f32 sz, u8 id) {
     case GCopperPauldrons:   // zwei Schulterstücke
         for (const f32 o : { 1.f, 9.f }) { px(o, 5, 6, 2, lt); px(o, 7, 6, 3, c); px(o, 10, 6, 1, dk); }
         break;
+    case GLinenShirt:   // Hemd mit kurzen Ärmeln
+        px(5, 3, 6, 1, dk); px(2, 4, 12, 3, c); px(4, 7, 8, 6, c); px(2, 6, 2, 1, dk); px(12, 6, 2, 1, dk); px(7, 4, 2, 2, lt);
+        break;
+    case GWalkingPants:   // Hose
+        px(4, 3, 8, 2, dk); px(4, 5, 8, 3, c); px(4, 8, 3, 5, c); px(9, 8, 3, 5, c); px(7, 5, 2, 2, lt);
+        break;
+    case GLeatherShoes:   // zwei Schuhe
+        for (const f32 o : { 2.f, 9.f }) { px(o, 6, 3, 4, c); px(o, 10, 5, 2, c); px(o, 12, 5, 1, dk); px(o, 6, 3, 1, lt); }
+        break;
     default:
         px(4, 4, 8, 8, c);
         break;
