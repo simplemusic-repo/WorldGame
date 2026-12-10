@@ -5,10 +5,11 @@ Siedlungs-Baker – Orte (Weiler, Dorf, Stadt, Großstadt) aus Overture Maps div
 seine Dörfer und Städte selbst (Häuser, Ortsstraßen) – gespeichert wird nur Lage, Art und Größe.
 
 settlements.bin:
-  "WGST" u32 version=1 | u32 tileCount | f32 tileDeg (1°) | f32 unitsPerDeg | index[tileCount] (i32 tx, i32 ty, u64 off, u32 size)
+  "WGST" u32 version=2 | u32 tileCount | f32 tileDeg (1°) | f32 unitsPerDeg | index[tileCount] (i32 tx, i32 ty, u64 off, u32 size)
   Kachel (zstd): varint anzahl; je Ort: zickzack-varint dx, dy (Einheiten, Differenz zum vorigen Ort,
   der erste zur Kachelecke), u8 klasse (0 Weiler, 1 Dorf, 2 Stadt, 3 Großstadt, 4 Megastadt),
-  varint einwohner/10 (0 = unbekannt)
+  varint einwohner/10 (0 = unbekannt), u8 namenslänge + Name (UTF-8, deutsch wenn vorhanden, sonst
+  der Landesname; höchstens 60 Byte)
 """
 import argparse, json, os, struct, urllib.request
 from collections import defaultdict
@@ -61,19 +62,26 @@ def main():
         x0, y0, x1, y1 = map(float, a.bbox.split(","))
         where = f" AND bbox.xmin >= {x0} AND bbox.xmax < {x1} AND bbox.ymin >= {y0} AND bbox.ymax < {y1}"
     rows = con.execute(f"""
-        SELECT ST_X(geometry) AS x, ST_Y(geometry) AS y, class, population
+        SELECT ST_X(geometry) AS x, ST_Y(geometry) AS y, class, population,
+               COALESCE(map_extract(names.common, 'de')[1], names.primary) AS name
         FROM read_parquet('s3://overturemaps-us-west-2/release/{rel}/theme=divisions/type=division/*', hive_partitioning=1)
         WHERE subtype = 'locality' AND ST_GeometryType(geometry) = 'POINT' {where}
     """).fetchall()
     print("Orte:", len(rows))
     tiles = defaultdict(list)
     stats = defaultdict(int)
-    for x, y, cls, pop in rows:
+    for x, y, cls, pop, name in rows:
         if x is None or y is None:
             continue
         c = CLASSES.get(cls or "", 1 if (pop or 0) < 5000 else 2)
         stats[c] += 1
-        tiles[(int(x // 1), int(y // 1))].append((int(round(x * Q)), int(round(y * Q)), c, int((pop or 0) // 10)))
+        nb = (name or "").encode("utf-8")[:60]
+        while nb:   # nicht mitten in einem Zeichen abschneiden
+            try:
+                nb.decode("utf-8"); break
+            except UnicodeDecodeError:
+                nb = nb[:-1]
+        tiles[(int(x // 1), int(y // 1))].append((int(round(x * Q)), int(round(y * Q)), c, int((pop or 0) // 10), nb))
     print("Klassen:", dict(stats))
     cctx = zstandard.ZstdCompressor(level=19)
     blobs = []
@@ -81,14 +89,14 @@ def main():
         pts.sort()
         buf = bytearray(varint(len(pts)))
         px, py = int(tx * Q), int(ty * Q)
-        for x, y, c, p in pts:
-            buf += varint(zz(x - px)) + varint(zz(y - py)) + bytes([c]) + varint(p)
+        for x, y, c, p, nb in pts:
+            buf += varint(zz(x - px)) + varint(zz(y - py)) + bytes([c]) + varint(p) + bytes([len(nb)]) + nb
             px, py = x, y
         blobs.append((tx, ty, cctx.compress(bytes(buf))))
     os.makedirs(a.out, exist_ok=True)
     head = 20 + 20 * len(blobs)
     with open(os.path.join(a.out, "settlements.bin"), "wb") as f:
-        f.write(b"WGST" + struct.pack("<IIff", 1, len(blobs), 1.0, Q))
+        f.write(b"WGST" + struct.pack("<IIff", 2, len(blobs), 1.0, Q))
         off = head
         for tx, ty, b in blobs:
             f.write(struct.pack("<iiQI", tx, ty, off, len(b)))
