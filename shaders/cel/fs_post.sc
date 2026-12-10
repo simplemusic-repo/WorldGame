@@ -104,6 +104,13 @@ void main()
         col = clamp(col + (cM - blur) * u_post.w, 0.0, 1.0);
     }
 
+    // ── Ferne weichzeichnen (Alpha der Szene = Schärfe; Himmel bleibt scharf) ──
+    if (u_grade.x > 0.5)
+    {
+        float sharp = texture2DLod(s_scene, uv, 0.0).a;
+        vec3  far   = texture2D(s_blur, uv).rgb;
+        col = mix(col, far, (1.0 - sharp) * 0.85);
+    }
     // ── Farbstimmung wie in gemalten Abenteuerspielen ──────────
     if (u_grade.x > 0.5)
     {

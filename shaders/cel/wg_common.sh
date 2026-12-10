@@ -112,10 +112,11 @@ vec3 wg_toon(vec3 albedo, vec3 n, vec3 V, vec3 L, float sh, vec4 lc, float edge,
 // Luftperspektive: mit der Entfernung heller und bläulicher (vor dem Dunst)
 vec3 wg_aerial(vec3 c, float dist, vec3 fogC)
 {
-    float a = smoothstep(120.0, 4500.0, dist) * 0.30;
+    // Luftperspektive (wie in WoW): mit der Entfernung heller, bläulicher, flauer – ferne Berge werden Silhouetten
+    float a = smoothstep(150.0, 3500.0, dist) * 0.42 + smoothstep(3500.0, 14000.0, dist) * 0.30;
     vec3  haze = fogC * vec3(0.86, 0.95, 1.10) + vec3(0.02, 0.03, 0.05);
     float l = dot(c, vec3(0.299, 0.587, 0.114));
-    c = mix(c, vec3_splat(l), smoothstep(200.0, 6000.0, dist) * 0.35);   // Ferne: weniger Sättigung und Kontrast
+    c = mix(c, vec3_splat(l), smoothstep(200.0, 6000.0, dist) * 0.45);   // Ferne: weniger Sättigung und Kontrast
     return mix(c, haze, a);
 }
 

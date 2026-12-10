@@ -172,5 +172,7 @@ void main()
         float fogA = 1.0 - exp(-dist / mix(9.0, 22.0, dark));
         c = mix(c * mix(0.35, 1.0, dark), murk, fogA * u_uw.x);
     }
-    gl_FragColor = vec4(clamp(c, 0.0, 1.0), 1.0);
+    // Alpha = Schärfe für die Nachbearbeitung: ferne Dinge werden dort weichgezeichnet (nur Silhouetten)
+    float sharp = 1.0 - smoothstep(u_fogParams.y * 0.18, u_fogParams.y * 0.75, dist);
+    gl_FragColor = vec4(clamp(c, 0.0, 1.0), sharp);
 }

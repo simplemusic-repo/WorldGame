@@ -444,10 +444,13 @@ void RoadNet::buildProfile(Line& l, const Tile& tile) const {
     }
     // Straße dicht neben einem Gleis (Daten liegen fast aufeinander, die Fahrbahn ist breiter gezeichnet):
     // seitlich vom Gleis wegschieben, damit beide nebeneinander Platz haben
-    if (!isRail(l.type) && dp.size() >= 2) {
+    const bool selfRail = isRail(l.type) && roadClass(l.type) != RTram && roadClass(l.type) != RSubway;
+    if ((!isRail(l.type) || selfRail) && dp.size() >= 2) {
         std::vector<std::pair<glm::vec2, glm::vec2>> rails;
         const f32 hwS = roadHalfWidth(l.type);
-        const f32 need = hwS + 1.5f + 1.2f;   // halbe Fahrbahn + Schotterbett + Abstand
+        // Straße: halbe Fahrbahn + Schotterbett + Abstand; Gleis neben Gleis: 4,5 m Gleismitte (jedes weicht zur Hälfte)
+        const f32 need = selfRail ? 4.5f : hwS + 1.5f + 1.2f;
+        const f32 share = selfRail ? 0.5f : 1.f;
         const i32 cx0 = (i32)std::floor((l.mn.x - 30.f) / kCell), cx1 = (i32)std::floor((l.mx.x + 30.f) / kCell);
         const i32 cz0 = (i32)std::floor((l.mn.y - 30.f) / kCell), cz1 = (i32)std::floor((l.mx.y + 30.f) / kCell);
         std::vector<u32> cand;
@@ -460,6 +463,7 @@ void RoadNet::buildProfile(Line& l, const Tile& tile) const {
         cand.erase(std::unique(cand.begin(), cand.end()), cand.end());
         for (u32 id : cand) {
             const Line& o = *tile.lines[id];
+            if (&o == &l) continue;
             const u8 oc = roadClass(o.type);
             if (!isRail(o.type) || oc == RTram || oc == RSubway) continue;
             if (o.mx.x + need < l.mn.x || o.mn.x - need > l.mx.x || o.mx.y + need < l.mn.y || o.mn.y - need > l.mx.y) continue;
@@ -492,7 +496,8 @@ void RoadNet::buildProfile(Line& l, const Tile& tile) const {
                     const f32 dd = glm::length(dp[i] - q);
                     if (dd >= need) continue;
                     const f32 sd = glm::dot(dp[i] - q, nrm) >= 0.f ? 1.f : -1.f;   // vom Gleis weg
-                    const glm::vec2 push = nrm * (sd * (need - dd));
+                    if (dd < 0.05f) continue;   // genau aufeinander (Anschluss/Weiche): nicht schieben
+                    const glm::vec2 push = nrm * (sd * (need - dd) * share);
                     if (glm::length(push) > glm::length(shift[i])) shift[i] = push;
                 }
             }
@@ -553,7 +558,7 @@ void RoadNet::buildProfile(Line& l, const Tile& tile) const {
     // einer Brücke darüber (ca. 6,5 m lichte Höhe, Rampen von je ~70 m). Kreuzungspunkte aus den Rohlinien.
     {
         const u8 cls = roadClass(l.type);
-        const bool canBridge = !isRail(l.type) && !(l.type & kRoadLink) && cls != RMotorway;
+        const bool canBridge = !isRail(l.type) && !(l.type & kRoadLink);   // auch die Autobahn – über Gleise
         if (canBridge && n >= 2) {
             auto segX = [](glm::vec2 p1, glm::vec2 p2, glm::vec2 q1, glm::vec2 q2, f32& tOut) {
                 const glm::vec2 r = p2 - p1, sv = q2 - q1;
@@ -587,7 +592,8 @@ void RoadNet::buildProfile(Line& l, const Tile& tile) const {
                 const Line& o = *tile.lines[id];
                 if (&o == &l) continue;
                 const u8 oc = roadClass(o.type);
-                const bool under = isRail(o.type) ? (oc != RTram && oc != RSubway) : (oc == RMotorway && !(o.type & kRoadLink));
+                const bool under = isRail(o.type) ? (oc != RTram && oc != RSubway)
+                                                  : (cls != RMotorway && oc == RMotorway && !(o.type & kRoadLink));
                 if (!under) continue;
                 if (o.mx.x < l.mn.x || o.mn.x > l.mx.x || o.mx.y < l.mn.y || o.mn.y > l.mx.y) continue;
                 for (size_t j = 1; j < o.pts.size(); ++j) {
@@ -603,7 +609,10 @@ void RoadNet::buildProfile(Line& l, const Tile& tile) const {
                 }
             }
             if (!crossAt.empty()) {
-                constexpr f32 kClear = 7.0f, kRamp = 75.f, kFlat = 18.f;
+                // große Straßen steigen viel sanfter an (lange Rampen, lange Brücken)
+                const f32 kClear = 7.0f;
+                const f32 kRamp = cls == RMotorway ? 260.f : cls == RTrunk ? 180.f : cls == RPrimary ? 110.f : 75.f;
+                const f32 kFlat = cls <= RTrunk ? 45.f : 18.f;
                 for (size_t i = 0; i < n; ++i) {
                     f32 add = 0.f;
                     for (const f32 c : crossAt) {
