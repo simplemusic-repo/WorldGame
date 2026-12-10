@@ -927,10 +927,11 @@ VoxelWorld::Built VoxelWorld::build(const Job& job) const {
         const f32 fS0 = (f32)S, pad = 40.f + fS0;
         std::vector<RoadSeg> rs;
         m_roads->query((f32)bx0 * fS0 - pad, (f32)bz0 * fS0 - pad, (f32)(bx0 + C) * fS0 + pad, (f32)(bz0 + C) * fS0 + pad, rs);
-        if (L >= 3)   // fern: nur Autobahnen, Bundesstraßen und Hauptstrecken der Bahn
+        if (L >= 3)   // fern: große Straßen (mit Auffahrten) und alle Eisenbahngleise
             rs.erase(std::remove_if(rs.begin(), rs.end(), [](const RoadSeg& r) {
                 const u8 c = roadClass(r.type);
-                return (r.type & kRoadLink) || !(c == RMotorway || c == RTrunk || c == RRail); }), rs.end());
+                if (isRail(r.type)) return c == RTram || c == RSubway;   // alle Eisenbahngleise (sonst enden sie fern an Stückgrenzen)
+                return c > RPrimary; }), rs.end());
         if (L == 0) for (const RoadSeg& r : rs) (isRail(r.type) ? railSegs : roadSegs).push_back(r);
         if (!rs.empty()) {
             for (i32 lz = -1; lz <= C; ++lz)
