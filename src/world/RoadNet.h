@@ -44,8 +44,8 @@ inline bool isRail(u8 t)    { return roadClass(t) >= 16; }
 // halbe Breite der Fahrbahn bzw. des Schotterbetts (m)
 inline f32 roadHalfWidth(u8 t) {
     switch (roadClass(t)) {
-    case RMotorway:  return (t & kRoadLink) ? 3.5f : 14.5f;  // zwei Richtungsfahrbahnen je 3 Spuren + Seitenstreifen, Mittelstreifen
-    case RTrunk:     return (t & kRoadLink) ? 3.5f : 7.5f;
+    case RMotorway:  return (t & kRoadLink) ? 3.5f : 7.0f;   // eine Richtungsfahrbahn (in den Daten getrennt): 3 Spuren + Seitenstreifen
+    case RTrunk:     return (t & kRoadLink) ? 3.5f : 5.5f;
     case RPrimary:   return 4.0f;
     case RSecondary: return 3.6f;
     case RTertiary:  return 3.0f;

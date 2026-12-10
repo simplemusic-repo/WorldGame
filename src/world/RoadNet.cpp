@@ -558,7 +558,7 @@ void RoadNet::buildProfile(Line& l, const Tile& tile) const {
     // einer Brücke darüber (ca. 6,5 m lichte Höhe, Rampen von je ~70 m). Kreuzungspunkte aus den Rohlinien.
     {
         const u8 cls = roadClass(l.type);
-        const bool canBridge = !isRail(l.type) && !(l.type & kRoadLink);   // auch die Autobahn – über Gleise
+        const bool canBridge = !isRail(l.type);   // auch Autobahn und Auffahrten – über Gleise
         if (canBridge && n >= 2) {
             auto segX = [](glm::vec2 p1, glm::vec2 p2, glm::vec2 q1, glm::vec2 q2, f32& tOut) {
                 const glm::vec2 r = p2 - p1, sv = q2 - q1;
@@ -611,8 +611,9 @@ void RoadNet::buildProfile(Line& l, const Tile& tile) const {
             if (!crossAt.empty()) {
                 // große Straßen steigen viel sanfter an (lange Rampen, lange Brücken)
                 const f32 kClear = 7.0f;
-                const f32 kRamp = cls == RMotorway ? 260.f : cls == RTrunk ? 180.f : cls == RPrimary ? 110.f : 75.f;
-                const f32 kFlat = cls <= RTrunk ? 45.f : 18.f;
+                const bool link = (l.type & kRoadLink) != 0;
+                const f32 kRamp = link ? 70.f : cls == RMotorway ? 260.f : cls == RTrunk ? 180.f : cls == RPrimary ? 110.f : 75.f;
+                const f32 kFlat = (cls <= RTrunk && !link) ? 45.f : 18.f;
                 for (size_t i = 0; i < n; ++i) {
                     f32 add = 0.f;
                     for (const f32 c : crossAt) {
