@@ -21,8 +21,11 @@ void main()
     // (Laub wiegt im Fragment-Shader: nur die Blätter in der Fläche bewegen sich, Kanten bleiben fest)
     v_worldPos  = pos;
     v_normal    = n;
-    v_color0    = a_color0;
+    // a: Umgebungsverdeckung (Bit 0–1) und Himmelslicht (Bit 2–7)
+    float aB    = floor(a_color0.a * 255.0 + 0.5);
+    float aoL   = mod(aB, 4.0);
+    v_color0    = vec4(a_color0.rgb, aoL / 3.0);
     v_info      = vec2(t3.x, t3.z);
-    v_flow      = vec2(t3.w, face);
+    v_flow      = vec2(t3.w, floor(aB / 4.0) / 63.0);   // y: Himmelslicht (Höhlen dunkel)
     gl_Position = mul(u_viewProj, vec4(pos, 1.0));
 }

@@ -46,9 +46,11 @@ struct Rng {
     i32 i(i32 lo, i32 hi) { return lo + (i32)(f() * (f32)(hi - lo + 1)); }
 };
 
-inline u32 packTint(const glm::vec3& c, f32 ao) {
-    auto b = [](f32 v) { return (u32)std::clamp((i32)std::lround(v * 255.f), 0, 255); };
-    return b(c.r * 0.5f) | (b(c.g * 0.5f) << 8) | (b(c.b * 0.5f) << 16) | (b(ao) << 24);
+// a: Umgebungsverdeckung in 4 Stufen (Bit 0–1) und Himmelslicht in 64 Stufen (Bit 2–7, Höhlen dunkel)
+inline u32 packTintSky(const glm::vec3& c, f32 ao, u8 sky) {
+    auto b = [](f32 v) { return (u32)std::clamp((int)std::lround(v * 255.f), 0, 255); };
+    const u32 a = (u32)std::clamp((int)std::lround(ao * 3.f), 0, 3) | ((u32)std::min<u8>(sky, 63) << 2);
+    return b(c.r * 0.5f) | (b(c.g * 0.5f) << 8) | (b(c.b * 0.5f) << 16) | (a << 24);
 }
 
 // ── Säulen: Höhe, Wasser, Material, Biomfarbe ──────────────
@@ -68,6 +70,84 @@ struct Col {
     f32 fx = 0.f, fz = 0.f;     // Strömung im Fluss (m/s, Welt x/z), 0 bei Seen und Meer
     bool riverBank = false;     // Flussufer (Kies und Sand)
 };
+
+// ── Höhlen ──────────────────────────────────────────────────
+// Gänge: dort, wo zwei weiche 3D-Rauschfelder gleichzeitig nahe ihrer Mitte liegen (lange, gewundene
+// Röhren), dazu ab und zu größere Kammern. Nicht überall: nur in Höhlengegenden, nie unter Wasser.
+// Eingänge: in manchen Flecken dürfen die Gänge bis an die Oberfläche (Mulden, Löcher im Hang).
+inline f32 cvHash(i32 x, i32 y, i32 z, u32 s) {
+    u32 h = (u32)x * 374761393u + (u32)y * 668265263u + (u32)z * 2147483647u + s * 2246822519u;
+    h = (h ^ (h >> 13)) * 1274126177u;
+    return (f32)((h ^ (h >> 16)) & 0xFFFF) / 65535.f;
+}
+inline f32 cvSmooth(f32 t) { return t * t * (3.f - 2.f * t); }
+inline f32 cvNoise3(f32 x, f32 y, f32 z, u32 s) {
+    const i32 xi = (i32)std::floor(x), yi = (i32)std::floor(y), zi = (i32)std::floor(z);
+    const f32 fx = cvSmooth(x - (f32)xi), fy = cvSmooth(y - (f32)yi), fz = cvSmooth(z - (f32)zi);
+    f32 r = 0.f;
+    for (int k = 0; k < 8; ++k) {
+        const int dx = k & 1, dy = (k >> 1) & 1, dz = k >> 2;
+        r += cvHash(xi + dx, yi + dy, zi + dz, s) * (dx ? fx : 1.f - fx) * (dy ? fy : 1.f - fy) * (dz ? fz : 1.f - fz);
+    }
+    return r;
+}
+inline f32 cvNoise2(f32 x, f32 z, u32 s) { return cvNoise3(x, 0.5f, z, s); }
+
+} // namespace
+
+bool VoxelWorld::caveAir(i32 x, i32 y, i32 z, i32 top) {
+    if (y > top) return false;
+    const i32 depth = top - y;
+    if (depth > 52) return false;
+    const f32 reg = cvNoise2((f32)x / 240.f, (f32)z / 240.f, 71);   // Höhlengegend?
+    if (reg < 0.40f) return false;
+    const f32 fx = (f32)x, fy = (f32)y, fz = (f32)z;
+    // Eingänge: schräge Rampen von der Oberfläche hinab (eine je 80-m-Zelle mit Glück), in Mulden und Hänge
+    {
+        constexpr i32 kE = 80;
+        const i32 ecx = (i32)std::floor(fx / (f32)kE), ecz = (i32)std::floor(fz / (f32)kE);
+        for (i32 dz = -1; dz <= 1; ++dz)
+            for (i32 dx = -1; dx <= 1; ++dx) {
+                const i32 cx = ecx + dx, cz = ecz + dz;
+                if (cvHash(cx, 0, cz, 91) > 0.55f) continue;
+                const f32 ex = ((f32)cx + 0.2f + 0.6f * cvHash(cx, 1, cz, 93)) * (f32)kE;
+                const f32 ez = ((f32)cz + 0.2f + 0.6f * cvHash(cx, 2, cz, 95)) * (f32)kE;
+                const f32 a = cvHash(cx, 3, cz, 97) * 6.2831853f;
+                const f32 ux = std::sin(a), uz = std::cos(a);
+                const f32 rx = fx + 0.5f - ex, rz = fz + 0.5f - ez;
+                const f32 along = rx * ux + rz * uz, perp = std::abs(rx * uz - rz * ux);
+                if (along < -1.f || along > 30.f) continue;
+                const f32 w = 1.6f + 0.5f * std::sin(along * 0.4f + (f32)cx);   // Breite schwankt
+                if (perp > w) continue;
+                const f32 want = along * 0.8f;   // etwa 40° hinab
+                const f32 lo = along < 6.f ? -1.f : want - 1.0f;   // vorn ein offener Einschnitt, dann Decke darüber
+                if ((f32)depth >= lo && (f32)depth <= want + 2.6f) return true;
+            }
+    }
+    if (depth < 3) return false;
+    const f32 a = cvNoise3(fx / 26.f, fy / 14.f, fz / 26.f, 75) - 0.5f;
+    const f32 b = cvNoise3(fx / 26.f, fy / 14.f, fz / 26.f, 77) - 0.5f;
+    const f32 r = 0.0042f * std::clamp((reg - 0.40f) / 0.12f, 0.f, 1.f);
+    if (a * a + b * b < r) return true;
+    // zweites Gangnetz mit anderer Richtung und Größe: kreuzt das erste – Abzweigungen und Gabelungen
+    const f32 a2 = cvNoise3(fx / 18.f, fy / 11.f, fz / 34.f, 83) - 0.5f;
+    const f32 b2 = cvNoise3(fx / 34.f, fy / 11.f, fz / 18.f, 85) - 0.5f;
+    if (depth >= 4 && a2 * a2 + b2 * b2 < r * 0.8f) return true;
+    // Kammern: große Blasen, nur in der Tiefe
+    if (depth >= 6 && cvNoise2(fx / 48.f, fz / 48.f, 81) > 0.62f) {
+        const f32 c = cvNoise3(fx / 13.f, fy / 8.f, fz / 13.f, 79);
+        if (c > 0.80f) return true;
+    }
+    return false;
+}
+
+i32 VoxelWorld::caveFloor(i32 x, i32 z, i32 top) {
+    for (i32 y = top - 4; y > top - 52; --y)
+        if (caveAir(x, y, z, top) && caveAir(x, y + 1, z, top) && !caveAir(x, y - 1, z, top)) return y;   // Boden: y-1
+    return INT_MIN;
+}
+
+namespace {
 
 struct Gen {
     WorldData* W;
@@ -861,7 +941,8 @@ VoxelWorld::Built VoxelWorld::build(const Job& job) const {
         if (!trees.empty()) ymax += kTreeTall;
         for (const EditPt& e : job.edits) { ymin = std::min(ymin, e.y); ymax = std::max(ymax, e.y); }
     }
-    ymin -= 1 + (L == 0 ? 0 : 0);
+    if (L == 0) ymin -= 54;   // Platz für Höhlen unter der Oberfläche
+    ymin -= 1;
     ymin -= 4;   // Platz für die Schürzen an den Rändern (Übergang der Stufen)
     ymax += 1;
 
@@ -873,7 +954,10 @@ VoxelWorld::Built VoxelWorld::build(const Job& job) const {
             const Col& c = cols[(size_t)(lz + 1) * CP + (lx + 1)];
             for (i32 y = ymin; y <= ymax; ++y) {
                 u8 b = BAir;
-                if (y <= c.top) b = y == c.top ? c.surf : (y > c.top - c.subN ? c.sub : c.rock);
+                if (y <= c.top) {
+                    b = y == c.top ? c.surf : (y > c.top - c.subN ? c.sub : c.rock);
+                    if (L == 0 && c.wtop <= c.top + 1 && caveAir(bx0 + lx, y, bz0 + lz, c.top)) b = BAir;   // Höhle
+                }
                 else if (y < c.wtop) b = BWater;
                 else if (c.canopyH > 0 && y <= c.top + c.canopyH) {
                     b = (L == 1 && y <= c.top + std::max(1, c.canopyH / 3)) ? BLogOak : c.canopyLeaf;
@@ -936,6 +1020,13 @@ VoxelWorld::Built VoxelWorld::build(const Job& job) const {
                 if (!same) edges |= (u8)(1 << k);
             }
         }
+        // Himmelslicht: Flächen unter der Oberfläche (Höhlen) werden mit der Tiefe dunkel
+        u8 skyL = 63;
+        if (L == 0 && !water) {
+            const i32 qx = std::clamp(q.x, -1, C), qz = std::clamp(q.z, -1, C);
+            const i32 depth = cols[(size_t)(qz + 1) * CP + (qx + 1)].top - q.y;
+            if (depth > 0) skyL = (u8)std::clamp((int)std::lround(63.f * (1.f - (f32)depth / 6.f)), 0, 63);
+        }
         // Bodenflecken weich einblenden: an jeder Ecke der Oberseite zur mittleren Farbe der Böden ringsum
         // tönen (zwei Blöcke weit, innen stärker gewichtet) – am Rand eines Flecks die Farbe der Umgebung,
         // nach innen die eigene
@@ -979,7 +1070,7 @@ VoxelWorld::Built VoxelWorld::build(const Job& job) const {
             if (yTopOff != 0.f && (top || cv[k] > 0.5f)) pw.y -= yTopOff * fS;
             BlockVertex v;
             v.x = pw.x; v.y = pw.y; v.z = pw.z;
-            v.tint = packTint(top ? glm::min(tint * blend[k], glm::vec3(1.99f)) : tint, ao[k]);
+            v.tint = packTintSky(top ? glm::min(tint * blend[k], glm::vec3(1.99f)) : tint, ao[k], skyL);
             v.layer = layer; v.face = (u8)f; v.flags = flags; v.edgeSize = (u8)(edges | sizeBits);
             vv.push_back(v);
             mn = glm::min(mn, pw); mx = glm::max(mx, pw);
@@ -1016,7 +1107,7 @@ VoxelWorld::Built VoxelWorld::build(const Job& job) const {
                 const glm::vec3 pw = c * fS;
                 BlockVertex v;
                 v.x = pw.x; v.y = pw.y; v.z = pw.z;
-                v.tint = packTint(glm::vec3(1.f), 1.f);
+                v.tint = packTintSky(glm::vec3(1.f), 1.f, 63);
                 v.layer = layer; v.face = (u8)f; v.flags = flags; v.edgeSize = sizeBits;
                 out.v.push_back(v);
                 mn = glm::min(mn, pw); mx = glm::max(mx, pw);
@@ -1054,7 +1145,7 @@ VoxelWorld::Built VoxelWorld::build(const Job& job) const {
                     const glm::vec3 pw = (o + c) * fS;
                     BlockVertex v;
                     v.x = pw.x; v.y = pw.y; v.z = pw.z;
-                    v.tint = packTint(glm::vec3(1.f), 1.f);
+                    v.tint = packTintSky(glm::vec3(1.f), 1.f, 63);
                     v.layer = layer; v.face = f; v.flags = flags; v.edgeSize = sizeBits;
                     out.v.push_back(v);
                     mn = glm::min(mn, pw); mx = glm::max(mx, pw);
@@ -1306,7 +1397,7 @@ u8 VoxelWorld::blockAt(i32 x, i32 y, i32 z) const {
     if (!m_world) return BAir;
     const Gen g{ m_world, m_origin, m_coast, m_rivers };
     const Col c = g.column(x, z, 1, 0);
-    if (y <= c.top) return BStone;
+    if (y <= c.top) return (c.wtop <= c.top + 1 && caveAir(x, y, z, c.top)) ? BAir : BStone;
     if (y < c.wtop) return BWater;
     return BAir;
 }

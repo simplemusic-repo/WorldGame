@@ -1,4 +1,5 @@
 #include "character/Look.h"
+#include "game/Gear.h"
 
 #include <algorithm>
 #include <cmath>
@@ -258,6 +259,44 @@ void paint(std::vector<u8>& img, int w, int h, const Look& lk) {
         return glm::vec3(96, 110, 72) * ((seam ? 0.8f : 0.92f) + 0.08f * hash(x / 8, y / 8 + 260));
     });
     fill(kSolePatch, [&](int x, int y) { return glm::vec3(58, 38, 24) * (0.9f + 0.12f * hash(x / 8, y / 8 + 280)); });
+    // Ausrüstung: Farbfelder je angelegtem Stück im Muster seines Materials
+    auto matColor = [&](u8 mat, const glm::vec3& c01, const Patch& r, int x, int y, int salt) -> glm::vec3 {
+        const glm::vec3 c = c01 * 255.f;
+        const f32 u = ((f32)x - r.x0) / (r.x1 - r.x0), v = ((f32)y - r.y0) / (r.y1 - r.y0);
+        const f32 n = hash(x / 3, y / 3 + salt);
+        const bool edge = u < 0.08f || u > 0.92f || v < 0.08f || v > 0.92f;
+        switch (mat) {
+        case MLinen:   return c * (0.93f + 0.05f * (f32)(((x / 2) + (y / 2)) % 2) + 0.04f * n) * (edge ? 0.88f : 1.f);
+        case MCloth:   return c * (0.88f + 0.08f * (f32)(((x / 3) + (y / 3)) % 2) + 0.08f * n) * (edge ? 0.86f : 1.f);
+        case MLeather: return c * ((edge && ((x + y) / 3) % 3 == 0) ? 0.70f : 0.88f + 0.16f * n);   // Naht am Rand
+        case MMetal: case MBrass: {
+            const f32 shine = 0.80f + 0.40f * std::max(0.f, 1.f - std::abs(u - v - 0.1f) * 3.5f);   // Glanzstreifen
+            const bool rivet = (u < 0.18f || u > 0.82f) && (v < 0.18f || v > 0.82f);
+            return c * (rivet ? 1.25f : shine * (edge ? 0.72f : 1.f) * (0.95f + 0.08f * n));
+        }
+        case MFur:     return c * (0.70f + 0.50f * hash(x / 2, y / 5 + salt)) * (1.f - 0.15f * v);   // Strähnen
+        case MSilk:    return c * (0.86f + 0.30f * std::max(0.f, 1.f - std::abs(u + v - 0.9f) * 2.2f)) * (edge ? 0.9f : 1.f);
+        case MCrystal: case MGem: {
+            const f32 f = std::abs(std::fmod(u * 3.f + v * 2.f, 1.f) - 0.5f);   // Facetten
+            return c * (0.80f + 0.55f * f + 0.1f * n);
+        }
+        case MStriped: {
+            const bool st = ((int)(v * 8.f)) % 2 == 0;   // Längsstreifen bzw. Strohbänder
+            return (st ? c : c * 0.62f) * (0.92f + 0.1f * n);
+        }
+        default: return c;
+        }
+    };
+    for (int s = 0; s < GearSlots; ++s) {
+        const GearDef* d = gearDef(lk.gear[(size_t)s]);
+        if (!d) continue;
+        const Patch p0 = gearPatch(s, 0), p1 = gearPatch(s, 1), p2 = gearPatch(s, 2);
+        fill(p0, [&](int x, int y) { return matColor(d->mat, d->color, p0, x, y, 11 + s); });
+        fill(p1, [&](int x, int y) { return matColor(d->trimMat, d->trim, p1, x, y, 31 + s); });
+        // Schmuck: Edelsteine/Glas facettiert, sonst poliertes Metall
+        const bool gem = d->accent.b > d->accent.r + 0.15f || d->accent.r > d->accent.g + 0.35f;
+        fill(p2, [&](int x, int y) { return matColor(gem ? MGem : MBrass, d->accent, p2, x, y, 51 + s); });
+    }
     fill(kCopperPatch, [&](int x, int y) {    // gehämmertes Kupfer mit Glanz
         const f32 shine = 0.85f + 0.3f * std::max(0.f, 1.f - std::abs((f32)(x - y - 60) / 30.f));
         return glm::vec3(196, 112, 58) * (shine + 0.12f * (hash(x / 8, y / 8 + 210) - 0.5f));

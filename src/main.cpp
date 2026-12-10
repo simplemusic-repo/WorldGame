@@ -13,6 +13,7 @@
 #include "ui/CharWindow.h"
 #include "ui/LoginGlobe.h"
 #include "world/Animals.h"
+#include "world/Chests.h"
 #include "world/RiverNet.h"
 #include "game/Gear.h"
 #include "player/PlayerController.h"
@@ -46,6 +47,7 @@
 #include <glm/gtc/matrix_inverse.hpp>
 #include <glm/gtc/matrix_transform.hpp>
 #include <cmath>
+#include <climits>
 
 #include <algorithm>
 #include <cstdio>
@@ -314,11 +316,20 @@ int main(int /*argc*/, char** /*argv*/) {
     wg::BlockFigure figure;
     std::pair<bgfx::TextureHandle, bgfx::TextureHandle> frontBackdrops{ BGFX_INVALID_HANDLE, BGFX_INVALID_HANDLE };
     wg::Animals animals;   // Schafe, Pferde, Katzen, Hunde
+    wg::Chests chests;     // Kisten, Fackeln, Lagerfeuer
+    struct Toast { std::string text; glm::vec3 col; f32 t; };
+    std::vector<Toast> toasts;   // Meldungen oben (gefundene Beute)
+    int chestNear = -1;
     wg::LoginGlobe loginGlobe;   // Erdkugel aus Blöcken hinter dem Einloggen
-    bool showcasePending = false;  // nach dem Betreten der Welt: Tiere rund um den Startpunkt setzen
+    bool showcasePending = std::getenv("WG_SHOWCASE") != nullptr;  // nach dem Betreten der Welt: Tiere rund um den Startpunkt setzen (Test: WG_SHOWCASE)
     wg::Look heroLook = wg::Look::defaults(std::getenv("WG_SKIN") ? std::clamp(std::atoi(std::getenv("WG_SKIN")), 0, 3) : 0);   // Test: WG_SKIN=1 Gnomin
     if (const char* lv = std::getenv("WG_LOOK"))   // Test: WG_LOOK=Frisur,Haarfarbe,Bart,Bartfarbe
         std::sscanf(lv, "%d,%d,%d,%d,%d", &heroLook.hair, &heroLook.hairCol, &heroLook.beard, &heroLook.beardCol, &heroLook.tone);
+    if (const char* gs = std::getenv("WG_GEARSET")) {   // Test: alle Teile eines Sets anlegen (0 = Einzelstücke 1)
+        const int set = std::atoi(gs);
+        for (const wg::GearDef& gd : wg::kGear)
+            if (set > 0 ? gd.set == set : (gd.set == 0 && gd.id > wg::GLeatherShoes)) heroLook.gear[(size_t)gd.slot] = gd.id;
+    }
     std::vector<std::unique_ptr<wg::BlockFigure>> previews;
     for (size_t i = 0; i < sizeof(heroes) / sizeof(heroes[0]); ++i) previews.push_back(std::make_unique<wg::BlockFigure>());
     bgfx::TextureHandle moonTex = BGFX_INVALID_HANDLE, starTex = BGFX_INVALID_HANDLE;
@@ -346,6 +357,7 @@ int main(int /*argc*/, char** /*argv*/) {
         figure.load(wg::Theme::file(wg::looks::skinFile(heroLook.skin)), heroLook, true);
         for (size_t i = 0; i < previews.size(); ++i) previews[i]->load(skins, heroes[i].skin, true);
         animals.init(wg::Theme::file("skins/animal_skins.jpg"));
+        chests.init(wg::Theme::file("skins/chests.png"));
         {   // Kulissen der Charakterauswahl
             static bgfx::TextureHandle bdG = BGFX_INVALID_HANDLE, bdD = BGFX_INVALID_HANDLE;
             if (bgfx::isValid(bdG)) bgfx::destroy(bdG);
@@ -409,6 +421,7 @@ int main(int /*argc*/, char** /*argv*/) {
     auto u_time      = bgfx::createUniform("u_time",      bgfx::UniformType::Vec4);
     auto u_cloud     = bgfx::createUniform("u_cloud",     bgfx::UniformType::Vec4);
     auto u_cloudSh   = bgfx::createUniform("u_cloudSh",   bgfx::UniformType::Vec4);   // Wolkenschatten am Boden
+    auto u_lights    = bgfx::createUniform("u_lights",    bgfx::UniformType::Vec4, wg::Chests::kMaxLights + 1);   // Fackeln, Feuer, Höhlenlicht
     f32 timeSec = 0.f;
     wg::PlayerController player;
     player.voxels = &voxels;
@@ -615,8 +628,8 @@ int main(int /*argc*/, char** /*argv*/) {
                 if (wg::CharInfo* c = chars.current()) {
                     heroLook = c->look();
                     // Platzhalter-Ausrüstung zum Ausprobieren (später findet oder verdient man sie)
-                    for (const wg::GearDef& gd : wg::kGear)
-                        if (!inv.has(gd.id) && heroLook.gear[(size_t)gd.slot] != gd.id) inv.add(gd.id);
+                    for (const wg::GearDef& gd : wg::kGear)   // nur die Einstiegsstücke; alles andere findet man in Kisten
+                        if (gd.id <= wg::GLeatherShoes && !inv.has(gd.id) && heroLook.gear[(size_t)gd.slot] != gd.id) inv.add(gd.id);
                     if (c->hasPos) {   // dort weiterspielen, wo der Charakter zuletzt war
                         travelTo(c->lat, c->lon);
                         placeAt(0.5f, 0.5f, c->heading);
@@ -767,7 +780,19 @@ int main(int /*argc*/, char** /*argv*/) {
                 startTeleport([&, tLat, tLon] { travelTo(tLat, tLon); });
             }
         }
-        if (!worldMap.isOpen() && !uiBlocks && window.keyPressed(SDL_SCANCODE_F) && worldReady) {
+        if (!worldMap.isOpen() && !uiBlocks && window.keyPressed(SDL_SCANCODE_F) && worldReady && !flying && !fe && chestNear >= 0) {
+            // Kiste öffnen: Deckel klappt auf, die Beute wandert in die Tasche
+            const std::vector<u8> loot = chests.open(chestNear);
+            if (loot.empty()) toasts.push_back({ "Die Kiste ist leer.", glm::vec3(0.8f), 0.f });
+            for (u8 id : loot) {
+                const wg::GearDef* d = wg::gearDef(id);
+                if (!d) continue;
+                if (inv.add(id)) toasts.push_back({ std::string("Gefunden: ") + d->name, wg::qualityColor(d->quality), 0.f });
+                else toasts.push_back({ std::string("Tasche voll – ") + d->name + " bleibt liegen", glm::vec3(1.f, 0.4f, 0.35f), 0.f });
+            }
+            inv.dirty = true;
+            chestNear = -1;
+        } else if (!worldMap.isOpen() && !uiBlocks && window.keyPressed(SDL_SCANCODE_F) && worldReady) {
             flying = !flying;
             if (flying) {
                 camera.setPosition(player.position() + glm::vec3(0.f, 120.f, 0.f));
@@ -855,6 +880,8 @@ int main(int /*argc*/, char** /*argv*/) {
             if (!fe) {   // Tiere sind fest: nicht hindurchlaufen, sie weichen zur Seite aus
                 const glm::vec2 push = animals.collide(player.position(), 0.3f);
                 if (push.x != 0.f || push.y != 0.f) player.nudge(push);
+                const glm::vec2 push2 = chests.collide(player.position(), 0.3f);   // Kisten und Feuer sind fest
+                if (push2.x != 0.f || push2.y != 0.f) player.nudge(push2);
             }
             // kein Bauspiel: Blöcke werden weder abgebaut noch gesetzt
             (void)mapTraveled; (void)dropOf; (void)pick; (void)clk;
@@ -866,9 +893,55 @@ int main(int /*argc*/, char** /*argv*/) {
             footpaths.update(player.position(), origin, dt);
             if (!fe && !std::getenv("WG_NOANIMALS")) {
                 animals.update(dt, player.position(), voxels, origin.lat0 * 1000.0 + origin.lon0);
+                chests.update((f32)dt, player.position(), voxels, origin, origin.lat0 * 1000.0 + origin.lon0);
+                chestNear = control ? chests.nearby(player.position(), player.heading()) : -1;
                 if (showcasePending && voxels.nearReady(player.position()) && trans.mode == 0) {
                     showcasePending = false;
                     animals.spawnShowcase(player.position(), voxels);
+                    chests.spawnShowcase(player.position(), player.heading(), voxels, origin);
+                    if (std::getenv("WG_OPENCHESTS"))   // Test: jede zweite Kiste offen
+                        for (int ci = 0; ci < (int)chests.count(); ci += 2) (void)chests.open(ci);
+                }
+                static bool caveTest = false;   // Test: WG_CAVETEST=entrance|inside – zur nächsten Höhle
+                if (!caveTest && std::getenv("WG_CAVETEST") && voxels.nearReady(player.position())) {
+                    caveTest = true;
+                    const bool inside = std::strcmp(std::getenv("WG_CAVETEST"), "entrance") != 0;
+                    const glm::vec3 p0 = player.position();
+                    bool found = false;
+                    for (i32 rr = 0; rr < 900 && !found; rr += 3)
+                        for (i32 k = 0; k < 64 && !found; ++k) {
+                            const f32 ang = (f32)k / 64.f * 6.2831853f;
+                            const i32 x = (i32)std::floor(p0.x + std::cos(ang) * (f32)rr), z = (i32)std::floor(p0.z + std::sin(ang) * (f32)rr);
+                            const wg::VoxelWorld::Surface sf = voxels.surfaceAt(x, z);
+                            if (sf.water) continue;
+                            if (inside) {
+                                const i32 fy = wg::VoxelWorld::caveFloor(x, z, sf.top);
+                                if (fy == INT_MIN || !wg::VoxelWorld::caveAir(x, fy + 2, z, sf.top)) continue;
+                                player.place({ (f32)x + 0.5f, (f32)fy, (f32)z + 0.5f }, ang);
+                                found = true;
+                            } else if (wg::VoxelWorld::caveAir(x, sf.top, z, sf.top) && wg::VoxelWorld::caveAir(x, sf.top - 2, z, sf.top)) {
+                                const f32 bx = (f32)x - std::cos(ang) * 9.f, bz = (f32)z - std::sin(ang) * 9.f;
+                                const wg::VoxelWorld::Surface s2 = voxels.surfaceAt((i32)std::floor(bx), (i32)std::floor(bz));
+                                player.place({ bx, (f32)s2.top + 1.f, bz }, std::atan2((f32)x - bx, (f32)z - bz));
+                                found = true;
+                            }
+                            if (found) std::printf("Höhle bei %d,%d (r %d)\n", x, z, rr), std::fflush(stdout);
+                        }
+                }
+                static f32 torchTestT = 0.f;   // Test: WG_CAVETEST=torch – vor die erste Fackel stellen
+                if (std::getenv("WG_CAVETEST") && !std::strcmp(std::getenv("WG_CAVETEST"), "torch") && torchTestT >= 0.f) {
+                    torchTestT += (f32)dt;
+                    glm::vec3 tp, td;
+                    for (size_t ti = 0; torchTestT > 20.f && chests.torchAt(ti, tp, td); ++ti) {
+                        if (glm::length(td) < 0.5f) continue;
+                        const glm::vec3 at = tp + td * 1.8f;
+                        const i32 fy = (i32)std::floor(tp.y - 1.75f);
+                        if (!voxels.solidAt((i32)std::floor(at.x), fy - 1, (i32)std::floor(at.z)) || voxels.solidAt((i32)std::floor(at.x), fy, (i32)std::floor(at.z))) continue;
+                        player.place({ at.x, (f32)fy, at.z }, std::atan2(-td.x, -td.z));
+                        std::printf("Fackeltest bei %.1f %.1f %.1f\n", at.x, (f32)fy, at.z); std::fflush(stdout);
+                        torchTestT = -1.f;
+                        break;
+                    }
                 }
                 static bool testSpawned = false;   // Test: WG_ANIMALS=1 setzt alle vier Arten vor die Figur
                 if (!testSpawned && std::getenv("WG_ANIMALS") && voxels.nearReady(player.position())) {
@@ -881,6 +954,18 @@ int main(int /*argc*/, char** /*argv*/) {
             figure.update(dt, control ? player.fwdSpeed() : 0.f, control ? player.sideSpeed() : 0.f,
                           player.runSpeed, player.airborne(), player.swimming());
             player.applyCamera(camera, world, origin);
+            if (std::getenv("WG_CAVETEST")) {   // Test: Kamera in der Höhle
+                static int cn = 0;
+                static f32 ct = 0.f; ct += (f32)dt; (void)cn;
+                if (ct > 5.f) { ct = 0.f;
+                    const glm::vec3 c = camera.position(), pp = player.position();
+                    std::printf("CAM %.1f %.1f %.1f solid %d  PL %.1f %.1f %.1f solidHead %d top %d\n", c.x, c.y, c.z,
+                                (int)voxels.solidAt((i32)std::floor(c.x), (i32)std::floor(c.y), (i32)std::floor(c.z)), pp.x, pp.y, pp.z,
+                                (int)voxels.solidAt((i32)std::floor(pp.x), (i32)std::floor(pp.y + 1.5f), (i32)std::floor(pp.z)),
+                                voxels.groundTop((i32)std::floor(pp.x), (i32)std::floor(pp.z)));
+                    std::fflush(stdout);
+                }
+            }
             if (std::getenv("WG_JITLOG")) {   // Test: Höhe, Boden, Tempo je Bild
                 static int jn = 0;
                 if (jn++ < 300 && jn > 60)
@@ -1092,12 +1177,25 @@ int main(int /*argc*/, char** /*argv*/) {
                     wg::enableShadowBinding(false);
                     if (!std::getenv("WG_NOSH2")) figure.drawDepth(VIEW_SHADOW, shadowFigureProgram, figMat);
                     if (!fe) animals.drawDepth(VIEW_SHADOW, shadowFigureProgram, player.position(), 45.f);
+                    if (!fe) chests.drawDepth(VIEW_SHADOW, shadowFigureProgram, player.position(), 45.f);
                     if (!std::getenv("WG_NOSH2")) voxels.drawShadow(VIEW_SHADOW, shadowBlockProgram, pp, kShadowHalf * 1.2f);
                     wg::enableShadowBinding(true);
                 }
             }
         }
 
+        {   // Fackeln und Feuer (Echtzeit-Licht) und Himmelslicht der Figuren (in Höhlen dunkel)
+            glm::vec4 L[wg::Chests::kMaxLights + 1] = {};
+            const int nl = (worldReady && !fe) ? chests.lights(camera.position(), L) : 0;
+            f32 skyF = 1.f;
+            if (worldReady && !fe) {
+                const glm::vec3 pp = player.position();
+                const i32 gt = voxels.groundTop((i32)std::floor(pp.x), (i32)std::floor(pp.z));
+                skyF = std::clamp(1.f - ((f32)gt - pp.y) / 6.f, 0.f, 1.f);
+            }
+            L[wg::Chests::kMaxLights] = glm::vec4((f32)nl, skyF, 0.f, 0.f);
+            bgfx::setUniform(u_lights, &L[0][0], wg::Chests::kMaxLights + 1);
+        }
         if (worldReady) {
             const glm::vec3 lightDir = dayNight.lightDir;
             const float ld[4] = { lightDir.x, lightDir.y, lightDir.z, 0.f };
@@ -1162,6 +1260,7 @@ int main(int /*argc*/, char** /*argv*/) {
             if (!skipped("vox")) voxels.draw(VIEW_NEAR, blockProgram, frNear, cp, 0.f, kSplit);
             if (!skipped("fig") && !player.firstPerson && !fe) figure.draw(VIEW_NEAR, figureProgram, figMat);   // Ich-Sicht: Figur unsichtbar (Schatten bleibt)
             if (!skipped("fig") && !fe) animals.draw(VIEW_NEAR, figureProgram, cp, 160.f);
+            if (!skipped("fig") && !fe) chests.draw(VIEW_NEAR, figureProgram, cp, 140.f);
             if (!skipped("water")) voxels.drawWater(VIEW_NEAR, waterProgram, frNear, cp, 0.f, kSplit);   // durchsichtig: zuletzt
         }
 
@@ -1297,6 +1396,30 @@ int main(int /*argc*/, char** /*argv*/) {
                         ui.rect(ex + w * 0.18f, cy - h * 0.5f + w * 0.18f, w * 0.30f, h - w * 0.36f, glm::vec4(0.86f, 0.56f, 0.32f, 0.9f));
                         ui.rect(ex + w * 0.25f, cy - w * 0.25f, w * 0.5f, w * 0.5f, glm::vec4(0.95f, 0.78f, 0.50f, 1.f));
                     }
+                }
+                if (uiFont.valid()) {   // Hinweis an der Kiste und Meldungen zur Beute
+                    wg::TextStyle ts; ts.outlineWidth = 0.22f;
+                    const f32 tp = std::round(slot * 0.36f);
+                    if (chestNear >= 0 && !flying) {
+                        const std::string hint = "F – Kiste öffnen";
+                        const f32 w = uiFont.measure(hint, tp);
+                        const f32 hx = x0 + total * 0.5f - w * 0.5f, hy = y0 - slot * 0.95f;
+                        ui.rect(hx - tp * 0.5f, hy - tp * 0.3f, w + tp, tp * 1.6f, glm::vec4(0.04f, 0.05f, 0.08f, 0.75f));
+                        ui.rect(hx - tp * 0.5f, hy - tp * 0.3f, w + tp, 2.f, glm::vec4(0.85f, 0.50f, 0.26f, 1.f));
+                        wg::TextStyle th = ts; th.color = glm::vec4(1.f, 0.92f, 0.70f, 1.f);
+                        uiFont.draw(ui, hx, hy, tp, hint, th);
+                    }
+                    f32 ty = (f32)sh * 0.16f;
+                    for (size_t k = 0; k < toasts.size(); ++k) {
+                        Toast& t = toasts[k];
+                        t.t += (f32)dt;
+                        const f32 a = std::clamp(t.t / 0.25f, 0.f, 1.f) * std::clamp((5.0f - t.t) / 0.8f, 0.f, 1.f);   // sanft ein und aus
+                        const f32 w = uiFont.measure(t.text, tp * 1.1f);
+                        wg::TextStyle tt = ts; tt.color = glm::vec4(t.col, a); tt.outline.a *= a;
+                        uiFont.draw(ui, (f32)sw * 0.5f - w * 0.5f, ty, tp * 1.1f, t.text, tt);
+                        ty += tp * 1.5f;
+                    }
+                    toasts.erase(std::remove_if(toasts.begin(), toasts.end(), [](const Toast& t) { return t.t > 5.0f; }), toasts.end());
                 }
                 for (int i = 0; i < 9; ++i) {   // Aktionsleiste: leere Felder mit Tastennummer
                     actionFlash[i] = std::max(0.f, actionFlash[i] - dt);
@@ -1434,14 +1557,23 @@ int main(int /*argc*/, char** /*argv*/) {
                         wg::TextStyle ts; ts.outlineWidth = 0.22f;
                         const f32 tp = std::round(slot * 0.34f);
                         if (const wg::GearDef* d = wg::gearDef(tipId)) {
-                            const std::string l2 = std::string(wg::gearSlotName(d->slot)) + "  ·  " + d->info;
-                            const f32 w = std::max(uiFont.measure(d->name, tp), uiFont.measure(l2, tp * 0.7f)) + tp;
-                            ui.rect(mx + 10.f, my - 12.f, w, tp * 2.3f, glm::vec4(0.04f, 0.05f, 0.08f, 0.9f));
-                            ui.rect(mx + 10.f, my - 12.f, w, 2.f, glm::vec4(0.85f, 0.50f, 0.26f, 1.f));
-                            wg::TextStyle tn = ts; tn.color = glm::vec4(0.55f, 0.95f, 0.55f, 1.f);   // „ungewöhnlich“ grün wie in WoW
+                            const std::string l2 = std::string(wg::gearSlotName(d->slot)) + "  ·  " + wg::qualityName(d->quality);
+                            const std::string l3 = d->info;
+                            const std::string l4 = d->set ? std::string("Set: ") + wg::gearSetName(d->set) : std::string();
+                            const int lines = d->set ? 4 : 3;
+                            f32 w = std::max(uiFont.measure(d->name, tp), std::max(uiFont.measure(l2, tp * 0.7f), uiFont.measure(l3, tp * 0.7f)));
+                            if (d->set) w = std::max(w, uiFont.measure(l4, tp * 0.7f));
+                            w += tp;
+                            const f32 h = tp * (1.3f + 0.85f * (f32)(lines - 1)) + tp * 0.3f;
+                            ui.rect(mx + 10.f, my - 12.f, w, h, glm::vec4(0.04f, 0.05f, 0.08f, 0.92f));
+                            ui.rect(mx + 10.f, my - 12.f, w, 2.f, glm::vec4(wg::qualityColor(d->quality), 1.f));
+                            wg::TextStyle tn = ts; tn.color = glm::vec4(wg::qualityColor(d->quality), 1.f);   // Farbe der Seltenheit wie in WoW
                             uiFont.draw(ui, mx + 10.f + tp * 0.5f, my - 8.f, tp, d->name, tn);
                             wg::TextStyle ti = ts; ti.color = glm::vec4(0.80f, 0.84f, 0.90f, 1.f);
                             uiFont.draw(ui, mx + 10.f + tp * 0.5f, my - 8.f + tp * 1.15f, tp * 0.7f, l2, ti);
+                            wg::TextStyle tq = ts; tq.color = glm::vec4(0.95f, 0.82f, 0.45f, 1.f);
+                            uiFont.draw(ui, mx + 10.f + tp * 0.5f, my - 8.f + tp * 2.0f, tp * 0.7f, "„" + l3 + "“", tq);
+                            if (d->set) { wg::TextStyle tsx = ts; tsx.color = glm::vec4(1.f, 0.86f, 0.30f, 1.f); uiFont.draw(ui, mx + 10.f + tp * 0.5f, my - 8.f + tp * 2.85f, tp * 0.7f, l4, tsx); }
                         } else if (tipId && tipId < wg::BCount) {
                             uiFont.draw(ui, mx + 14.f, my - 10.f, tp, wg::kBlocks[tipId].name, ts);
                         } else if (gearHover >= 0) {
@@ -1602,6 +1734,8 @@ int main(int /*argc*/, char** /*argv*/) {
 
         // Charakterfenster: die eigene Figur auf ihrer Bühne (dreht sich langsam)
         if (charWin.open && !fe && figure.valid() && bgfx::isValid(figureProgram)) {
+            { glm::vec4 L0[wg::Chests::kMaxLights + 1] = {}; L0[wg::Chests::kMaxLights] = glm::vec4(0.f, 1.f, 0.f, 0.f);   // Bühne: ohne Höhle und Fackeln
+              bgfx::setUniform(u_lights, &L0[0][0], wg::Chests::kMaxLights + 1); }
             const glm::vec4 r = charWin.layout(sw, sh).figure;
             const bgfx::ViewId cv = 14;
             const float ld[4] = { -0.35f, -0.75f, -0.55f, 0.f };
@@ -1684,6 +1818,7 @@ int main(int /*argc*/, char** /*argv*/) {
     clouds.release();
     figure.release();
     animals.release();
+    chests.release();
     loginGlobe.release();
     for (auto& p : previews) p->release();
     worldMap.shutdown();

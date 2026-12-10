@@ -49,32 +49,58 @@ void CharWindow::drawGearIcon(UiRenderer& ui, f32 x, f32 y, f32 sz, u8 id) {
     const GearDef* d = gearDef(id);
     if (!d) return;
     const glm::vec4 c(d->color, 1.f), dk(d->color * 0.6f, 1.f), lt(glm::min(d->color * 1.35f, glm::vec3(1.f)), 1.f);
+    const glm::vec4 t(d->trim, 1.f), a(d->accent, 1.f);
     const f32 u = sz / 16.f;   // Kunstpixel
-    auto px = [&](f32 a, f32 b, f32 w, f32 h, const glm::vec4& col) { ui.rect(x + a * u, y + b * u, w * u, h * u, col); };
+    auto px = [&](f32 xa, f32 ya, f32 w, f32 h, const glm::vec4& col) { ui.rect(x + xa * u, y + ya * u, w * u, h * u, col); };
     px(1, 1, 14, 14, glm::vec4(0.10f, 0.08f, 0.07f, 0.55f));   // dunkler Grund
-    switch (id) {
-    case GLeatherCap:   // Kappe mit Schirm und Knopf
-        px(4, 5, 8, 2, lt); px(3, 7, 10, 3, c); px(3, 10, 12, 2, dk); px(7, 3, 2, 2, glm::vec4(0.92f, 0.62f, 0.32f, 1));
+    // Rahmen in der Farbe der Seltenheit
+    const glm::vec4 q(qualityColor(d->quality), 0.85f);
+    if (d->quality >= 2) { px(1, 1, 14, 0.6f, q); px(1, 14.4f, 14, 0.6f, q); px(1, 1, 0.6f, 14, q); px(14.4f, 1, 0.6f, 14, q); }
+    switch (d->style) {
+    case HCap:      px(4, 5, 8, 2, lt); px(3, 7, 10, 3, c); px(3, 10, 12, 2, dk); px(7, 3, 2, 2, a); break;
+    case HBeanie:   px(4, 5, 8, 3, c); px(3, 8, 10, 3, c); px(3, 10, 10, 2, t); px(7, 2, 2, 3, a); break;
+    case HHood:     px(4, 3, 8, 2, c); px(3, 5, 10, 8, c); px(5, 6, 6, 6, glm::vec4(0.05f, 0.04f, 0.04f, 1)); px(3, 12, 10, 1, t); break;
+    case HWizard:   px(7, 2, 2, 2, c); px(6, 4, 4, 2, c); px(5, 6, 6, 3, c); px(5, 8, 6, 1, t); px(2, 9, 12, 2, dk); px(7, 5, 1, 1, a); break;
+    case HHelmet:   px(4, 4, 8, 6, c); px(3, 9, 10, 2, t); px(7, 6, 2, 5, dk); px(7, 2, 2, 2, a); px(3, 10, 2, 3, c); px(11, 10, 2, 3, c); break;
+    case HCirclet:  px(2, 8, 12, 2, c); px(6, 6, 4, 4, t); px(7, 7, 2, 2, a); break;
+    case HBandana:  px(3, 5, 10, 5, c); px(3, 9, 10, 1, t); px(12, 7, 2, 4, c); px(13, 10, 1, 3, c); break;
+    case HGoggles:  px(3, 4, 10, 3, c); px(2, 7, 12, 2, t); px(3, 6, 4, 4, t); px(9, 6, 4, 4, t); px(4, 7, 2, 2, a); px(10, 7, 2, 2, a); break;
+    case HStraw:    px(1, 9, 14, 2, c); px(4, 4, 8, 5, c); px(4, 7, 8, 2, t); break;
+    case SPlate: case SLeather: case SFur: case SCrystal:
+        for (const f32 o : { 1.f, 9.f }) { px(o, 5, 6, 2, lt); px(o, 7, 6, 3, c); px(o, 10, 6, 1, t); }
+        if (d->style == SCrystal) { px(3, 2, 1, 3, a); px(12, 2, 1, 3, a); }
         break;
-    case GTravelCloak:   // Umhang, nach unten breiter
-        px(5, 3, 6, 2, dk); px(4, 5, 8, 3, c); px(3, 8, 10, 3, c); px(2, 11, 12, 2, dk);
-        px(4, 4, 1, 1, glm::vec4(0.92f, 0.62f, 0.32f, 1)); px(11, 4, 1, 1, glm::vec4(0.92f, 0.62f, 0.32f, 1));
+    case BCloak: case BLongCloak:
+        px(5, 2, 6, 2, dk); px(4, 4, 8, 3, c); px(3, 7, 10, 4, c); px(2, 11, 12, 2, d->style == BLongCloak ? t : dk);
+        px(4, 3, 1, 1, a); px(11, 3, 1, 1, a);
         break;
-    case GCopperPauldrons:   // zwei Schulterstücke
-        for (const f32 o : { 1.f, 9.f }) { px(o, 5, 6, 2, lt); px(o, 7, 6, 3, c); px(o, 10, 6, 1, dk); }
+    case BPack:     px(4, 3, 8, 10, c); px(4, 3, 8, 4, t); px(7, 6, 2, 2, a); px(2, 5, 2, 2, a); break;
+    case CShirt:    px(5, 3, 6, 1, dk); px(2, 4, 12, 3, c); px(4, 7, 8, 6, c); px(2, 6, 2, 1, dk); px(12, 6, 2, 1, dk); px(7, 4, 2, 2, t); break;
+    case CVest:     px(4, 3, 3, 10, c); px(9, 3, 3, 10, c); px(7, 3, 2, 10, glm::vec4(0.05f, 0.04f, 0.04f, 0.6f)); px(6, 3, 1, 10, t); px(9, 3, 1, 10, t); px(10, 6, 1, 1, a); px(10, 9, 1, 1, a); break;
+    case CTunic: case CCoat:
+        px(5, 3, 6, 1, dk); px(1, 4, 14, 3, c); px(4, 7, 8, 7, c); px(1, 7, 2, 1, t); px(13, 7, 2, 1, t); px(4, 12, 8, 1, t); px(7, 4, 2, 3, a); break;
+    case CRobe:     px(5, 2, 6, 1, t); px(1, 3, 14, 3, c); px(4, 6, 8, 8, c); px(0, 6, 3, 2, c); px(13, 6, 3, 2, c); px(7, 3, 2, 11, t); px(6, 5, 4, 2, a); break;
+    case CPlate:    px(3, 3, 10, 10, c); px(3, 3, 10, 1, t); px(3, 12, 10, 1, t); px(6, 6, 4, 4, a); px(4, 4, 2, 2, lt); break;
+    case GGloves: case GGauntlets:
+        for (const f32 o : { 2.f, 9.f }) { px(o, 4, 4, 6, c); px(o, 9, 5, 3, c); px(o - 0.5f, 3, 5, 2, t); }
+        if (d->style == GGauntlets) { px(3, 10, 2, 1, a); px(10, 10, 2, 1, a); }
         break;
-    case GLinenShirt:   // Hemd mit kurzen Ärmeln
-        px(5, 3, 6, 1, dk); px(2, 4, 12, 3, c); px(4, 7, 8, 6, c); px(2, 6, 2, 1, dk); px(12, 6, 2, 1, dk); px(7, 4, 2, 2, lt);
+    case WBelt: case WToolBelt: px(1, 6, 14, 3, c); px(6, 5, 4, 5, a); px(7, 6, 2, 3, glm::vec4(0.1f, 0.08f, 0.06f, 1)); if (d->style == WToolBelt) { px(2, 9, 3, 3, t); px(11, 9, 3, 3, t); } break;
+    case WSash:     px(1, 6, 14, 3, c); px(10, 8, 2, 5, c); px(9, 12, 4, 2, t); px(10, 5, 3, 4, a); break;
+    case LPants: case LGreaves:
+        px(4, 3, 8, 2, t); px(4, 5, 8, 3, c); px(4, 8, 3, 5, c); px(9, 8, 3, 5, c);
+        if (d->mat == MStriped) { px(5, 5, 1, 8, t); px(10, 5, 1, 8, t); }
+        if (d->style == LGreaves) { px(4, 9, 3, 1, a); px(9, 9, 3, 1, a); }
         break;
-    case GWalkingPants:   // Hose
-        px(4, 3, 8, 2, dk); px(4, 5, 8, 3, c); px(4, 8, 3, 5, c); px(9, 8, 3, 5, c); px(7, 5, 2, 2, lt);
+    case FShoes: case FBoots: case FSabatons: case FCurly:
+        for (const f32 o : { 2.f, 9.f }) {
+            const f32 top = d->style == FShoes || d->style == FCurly ? 6.f : 3.f;
+            px(o, top, 3, 10 - top, c); px(o, 10, 5, 2, c); px(o, 12, 5, 1, t);
+            if (d->style == FBoots) px(o - 0.3f, 3, 3.6f, 1.2f, t);
+            if (d->style == FCurly) px(o + 4, 9, 1, 2, a);
+        }
         break;
-    case GLeatherShoes:   // zwei Schuhe
-        for (const f32 o : { 2.f, 9.f }) { px(o, 6, 3, 4, c); px(o, 10, 5, 2, c); px(o, 12, 5, 1, dk); px(o, 6, 3, 1, lt); }
-        break;
-    default:
-        px(4, 4, 8, 8, c);
-        break;
+    default: px(4, 4, 8, 8, c); break;
     }
 }
 

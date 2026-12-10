@@ -79,6 +79,13 @@ constexpr Patch kLinenPatch   { 448.f, 712.f, 508.f, 772.f };   // Leinenhemd
 constexpr Patch kPantsPatch   { 448.f, 784.f, 508.f, 844.f };   // Wanderhose
 constexpr Patch kSolePatch    { 448.f, 856.f, 508.f, 916.f };   // Schuhsohle (dunkles Leder)
 
+// Farbfelder der Ausrüstung: je Platz Grundfarbe (0), Besatz (1), Schmuck (2) – oben links im Tileset (frei)
+inline Patch gearPatch(int slot, int k) {
+    const int i = slot * 3 + k, cx = i % 5, cy = i / 5;
+    const f32 x0 = 6.f + (f32)cx * 34.f, y0 = 4.f + (f32)cy * 34.f;
+    return { x0, y0, x0 + 26.f, y0 + 26.f };
+}
+
 // Tileset (RGBA8, Hintergrund schon gefüllt) für dieses Aussehen bemalen
 void paint(std::vector<u8>& rgba, int w, int h, const Look& look);
 

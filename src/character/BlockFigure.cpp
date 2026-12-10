@@ -145,45 +145,283 @@ void addPatchBox(std::vector<FigVertex>& v, const PartDef& part, glm::vec3 a, gl
     addBox(v, d, 0.f);
 }
 
-// angelegte Ausrüstung als Quader am jeweiligen Körperteil
+// angelegte Ausrüstung als Quader am jeweiligen Körperteil (Form je Stil, Farben aus den Farbfeldern des Platzes)
+// Einheiten: Kopf x ±4,25, y 0…10, z ±4,25 · Rumpf x ±5,25, y 0…11, z ±3 · Arme x ±1,75, y −10,5…0,5 · Beine x ±2,5, y −11…0
 void addGearParts(std::vector<FigVertex>& v, const PartDef& pd, int part, const Look& lk) {
     using namespace looks;
+    auto box = [&](int slot, int k, glm::vec3 a, glm::vec3 b) { addPatchBox(v, pd, a, b, gearPatch(slot, k)); };
+    auto style = [&](int slot) -> int { const GearDef* d = gearDef(lk.gear[(size_t)slot]); return d ? d->style : -1; };
+    const int head = style(GHead), sh = style(GShoulders), back = style(GBack), chest = style(GChest);
+    const int hands = style(GHands), waist = style(GWaist), legs = style(GLegs), feet = style(GFeet);
     switch (part) {
     case 0:   // Kopf
-        if (lk.gear[GHead] == GLeatherCap) {
-            addPatchBox(v, pd, { -4.55f, 7.6f, -4.55f }, { 4.55f, 10.7f, 4.55f }, kLeatherPatch);
-            addPatchBox(v, pd, { -4.65f, 7.6f, 4.3f }, { 4.65f, 8.3f, 5.4f }, kLeatherPatch);    // Schirm
-            addPatchBox(v, pd, { -0.8f, 10.7f, -0.8f }, { 0.8f, 11.5f, 0.8f }, kCopperPatch);   // Knopf
+        switch (head) {
+        case HCap:
+            box(GHead, 0, { -4.55f, 7.6f, -4.55f }, { 4.55f, 10.7f, 4.55f });
+            box(GHead, 0, { -4.65f, 7.6f, 4.3f }, { 4.65f, 8.3f, 5.4f });     // Schirm
+            box(GHead, 2, { -0.8f, 10.7f, -0.8f }, { 0.8f, 11.5f, 0.8f });   // Knopf
+            break;
+        case HBeanie:
+            box(GHead, 0, { -4.55f, 7.4f, -4.55f }, { 4.55f, 11.0f, 4.55f });
+            box(GHead, 1, { -4.75f, 6.9f, -4.75f }, { 4.75f, 8.1f, 4.75f });   // Umschlag
+            box(GHead, 2, { -1.1f, 11.0f, -1.1f }, { 1.1f, 13.0f, 1.1f });     // Bommel
+            break;
+        case HHood:
+            box(GHead, 0, { -4.85f, 10.0f, -4.85f }, { 4.85f, 11.0f, 4.6f });             // oben
+            box(GHead, 0, { -4.85f, 0.5f, -4.95f }, { 4.85f, 10.0f, -4.25f });            // hinten
+            for (const f32 sx : { -1.f, 1.f })
+                box(GHead, 0, { sx > 0 ? 4.25f : -4.85f, 0.5f, -4.85f }, { sx > 0 ? 4.85f : -4.25f, 10.0f, 4.6f });   // Seiten
+            box(GHead, 0, { -4.95f, 9.3f, 4.3f }, { 4.95f, 11.1f, 4.95f });               // Rand vorn oben
+            for (const f32 sx : { -1.f, 1.f })
+                box(GHead, 0, { sx > 0 ? 3.7f : -4.95f, 0.5f, 4.3f }, { sx > 0 ? 4.95f : -3.7f, 9.3f, 4.95f });
+            box(GHead, 1, { -3.7f, 9.3f, 4.9f }, { 3.7f, 9.7f, 5.0f });                   // Ledersaum innen
+            box(GHead, 0, { -1.4f, 9.0f, -6.4f }, { 1.4f, 10.4f, -4.9f });               // Zipfel hinten
+            break;
+        case HWizard: {
+            box(GHead, 0, { -6.8f, 7.4f, -6.8f }, { 6.8f, 8.1f, 6.8f });                 // breite Krempe
+            box(GHead, 0, { -4.5f, 8.1f, -4.5f }, { 4.5f, 10.8f, 4.5f });
+            box(GHead, 1, { -4.6f, 8.1f, -4.6f }, { 4.6f, 9.1f, 4.6f });                 // goldenes Band
+            box(GHead, 0, { -3.4f, 10.8f, -3.7f }, { 3.4f, 13.2f, 3.1f });
+            box(GHead, 0, { -2.3f, 13.2f, -3.2f }, { 2.3f, 15.4f, 1.4f });
+            box(GHead, 0, { -1.3f, 15.4f, -3.6f }, { 1.3f, 17.2f, -0.6f });              // Spitze knickt nach hinten
+            box(GHead, 2, { -0.7f, 16.4f, -5.0f }, { 0.7f, 17.6f, -3.4f });
+            box(GHead, 2, { 1.0f, 10.0f, 4.5f }, { 2.2f, 11.2f, 4.8f });                 // Sterne vorn
+            box(GHead, 2, { -1.9f, 12.0f, 3.1f }, { -1.0f, 12.9f, 3.4f });
+            break;
+        }
+        case HHelmet:
+            box(GHead, 0, { -4.75f, 6.6f, -4.75f }, { 4.75f, 11.0f, 4.75f });
+            box(GHead, 1, { -4.95f, 6.2f, -4.95f }, { 4.95f, 7.2f, 4.95f });             // Rand
+            for (const f32 sx : { -1.f, 1.f })                                            // Wangenschutz
+                box(GHead, 0, { sx > 0 ? 4.25f : -4.9f, 2.8f, -1.5f }, { sx > 0 ? 4.9f : -4.25f, 6.6f, 4.75f });
+            box(GHead, 1, { -0.5f, 3.6f, 4.25f }, { 0.5f, 7.0f, 5.05f });               // Nasenschutz
+            box(GHead, 2, { -0.7f, 11.0f, -5.2f }, { 0.7f, 12.6f, 4.4f });              // roter Kamm
+            break;
+        case HCirclet:
+            box(GHead, 0, { -4.5f, 7.3f, 4.25f }, { 4.5f, 8.1f, 4.55f });
+            box(GHead, 0, { -4.5f, 7.3f, -4.55f }, { 4.5f, 8.1f, -4.25f });
+            box(GHead, 0, { 4.25f, 7.3f, -4.5f }, { 4.55f, 8.1f, 4.5f });
+            box(GHead, 0, { -4.55f, 7.3f, -4.5f }, { -4.25f, 8.1f, 4.5f });
+            box(GHead, 1, { -1.0f, 7.0f, 4.45f }, { 1.0f, 8.4f, 4.8f });                // Fassung
+            box(GHead, 2, { -0.6f, 7.2f, 4.7f }, { 0.6f, 8.8f, 5.25f });                // leuchtender Stein
+            break;
+        case HBandana:
+            box(GHead, 0, { -4.5f, 7.2f, -4.55f }, { 4.5f, 10.7f, 4.55f });
+            box(GHead, 1, { -4.6f, 7.0f, -4.65f }, { 4.6f, 7.7f, 4.65f });               // Saum
+            box(GHead, 0, { -1.0f, 6.4f, -5.4f }, { 1.0f, 8.0f, -4.55f });              // Knoten
+            box(GHead, 0, { 0.2f, 4.0f, -5.2f }, { 1.4f, 6.4f, -4.7f });                // Zipfel
+            box(GHead, 0, { -1.5f, 4.6f, -5.2f }, { -0.3f, 6.4f, -4.7f });
+            break;
+        case HGoggles:
+            box(GHead, 0, { -4.5f, 8.6f, -4.5f }, { 4.5f, 10.8f, 4.5f });               // Lederkappe
+            box(GHead, 1, { -4.55f, 7.4f, -4.55f }, { 4.55f, 8.4f, 4.55f });            // Band
+            for (const f32 sx : { -1.f, 1.f }) {
+                const f32 x0 = sx > 0 ? 0.5f : -3.7f, x1 = sx > 0 ? 3.7f : -0.5f;
+                box(GHead, 1, { x0, 7.0f, 4.25f }, { x1, 9.6f, 5.5f });                 // Messingfassung
+                box(GHead, 2, { x0 + 0.5f, 7.5f, 5.5f }, { x1 - 0.5f, 9.1f, 5.7f });    // Gläser
+            }
+            break;
+        case HStraw:
+            box(GHead, 0, { -7.2f, 7.6f, -7.2f }, { 7.2f, 8.2f, 7.2f });                 // Krempe
+            box(GHead, 0, { -4.4f, 8.2f, -4.4f }, { 4.4f, 11.4f, 4.4f });
+            box(GHead, 1, { -4.5f, 8.2f, -4.5f }, { 4.5f, 9.2f, 4.5f });                // Band
+            break;
+        default: break;
         }
         break;
+
     case 1:   // Rumpf
-        if (lk.gear[GChest] == GLinenShirt)
-            addPatchBox(v, pd, { -5.45f, 2.0f, -3.2f }, { 5.45f, 11.15f, 3.2f }, kLinenPatch);
-        if (lk.gear[GLegs] == GWalkingPants)   // Hosenbund am Rumpf
-            addPatchBox(v, pd, { -5.5f, -0.05f, -3.25f }, { 5.5f, 2.3f, 3.25f }, kPantsPatch);
-        if (lk.gear[GBack] == GTravelCloak) {
-            addPatchBox(v, pd, { -5.1f, -2.0f, -3.8f }, { 5.1f, 11.0f, -3.0f }, kClothPatch);
-            addPatchBox(v, pd, { -5.45f, 10.2f, -3.9f }, { 5.45f, 11.2f, -2.2f }, kClothPatch);   // Kragen über den Schultern
-            for (const f32 sx : { -1.f, 1.f })   // Kupferspangen
-                addPatchBox(v, pd, { sx * 3.6f, 10.0f, -4.0f }, { sx * 4.6f, 11.0f, -3.7f }, kCopperPatch);
+        // Hemd, Wams, Robe, Platte, Mantel, Weste
+        switch (chest) {
+        case CShirt:
+            box(GChest, 0, { -5.45f, 2.0f, -3.2f }, { 5.45f, 11.15f, 3.2f });
+            box(GChest, 1, { -2.0f, 10.3f, 3.15f }, { 2.0f, 11.2f, 3.35f });             // Kragen
+            break;
+        case CVest:
+            box(GChest, 0, { -5.5f, 3.0f, -3.25f }, { 5.5f, 11.2f, -1.0f });             // Rücken
+            for (const f32 sx : { -1.f, 1.f }) {
+                box(GChest, 0, { sx > 0 ? 4.4f : -5.5f, 3.0f, -3.25f }, { sx > 0 ? 5.5f : -4.4f, 11.2f, 3.25f });   // Seiten
+                box(GChest, 0, { sx > 0 ? 1.0f : -5.5f, 3.0f, 3.0f }, { sx > 0 ? 5.5f : -1.0f, 11.2f, 3.3f });      // Vorderteile
+                box(GChest, 1, { sx > 0 ? 1.0f : -1.6f, 3.0f, 3.25f }, { sx > 0 ? 1.6f : -1.0f, 11.2f, 3.45f });    // Messingkante
+                box(GChest, 0, { sx > 0 ? 2.4f : -4.4f, 4.0f, 3.3f }, { sx > 0 ? 4.4f : -2.4f, 6.2f, 3.8f });       // Taschen
+            }
+            for (int k = 0; k < 3; ++k) box(GChest, 2, { 1.7f, 5.0f + (f32)k * 2.0f, 3.3f }, { 2.4f, 5.7f + (f32)k * 2.0f, 3.6f });
+            break;
+        case CTunic:
+            box(GChest, 0, { -5.5f, -1.4f, -3.25f }, { 5.5f, 11.2f, 3.25f });
+            box(GChest, 1, { -5.6f, -1.6f, -3.35f }, { 5.6f, -0.6f, 3.35f });            // Saum
+            box(GChest, 1, { -1.8f, 9.0f, 3.2f }, { 1.8f, 11.25f, 3.45f });              // Ausschnitt
+            box(GChest, 2, { -0.4f, 8.4f, 3.4f }, { 0.4f, 9.2f, 3.6f });
+            break;
+        case CRobe:
+            box(GChest, 0, { -5.55f, -0.4f, -3.3f }, { 5.55f, 11.2f, 3.3f });
+            box(GChest, 1, { -0.9f, -0.4f, 3.25f }, { 0.9f, 11.2f, 3.5f });              // Zierstreifen vorn
+            box(GChest, 1, { -5.6f, 10.2f, -3.4f }, { 5.6f, 11.3f, 3.4f });              // Kragen
+            box(GChest, 2, { -1.3f, 7.0f, 3.45f }, { 1.3f, 9.4f, 3.7f });                // Brosche
+            break;
+        case CPlate:
+            box(GChest, 0, { -5.75f, 1.4f, -3.5f }, { 5.75f, 11.3f, 3.6f });
+            box(GChest, 1, { -5.85f, 1.0f, -3.6f }, { 5.85f, 2.0f, 3.7f });              // unterer Rand
+            box(GChest, 1, { -5.85f, 10.6f, -3.6f }, { 5.85f, 11.5f, 3.7f });            // oberer Rand
+            box(GChest, 2, { -1.5f, 5.2f, 3.6f }, { 1.5f, 8.6f, 3.95f });               // Wappen
+            box(GChest, 1, { -5.6f, -0.2f, -3.4f }, { 5.6f, 1.4f, 3.4f });               // Kettenhemd darunter
+            break;
+        case CCoat:
+            box(GChest, 0, { -5.55f, -0.6f, -3.3f }, { 5.55f, 11.2f, 3.3f });
+            for (const f32 sx : { -1.f, 1.f })                                            // Revers
+                box(GChest, 0, { sx > 0 ? 0.6f : -3.0f, 7.0f, 3.25f }, { sx > 0 ? 3.0f : -0.6f, 11.2f, 3.55f });
+            for (int k = 0; k < 4; ++k) box(GChest, 1, { -2.2f, 1.0f + (f32)k * 1.7f, 3.3f }, { -1.4f, 1.7f + (f32)k * 1.7f, 3.6f });   // Knöpfe
+            for (int k = 0; k < 4; ++k) box(GChest, 1, { 1.4f, 1.0f + (f32)k * 1.7f, 3.3f }, { 2.2f, 1.7f + (f32)k * 1.7f, 3.6f });
+            box(GChest, 0, { -5.3f, -6.5f, -3.4f }, { 5.3f, -0.6f, -2.6f });             // Schöße hinten
+            break;
+        default: break;
+        }
+        // Hose: Bund am Rumpf
+        if (legs == LPants || legs == LGreaves)
+            box(GLegs, legs == LGreaves ? 1 : 0, { -5.5f, -0.05f, -3.25f }, { 5.5f, 2.3f, 3.25f });
+        // Gürtel
+        switch (waist) {
+        case WBelt:
+            box(GWaist, 0, { -5.6f, 0.5f, -3.4f }, { 5.6f, 1.8f, 3.4f });
+            box(GWaist, 2, { -0.9f, 0.3f, 3.35f }, { 0.9f, 2.0f, 3.7f });
+            break;
+        case WSash:
+            box(GWaist, 0, { -5.65f, 0.2f, -3.45f }, { 5.65f, 2.4f, 3.45f });
+            box(GWaist, 0, { 3.2f, -3.2f, 3.2f }, { 4.5f, 0.6f, 3.65f });                // herabhängende Enden
+            box(GWaist, 1, { 3.0f, -3.9f, 3.15f }, { 4.7f, -3.2f, 3.7f });               // Quaste
+            box(GWaist, 2, { 3.4f, 0.6f, 3.3f }, { 4.4f, 2.6f, 3.9f });                  // Knoten
+            break;
+        case WToolBelt:
+            box(GWaist, 0, { -5.6f, 0.5f, -3.4f }, { 5.6f, 1.8f, 3.4f });
+            for (const f32 sx : { -1.f, 1.f })                                            // Werkzeugtaschen
+                box(GWaist, 1, { sx > 0 ? 3.0f : -5.2f, -1.6f, 2.4f }, { sx > 0 ? 5.2f : -3.0f, 1.9f, 3.9f });
+            box(GWaist, 2, { -1.2f, 0.0f, 3.35f }, { 1.2f, 2.3f, 3.75f });               // Zahnradschnalle
+            break;
+        default: break;
+        }
+        // Rücken
+        switch (back) {
+        case BCloak:
+            box(GBack, 0, { -5.1f, -2.0f, -3.8f }, { 5.1f, 11.0f, -3.0f });
+            box(GBack, 0, { -5.45f, 10.2f, -3.9f }, { 5.45f, 11.2f, -2.2f });            // Kragen über den Schultern
+            for (const f32 sx : { -1.f, 1.f })
+                box(GBack, 2, { sx * 3.6f - 0.5f, 10.0f, -4.0f }, { sx * 3.6f + 0.5f, 11.0f, -3.7f });   // Spangen
+            break;
+        case BLongCloak:
+            box(GBack, 0, { -5.3f, -9.0f, -4.0f }, { 5.3f, 11.0f, -3.1f });
+            box(GBack, 1, { -5.4f, -9.4f, -4.1f }, { 5.4f, -8.0f, -3.05f });            // Saum
+            box(GBack, 0, { -5.6f, 10.0f, -4.1f }, { 5.6f, 11.3f, -2.0f });             // Kragen
+            for (const f32 sx : { -1.f, 1.f })
+                box(GBack, 2, { sx * 3.6f - 0.5f, 10.0f, -4.2f }, { sx * 3.6f + 0.5f, 11.1f, -3.9f });
+            break;
+        case BPack:
+            box(GBack, 0, { -3.6f, 2.4f, -6.6f }, { 3.6f, 10.2f, -3.0f });              // Tornister
+            box(GBack, 1, { -3.8f, 7.8f, -6.8f }, { 3.8f, 10.5f, -3.0f });              // Klappe
+            box(GBack, 2, { -0.8f, 6.6f, -6.9f }, { 0.8f, 8.2f, -6.5f });               // Schloss
+            for (const f32 sx : { -1.f, 1.f }) {
+                box(GBack, 1, { sx * 3.0f - 0.5f, 2.0f, -3.25f }, { sx * 3.0f + 0.5f, 11.2f, 3.3f });   // Riemen
+                box(GBack, 2, { sx * 4.0f - 0.9f, 8.0f, -6.0f }, { sx * 4.0f + 0.9f, 9.8f, -4.0f });     // Rädchen an der Seite
+            }
+            break;
+        default: break;
         }
         break;
-    case 2: case 3:   // Arme
-        if (lk.gear[GChest] == GLinenShirt)   // kurze Ärmel
-            addPatchBox(v, pd, { -1.95f, -3.6f, -1.95f }, { 1.95f, 0.7f, 1.95f }, kLinenPatch);
-        if (lk.gear[GShoulders] == GCopperPauldrons) {
-            const f32 out = part == 2 ? -1.f : 1.f;   // nach außen etwas weiter
-            addPatchBox(v, pd, { -2.3f + out * 0.35f, -2.4f, -2.3f }, { 2.3f + out * 0.35f, 1.4f, 2.3f }, kCopperPatch);
-            addPatchBox(v, pd, { -1.2f + out * 0.35f, 1.4f, -1.8f }, { 1.2f + out * 0.35f, 2.1f, 1.8f }, kCopperPatch);
-            addPatchBox(v, pd, { -2.4f + out * 0.35f, -2.6f, -2.4f }, { 2.4f + out * 0.35f, -2.1f, 2.4f }, kLeatherPatch);   // Lederrand
+
+    case 2: case 3: {   // Arme
+        const f32 out = part == 2 ? -1.f : 1.f;   // nach außen
+        switch (chest) {
+        case CShirt: case CVest:
+            if (chest == CShirt) box(GChest, 0, { -1.95f, -3.6f, -1.95f }, { 1.95f, 0.7f, 1.95f });   // kurze Ärmel
+            break;
+        case CTunic: case CCoat:
+            box(GChest, 0, { -1.95f, -7.4f, -1.95f }, { 1.95f, 0.7f, 1.95f });
+            box(GChest, 1, { -2.05f, -7.6f, -2.05f }, { 2.05f, -6.6f, 2.05f });
+            break;
+        case CRobe:   // weite Ärmel
+            box(GChest, 0, { -1.95f, -6.0f, -1.95f }, { 1.95f, 0.7f, 1.95f });
+            box(GChest, 0, { -2.4f, -8.6f, -2.4f }, { 2.4f, -6.0f, 2.4f });
+            box(GChest, 1, { -2.5f, -8.9f, -2.5f }, { 2.5f, -8.1f, 2.5f });
+            break;
+        case CPlate:
+            box(GChest, 1, { -1.95f, -4.0f, -1.95f }, { 1.95f, 0.7f, 1.95f });           // Kettenärmel
+            break;
+        default: break;
+        }
+        switch (sh) {
+        case SPlate: case SCrystal:
+            box(GShoulders, 0, { -2.3f + out * 0.35f, -2.4f, -2.3f }, { 2.3f + out * 0.35f, 1.4f, 2.3f });
+            box(GShoulders, 0, { -1.2f + out * 0.35f, 1.4f, -1.8f }, { 1.2f + out * 0.35f, 2.1f, 1.8f });
+            box(GShoulders, 1, { -2.4f + out * 0.35f, -2.6f, -2.4f }, { 2.4f + out * 0.35f, -2.1f, 2.4f });
+            if (sh == SCrystal) {   // Kristalle wachsen heraus
+                box(GShoulders, 2, { -0.5f + out * 0.8f, 2.1f, -0.5f }, { 0.5f + out * 0.8f, 4.6f, 0.5f });
+                box(GShoulders, 2, { -0.4f + out * 1.5f, 1.4f, 0.6f }, { 0.4f + out * 1.5f, 3.3f, 1.4f });
+                box(GShoulders, 2, { -0.4f + out * 0.2f, 1.6f, -1.5f }, { 0.4f + out * 0.2f, 3.2f, -0.7f });
+            }
+            break;
+        case SLeather:
+            box(GShoulders, 0, { -2.2f + out * 0.3f, -1.6f, -2.2f }, { 2.2f + out * 0.3f, 1.0f, 2.2f });
+            box(GShoulders, 1, { -2.3f + out * 0.3f, -1.9f, -2.3f }, { 2.3f + out * 0.3f, -1.4f, 2.3f });
+            break;
+        case SFur:
+            box(GShoulders, 0, { -2.7f + out * 0.4f, -1.8f, -2.6f }, { 2.7f + out * 0.4f, 2.0f, 2.6f });
+            box(GShoulders, 0, { -1.8f + out * 0.6f, 2.0f, -1.9f }, { 1.8f + out * 0.6f, 2.8f, 1.9f });
+            box(GShoulders, 1, { -2.3f + out * 0.3f, -2.1f, 2.4f }, { 2.3f + out * 0.3f, -1.5f, 2.8f });   // Lederriemen
+            break;
+        default: break;
+        }
+        switch (hands) {
+        case GGloves:
+            box(GHands, 0, { -1.95f, -10.7f, -1.95f }, { 1.95f, -7.8f, 1.95f });
+            box(GHands, 1, { -2.1f, -8.2f, -2.1f }, { 2.1f, -7.1f, 2.1f });             // Stulpe
+            break;
+        case GGauntlets:
+            box(GHands, 0, { -2.1f, -10.8f, -2.1f }, { 2.1f, -6.8f, 2.1f });
+            box(GHands, 0, { -2.4f, -7.2f, -2.4f }, { 2.4f, -5.6f, 2.4f });             // weite Stulpe
+            box(GHands, 2, { -1.6f, -10.3f, 2.05f }, { 1.6f, -9.3f, 2.4f });            // Knöchel
+            break;
+        default: break;
         }
         break;
+    }
+
     case 4: case 5:   // Beine
-        if (lk.gear[GLegs] == GWalkingPants)
-            addPatchBox(v, pd, { -2.65f, -8.4f, -2.65f }, { 2.65f, 0.1f, 2.65f }, kPantsPatch);
-        if (lk.gear[GFeet] == GLeatherShoes) {
-            addPatchBox(v, pd, { -2.7f, -10.4f, -2.7f }, { 2.7f, -8.2f, 3.3f }, kLeatherPatch);
-            addPatchBox(v, pd, { -2.75f, -11.05f, -2.75f }, { 2.75f, -10.4f, 3.4f }, kSolePatch);
+        if (chest == CRobe)   // Robe fällt bis zu den Knöcheln
+            box(GChest, 0, { -2.85f, -9.4f, -2.85f }, { 2.85f, 0.1f, 2.85f });
+        if (chest == CCoat)   // Mantelschöße vorn
+            box(GChest, 0, { -2.7f, -5.6f, 2.3f }, { 2.7f, 0.1f, 2.8f });
+        if (legs == LPants)
+            box(GLegs, 0, { -2.65f, -8.4f, -2.65f }, { 2.65f, 0.1f, 2.65f });
+        if (legs == LGreaves) {
+            box(GLegs, 1, { -2.65f, -8.4f, -2.65f }, { 2.65f, 0.1f, 2.65f });            // Hose darunter
+            box(GLegs, 0, { -2.4f, -8.2f, 2.5f }, { 2.4f, -1.0f, 3.1f });               // Schienen vorn
+            box(GLegs, 0, { -2.9f, -8.2f, -2.4f }, { 2.9f, -6.6f, 2.4f });              // Ring unten
+            box(GLegs, 2, { -1.0f, -5.4f, 3.0f }, { 1.0f, -3.6f, 3.5f });               // Kniebuckel
+        }
+        switch (feet) {
+        case FShoes:
+            box(GFeet, 0, { -2.7f, -10.4f, -2.7f }, { 2.7f, -8.2f, 3.3f });
+            box(GFeet, 1, { -2.75f, -11.05f, -2.75f }, { 2.75f, -10.4f, 3.4f });        // Sohle
+            break;
+        case FBoots:
+            box(GFeet, 0, { -2.75f, -10.4f, -2.75f }, { 2.75f, -5.0f, 3.3f });
+            box(GFeet, 1, { -2.95f, -5.6f, -2.95f }, { 2.95f, -4.5f, 2.95f });          // Stulpe
+            box(GFeet, 1, { -2.8f, -11.05f, -2.8f }, { 2.8f, -10.4f, 3.45f });          // Sohle
+            box(GFeet, 2, { -0.8f, -8.0f, 3.25f }, { 0.8f, -7.0f, 3.55f });             // Schnalle
+            break;
+        case FSabatons:
+            box(GFeet, 0, { -2.85f, -10.5f, -2.85f }, { 2.85f, -7.0f, 3.6f });
+            box(GFeet, 0, { -2.2f, -10.5f, 3.6f }, { 2.2f, -8.8f, 4.4f });              // Stahlkappe
+            box(GFeet, 1, { -2.9f, -11.05f, -2.9f }, { 2.9f, -10.5f, 4.5f });
+            box(GFeet, 2, { -0.6f, -9.0f, 4.3f }, { 0.6f, -8.2f, 4.55f });
+            break;
+        case FCurly:
+            box(GFeet, 0, { -2.6f, -10.5f, -2.6f }, { 2.6f, -8.6f, 3.6f });
+            box(GFeet, 0, { -1.4f, -10.5f, 3.6f }, { 1.4f, -9.4f, 5.0f });              // Spitze …
+            box(GFeet, 0, { -1.0f, -9.4f, 4.4f }, { 1.0f, -8.0f, 5.4f });               // … rollt sich ein
+            box(GFeet, 2, { -0.6f, -8.0f, 4.0f }, { 0.6f, -7.2f, 5.0f });               // Quaste
+            box(GFeet, 1, { -2.65f, -11.05f, -2.65f }, { 2.65f, -10.5f, 5.0f });
+            break;
+        default: break;
         }
         break;
     default: break;
@@ -195,7 +433,7 @@ void addGearParts(std::vector<FigVertex>& v, const PartDef& pd, int part, const 
 void addLookParts(std::vector<FigVertex>& v, const PartDef& head, const Look& lkIn) {
     using looks::Patch;
     Look lk = lkIn;
-    const bool helmet = lk.gear[GHead] != 0;
+    const bool helmet = gearHidesHair(lk.gear[GHead]);
     if (helmet) {   // Kopfbedeckung verdeckt die Frisur; bei Frauen bleiben Zöpfe sichtbar
         if (lk.hasBeard()) lk.hair = 10;
         else if (lk.hair == 3 || lk.hair == 4 || lk.hair == 7) lk.hair = 1;
@@ -542,7 +780,7 @@ bool BlockFigure::load(const std::string& skinFile, const Look& lookIn, bool rel
     }
     if (!bgfx::isValid(m_ib)) {
         std::vector<u16> idx;
-        for (u16 f = 0; f < 6 * 64; ++f) for (u16 k : { 0, 1, 2, 0, 2, 3 }) idx.push_back((u16)(f * 4 + k));
+        for (u16 f = 0; f < 6 * 128; ++f) for (u16 k : { 0, 1, 2, 0, 2, 3 }) idx.push_back((u16)(f * 4 + k));
         m_ib = bgfx::createIndexBuffer(bgfx::copy(idx.data(), (u32)(idx.size() * sizeof(u16))));
     }
     m_look = look;

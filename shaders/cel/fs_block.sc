@@ -13,6 +13,7 @@ $input v_normal, v_color0, v_info, v_worldPos, v_flow
 #include <bgfx_shader.sh>
 #include "wg_common.sh"
 #include "wg_clouds.sh"
+#include "wg_lights.sh"
 
 SAMPLER2DARRAY(s_blocks, 0);
 SAMPLER2D(s_wearTex, 11);
@@ -127,7 +128,10 @@ void main()
     float faceK = n.y > 0.5 ? 1.0 : (n.y < -0.5 ? 0.62 : (abs(n.z) > 0.5 ? 0.90 : 0.82));
     float ao    = v_color0.a;
     float aoK   = 0.52 + 0.48 * ao;
-    vec3  c     = col * mix(shadowC, lightC, lit) * faceK * aoK;
+    // Höhlen: ohne Himmel fast dunkel – dort leuchten nur Fackeln und Feuer
+    float skyL  = v_flow.y;
+    vec3  amb   = mix(shadowC, lightC, lit) * skyL + vec3(0.030, 0.034, 0.045) * (1.0 - skyL);
+    vec3  c     = col * (amb * faceK * aoK + wg_pointLights(p + n * 0.05, n) * (0.55 + 0.45 * ao));
 
     // Fenster leuchten nachts warm (Glas: bläuliche Bildpunkte der Fenstertextur)
     if (mod(floor(flags / 128.0), 2.0) > 0.5)
