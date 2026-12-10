@@ -50,7 +50,7 @@ def varint(v):
 
 def city_radius_km(pop):
     # Stadtgebiet grob nach Einwohnern: 20.000 → ~2 km, 1 Mio. → ~11 km, 4 Mio. → ~20 km
-    return max(1.8, min(28.0, 2.0 * math.sqrt(pop / 20000.0) ** 0.9 * 1.0))
+    return max(1.6, min(24.0, 1.7 * math.sqrt(pop / 20000.0) ** 0.9))
 
 
 def connect():
@@ -130,7 +130,7 @@ def bake_band(a):
             avg = max(1.0, area_m2 / max(n, 1))
             size = min(255, int(round(math.log2(avg) * 16)))
             indu = min(255, int(round(ind / max(n, 1) * 255)))
-            if dens == 0:
+            if dens < 10:   # unter ~4 % bebaut: Streubebauung/Rand – das Spiel improvisiert dort
                 continue
             out.write(struct.pack("<iiBBBB", cy, cx, dens, floors, size, indu))
             kept += 1

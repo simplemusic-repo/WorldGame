@@ -937,7 +937,7 @@ int main(int /*argc*/, char** /*argv*/) {
                             const glm::vec2 rel = glm::vec2(fp.x, fp.z) - p.pos;
                             const f32 u = glm::dot(rel, dir), v = glm::dot(rel, nrm);
                             const f32 Dd = wg::VoxelWorld::kDistrict;
-                            const f32 cityR = std::clamp(2000.f * std::pow(std::sqrt((f32)p.population / 20000.f), 0.9f), 1800.f, 28000.f);
+                            const f32 cityR = std::clamp(1700.f * std::pow(std::sqrt((f32)p.population / 20000.f), 0.9f), 1600.f, 24000.f);   // wie im Stadt-Baker
                             const i32 ci = (i32)std::floor(u / Dd), cj = (i32)std::floor(v / Dd);
                             std::vector<std::pair<f32, glm::ivec2>> want;
                             for (i32 dj = -3; dj <= 3; ++dj)
