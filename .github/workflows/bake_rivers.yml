@@ -1,0 +1,34 @@
+name: Bake Rivers
+
+# Manuell: Flüsse ab 1000 km² Einzugsgebiet aus RiverATLAS (CC-BY 4.0) → rivers.bin im Release "river-data".
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  bake:
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@v4
+      - name: GDAL
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq gdal-bin python3-gdal python3-pip >/dev/null
+      - run: pip3 install --break-system-packages zstandard
+      - name: RiverATLAS laden (HydroATLAS, CC-BY 4.0)
+        run: |
+          df -h . | tail -1
+          mkdir -p src && cd src
+          curl -sSfL --retry 3 -o ra.zip https://figshare.com/ndownloader/files/20087486
+          ls -la ra.zip
+          unzip -q ra.zip && rm ra.zip
+          find . -maxdepth 3 | head -30
+      - name: Backen
+        run: python3 tools/river_baker/bake_rivers.py --src src --out out
+      - name: Hochladen
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release view river-data >/dev/null 2>&1 || gh release create river-data --title "Flussdaten" --notes "Flüsse ab 1000 km² Einzugsgebiet. Quelle: RiverATLAS v1.0 (HydroATLAS), Linke et al. 2019, CC-BY 4.0, www.hydrosheds.org"
+          gh release upload river-data out/rivers.bin out/rivers_info.json --clobber
