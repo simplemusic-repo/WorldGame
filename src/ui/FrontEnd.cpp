@@ -296,9 +296,11 @@ void FrontEnd::draw(UiRenderer& ui, u32 sw, u32 sh, bool worldReady, f32 loadPro
         ui.rect(0, 0, W, H, { 1, 1, 1, a }, m_bdGnome);
         if (bgfx::isValid(m_bdDwarf) && m_bdMix > 0.003f) ui.rect(0, 0, W, H, { 1, 1, 1, a * m_bdMix }, m_bdDwarf);
         ui.rect(0, 0, W, H, { 1, 1, 1, a * 0.30f }, m_menu->vignetteTex());
+    } else if (screen == Screen::Login) {
+        ui.rect(0, 0, W, H, { 1, 1, 1, a * 0.6f }, m_menu->vignetteTex());   // Sterne und Erde zeichnet main.cpp dahinter
     } else {
         if (!worldReady) ui.rect(0, 0, W, H, { 0.05f, 0.08f, 0.12f, a });
-        ui.rect(0, 0, W, H, { 1, 1, 1, a * (screen == Screen::Login ? 1.f : 0.55f) }, m_menu->vignetteTex());
+        ui.rect(0, 0, W, H, { 1, 1, 1, a * 0.55f }, m_menu->vignetteTex());
     }
 
     const glm::vec4 rBack(28.f * s, H - 84.f * s, 230.f * s, 58.f * s);

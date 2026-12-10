@@ -11,6 +11,7 @@
 #include "camera/Camera.h"
 #include "character/BlockFigure.h"
 #include "ui/CharWindow.h"
+#include "ui/LoginGlobe.h"
 #include "world/Animals.h"
 #include "world/RiverNet.h"
 #include "game/Gear.h"
@@ -313,6 +314,7 @@ int main(int /*argc*/, char** /*argv*/) {
     wg::BlockFigure figure;
     std::pair<bgfx::TextureHandle, bgfx::TextureHandle> frontBackdrops{ BGFX_INVALID_HANDLE, BGFX_INVALID_HANDLE };
     wg::Animals animals;   // Schafe, Pferde, Katzen, Hunde
+    wg::LoginGlobe loginGlobe;   // Erdkugel aus Blöcken hinter dem Einloggen
     wg::Look heroLook = wg::Look::defaults(std::getenv("WG_SKIN") ? std::clamp(std::atoi(std::getenv("WG_SKIN")), 0, 3) : 0);   // Test: WG_SKIN=1 Gnomin
     if (const char* lv = std::getenv("WG_LOOK"))   // Test: WG_LOOK=Frisur,Haarfarbe,Bart,Bartfarbe
         std::sscanf(lv, "%d,%d,%d,%d", &heroLook.hair, &heroLook.hairCol, &heroLook.beard, &heroLook.beardCol);
@@ -1435,6 +1437,30 @@ int main(int /*argc*/, char** /*argv*/) {
         front.update(dt);
         if (fe || front.active()) {
             ui.begin(7, sw, sh);
+            if (front.screen == wg::FrontEnd::Screen::Login) {
+                // Einloggen: keine Spielwelt, sondern Sterne und die Erde aus Blöcken, die sich langsam dreht
+                static bool globeInit = false;
+                if (!globeInit) { loginGlobe.init(); globeInit = true; }
+                if (worldReady) loginGlobe.build(&world);
+                loginGlobe.update();
+                const f32 W = (f32)sw, H = (f32)sh;
+                const f32 tt = (f32)SDL_GetTicks64() / 1000.f;
+                for (int k = 0; k < 24; ++k) {   // Weltraum: oben tiefblau, unten schwarz
+                    const f32 t0 = (f32)k / 24.f;
+                    ui.rect(0, H * t0, W, H / 24.f + 1.f, { 0.025f + 0.03f * (1.f - t0), 0.03f + 0.04f * (1.f - t0), 0.07f + 0.07f * (1.f - t0), 1.f });
+                }
+                for (u32 k = 0; k < 520; ++k) {  // Sterne, manche funkeln
+                    u32 hsh = k * 2654435761u; hsh ^= hsh >> 15; hsh *= 2246822519u; hsh ^= hsh >> 13;
+                    const f32 x = (f32)(hsh & 0xFFFF) / 65535.f * W, y = (f32)((hsh >> 16) & 0xFFFF) / 65535.f * H;
+                    const f32 big = (hsh % 23u == 0) ? 3.f : (hsh % 5u == 0 ? 2.f : 1.f);
+                    const f32 tw = 0.55f + 0.45f * std::sin(tt * (0.6f + (f32)(k % 7) * 0.35f) + (f32)k);
+                    const f32 warm = (f32)((hsh >> 8) % 3) * 0.06f;
+                    ui.rect(std::round(x), std::round(y), big, big, { 0.85f + warm, 0.90f, 1.f - warm, (0.35f + 0.65f * tw) * (big > 1.f ? 1.f : 0.8f) });
+                }
+                loginGlobe.draw(8, figureProgram, sw, sh, W * 0.5f, H * 0.56f, H * 0.40f, tt,
+                                u_lightDir, u_lightColor, u_camPos, u_shadowParams, u_cloudSh);
+                ui.begin(9, sw, sh);   // Anmeldefeld über der Kugel
+            }
             const f32 prog = downloader.state() == wg::WorldDownloader::State::Ready ? 0.9f : downloader.progress() * 0.9f;
             front.draw(ui, sw, sh, worldReady, worldReady ? 1.f : prog);
         }
@@ -1631,6 +1657,7 @@ int main(int /*argc*/, char** /*argv*/) {
     clouds.release();
     figure.release();
     animals.release();
+    loginGlobe.release();
     for (auto& p : previews) p->release();
     worldMap.shutdown();
     menu.shutdown();

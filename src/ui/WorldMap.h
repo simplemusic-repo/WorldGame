@@ -57,6 +57,8 @@ public:
     [[nodiscard]] bool isOpen() const { return m_open; }
     void setOpen(bool open, f64 lat, f64 lon);
     [[nodiscard]] bool worldReady() const { return bgfx::isValid(m_worldTex); }
+    // ganze Erde als Bild (plattkarte, RGBA, Zeile 0 = Norden) – z. B. für die Erdkugel beim Einloggen
+    static std::vector<u32> paintWorld(WorldData* world, u32 w, u32 h) { return paint(world, 90.0, -180.0, -90.0, 180.0, w, h, false).px; }
 
     // Weltkarte: Eingaben verarbeiten; true = Reise zu outLat/outLon gewünscht
     bool handleInput(Window& win, u32 sw, u32 sh, f64& outLat, f64& outLon);

@@ -14,6 +14,7 @@
 #include <string>
 #include <thread>
 #include <unordered_map>
+#include <unordered_set>
 #include <vector>
 
 // ─────────────────────────────────────────────────────────────
@@ -167,7 +168,7 @@ private:
     void worker();
     Built build(const Job& job) const;
     void computeDesired(const glm::vec3& focus);
-    void refine(i32 L, i32 cx, i32 cz, const glm::vec3& f, f32 hMin, f32 hMax, std::vector<u64>& out) const;
+    void refine(i32 L, i32 cx, i32 cz, const glm::vec3& f, f32 hMin, f32 hMax, std::vector<u64>& out);
     void rebuildDrawList();
     void upload(Built& b);
     void destroyMesh(Mesh& m);
@@ -185,6 +186,7 @@ private:
     std::unordered_map<u64, Chunk> m_chunks;
     std::unordered_map<u64, std::shared_ptr<Volume>> m_vol;   // 1-m-Stücke (Kollision, Abbauen)
     std::vector<u64> m_desired;
+    std::unordered_set<u64> m_refined, m_refinedNext;   // zuletzt verfeinerte Stücke (Hysterese: kein Hin- und Herspringen)
     std::vector<u64> m_drawList;
     glm::vec2 m_lastFocus{ 1e30f };
     f32 m_lastFocusY = 1e30f;

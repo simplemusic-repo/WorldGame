@@ -514,7 +514,7 @@ void VoxelWorld::destroyMesh(Mesh& m) {
 }
 
 // ── Viertelbaum: nah fein, fern grob ───────────────────────
-void VoxelWorld::refine(i32 L, i32 cx, i32 cz, const glm::vec3& f, f32 hMin, f32 hMax, std::vector<u64>& out) const {
+void VoxelWorld::refine(i32 L, i32 cx, i32 cz, const glm::vec3& f, f32 hMin, f32 hMax, std::vector<u64>& out) {
     const f32 size = (f32)(C << L);
     const f32 x0 = (f32)cx * size, z0 = (f32)cz * size;
     // Höhe des Stücks: aus dem fertigen Netz (gröbere Stufe gibt die Schätzung an die feineren weiter)
@@ -527,13 +527,18 @@ void VoxelWorld::refine(i32 L, i32 cx, i32 cz, const glm::vec3& f, f32 hMin, f32
     // Höhe vorerst nicht berücksichtigen (Test: WG_LOD3D=1) – mit Höhe fehlten Teile des Geländes
     static const bool lod3d = std::getenv("WG_LOD3D") != nullptr;
     // Flughöhe über dem Boden zählt für alle Stücke gleich (hoch oben: alles gröber, keine Lücken durch zu viele feine Stücke)
-    const f32 dy = (hMin <= hMax && lod3d) ? std::max({ hMin - f.y, 0.f, f.y - hMax }) : m_alt;
+    // Flughöhe zählt erst hoch oben (sonst wechselt beim Fliegen ständig die Detailstufe und die Terrassen springen)
+    const f32 dy = (hMin <= hMax && lod3d) ? std::max({ hMin - f.y, 0.f, f.y - hMax }) : std::max(0.f, m_alt - 250.f) * 0.6f;
     const f32 d = std::sqrt(dx * dx + dz * dz + dy * dy);
     if (d > m_maxDist) return;
     // Teilungsabstand je Stufe: Ring jeder Stufe mindestens 1,5 Chunks breit
     f32 D = m_lod0;
     for (i32 l = 2; l <= L; ++l) D = std::max(2.5f * (f32)(C << l), D + 1.5f * (f32)(C << l));
-    if (L > 0 && d < D) {
+    // Hysterese: ein schon verfeinertes Stück bleibt fein, bis es deutlich weiter weg ist
+    const u64 k0 = key(L, cx, cz);
+    const f32 thr = m_refined.count(k0) ? D * 1.15f : D;
+    if (L > 0 && d < thr) {
+        m_refinedNext.insert(k0);
         for (i32 k = 0; k < 4; ++k) refine(L - 1, cx * 2 + (k & 1), cz * 2 + (k >> 1), f, hMin, hMax, out);
         return;
     }
@@ -552,6 +557,8 @@ void VoxelWorld::computeDesired(const glm::vec3& focus) {
     const i32 fx = (i32)std::floor(f.x / top), fz = (i32)std::floor(f.y / top);
     for (i32 z = fz - r; z <= fz + r; ++z)
         for (i32 x = fx - r; x <= fx + r; ++x) refine(kMaxLevel, x, z, focus, 1.f, 0.f, want);   // ohne Höhe: hMin > hMax
+    m_refined.swap(m_refinedNext);
+    m_refinedNext.clear();
     m_desired = want;
 
     // Grundschicht: die gröbsten Stücke immer bereithalten – solange feinere fehlen (schnelles Fliegen,

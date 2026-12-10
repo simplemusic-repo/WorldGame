@@ -376,7 +376,18 @@ void Animals::update(f32 dt, const glm::vec3& player, const VoxelWorld& vox, f64
         }
         {   // Höhe: Stufen zügig nehmen (kein Schweben zwischen zwei Höhen)
             const VoxelWorld::Surface s = vox.surfaceAt((i32)std::floor(a.pos.x), (i32)std::floor(a.pos.z));
-            const f32 gy = (f32)s.top + 1.f;
+            // Körper steht auf dem höchsten Boden unter Vorder- und Hinterende (bis eine Stufe höher):
+            // so steigt das Tier rechtzeitig hinauf, statt zur Hälfte in den Block zu laufen
+            static const f32 kBody[SpeciesCount] = { 0.5f, 0.9f, 0.22f, 0.34f };
+            f32 gy = (f32)s.top + 1.f;
+            {
+                const glm::vec3 fw(std::sin(a.yaw), 0.f, std::cos(a.yaw));
+                for (const f32 sg : { 1.f, -1.f }) {
+                    const glm::vec3 q = a.pos + fw * (kBody[a.sp] * sg);
+                    const VoxelWorld::Surface sq = vox.surfaceAt((i32)std::floor(q.x), (i32)std::floor(q.z));
+                    if (!sq.water && sq.top > s.top && sq.top - s.top <= 1) gy = std::max(gy, (f32)sq.top + 1.f);
+                }
+            }
             const f32 dy = gy - a.pos.y;
             a.pos.y = std::abs(dy) < 0.02f ? gy : a.pos.y + dy * std::min(1.f, dt * 22.f);
             // nie halb über einer Kante stehen bleiben: Vorder- und Hinterende auf derselben Höhe wie die Mitte?
