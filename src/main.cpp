@@ -1137,7 +1137,7 @@ int main(int /*argc*/, char** /*argv*/) {
                 worldMap.drawMinimap(ui, sw, sh, pLat, pLon, mapAngle);
                 // Leiste unten in der Mitte, darüber (E) die Tasche
                 const f32 slot = std::round(std::clamp((f32)sh * 0.055f, 40.f, 76.f)), gap = std::round(slot * 0.12f);
-                const f32 total = 9.f * slot + 8.f * gap, x0 = std::round(((f32)sw - total) * 0.5f), y0 = (f32)sh - slot - std::round(slot * 0.35f);
+                const f32 total = 9.f * slot + 8.f * gap, x0 = std::round(((f32)sw - total) * 0.5f), y0 = (f32)sh - slot - std::round(slot * 0.55f);
                 f32 mx = 0.f, my = 0.f;
                 window.mousePosPixels(mx, my);
                 int hover = -1;
@@ -1163,6 +1163,27 @@ int main(int /*argc*/, char** /*argv*/) {
                     if (mx >= x && mx < x + sz && my >= y && my < y + sz) hover = i;
                     drawItem(x, y, sz, inv.slot[i]);
                 };
+                {   // Verzierung: Steinrahmen wie im Menü, an beiden Enden drehende Kupfer-Zahnräder
+                    const f32 pad = std::round(slot * 0.34f);
+                    const f32 cy = y0 + slot * 0.5f;
+                    for (const f32 sd : { -1.f, 1.f }) {
+                        const f32 ex = sd < 0.f ? x0 - pad : x0 + total + pad;
+                        // großes Rad halb hinter dem Rahmen, kleines greift oben ein (dreht gegenläufig)
+                        ui.image({ ex + sd * slot * 0.10f, cy }, glm::vec2(slot * 1.55f), sd * (f32)timeSec * 0.35f, menu.gearTex(), { 1, 1, 1, 1 });
+                        ui.image({ ex + sd * slot * 0.78f, cy - slot * 0.62f }, glm::vec2(slot * 0.95f),
+                                 -sd * (f32)timeSec * 0.35f * 1.55f / 0.95f + 0.2f, menu.gearTex(), { 1, 1, 1, 1 });
+                    }
+                    ui.nineSlice(x0 - pad, y0 - pad, total + 2.f * pad, slot + 2.f * pad, menu.panelTex(), { 256, 256 }, 72.f,
+                                 std::round(slot * 0.62f), { 1, 1, 1, 1 });
+                    // Kupferkappen an den Enden mit Niete
+                    for (const f32 sd : { -1.f, 1.f }) {
+                        const f32 w = std::round(slot * 0.22f), h = slot + pad * 1.2f;
+                        const f32 ex = sd < 0.f ? x0 - pad - w * 0.5f : x0 + total + pad - w * 0.5f;
+                        ui.rect(ex, cy - h * 0.5f, w, h, glm::vec4(0.55f, 0.30f, 0.16f, 1.f));
+                        ui.rect(ex + w * 0.18f, cy - h * 0.5f + w * 0.18f, w * 0.30f, h - w * 0.36f, glm::vec4(0.86f, 0.56f, 0.32f, 0.9f));
+                        ui.rect(ex + w * 0.25f, cy - w * 0.25f, w * 0.5f, w * 0.5f, glm::vec4(0.95f, 0.78f, 0.50f, 1.f));
+                    }
+                }
                 for (int i = 0; i < 9; ++i) {   // Aktionsleiste: leere Felder mit Tastennummer
                     actionFlash[i] = std::max(0.f, actionFlash[i] - dt);
                     const f32 x = x0 + (f32)i * (slot + gap);
