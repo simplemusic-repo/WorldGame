@@ -1914,7 +1914,38 @@ bool VoxelWorld::roadSurfaceAt(f32 x, f32 z, f32& h, f32 yRef) const {
         h = r.ha + (r.hb - r.ha) * t + 0.04f - std::clamp(r.ba + (r.bb - r.ba) * t, -bm, bm) * lat;
         found = true;
     }
-    return found;
+    if (found) return true;
+    // Böschung neben der Fahrbahn (wie gezeichnet): weich vom Rand zur Oberkante der Blöcke – darauf stehen
+    f32 bestD = 1e9f;
+    const RoadSeg* near = nullptr; f32 nt = 0.f;
+    for (const RoadSeg& r : rs) {
+        const glm::vec2 ab = r.b - r.a;
+        const f32 l2 = glm::dot(ab, ab);
+        if (l2 < 1e-6f) continue;
+        const f32 t = std::clamp(glm::dot(p - r.a, ab) / l2, 0.f, 1.f);
+        const f32 d = glm::length(p - (r.a + ab * t)) - roadHalfWidth(r.type);
+        if (d < bestD) { bestD = d; near = &r; nt = t; }
+    }
+    if (!near || bestD <= 0.f || bestD > 12.5f) return false;
+    const glm::vec2 ab = near->b - near->a;
+    const glm::vec2 q = near->a + ab * nt;
+    const glm::vec2 out = glm::normalize(p - q);
+    const f32 hw = roadHalfWidth(near->type);
+    const f32 E = near->ha + (near->hb - near->ha) * nt + 0.04f;
+    if (E > yRef + 0.8f) return false;
+    if (groundTop((i32)std::floor(q.x), (i32)std::floor(q.y)) + 1 > (i32)E + 6) return false;   // Brücke: keine Böschung
+    constexpr f32 bk = 0.45f;
+    auto blockTop = [&](glm::vec2 w) { return standY(w.x, w.y, E + 14.f); };
+    if (bestD <= bk) { h = E - 0.04f * bestD / bk; return h <= yRef + 0.8f; }
+    f32 reach = 12.f;
+    for (f32 tt = 1.f; tt <= 12.f; tt += 1.f)
+        if (std::abs(blockTop(q + out * (hw + bk + tt)) - E) <= tt * 0.5f) { reach = tt; break; }
+    if (bestD > bk + reach) return false;
+    const f32 G = blockTop(q + out * (hw + bk + reach));
+    f32 w = std::clamp((bestD - bk) / reach, 0.f, 1.f);
+    w = w * w * (3.f - 2.f * w);
+    h = std::max((E - 0.04f) + (G - (E - 0.04f)) * w, blockTop(p)) - 0.02f;
+    return h <= yRef + 0.8f;
 }
 
 f32 VoxelWorld::standY(f32 x, f32 z, f32 yFrom) const {
