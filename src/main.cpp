@@ -396,7 +396,7 @@ int main(int /*argc*/, char** /*argv*/) {
 
     // ── Tageszeit, Himmel, Schatten ─────────────────────────
     wg::DayNight dayNight;            // 1 Stunde = 1 Tag
-    if (const char* tt = std::getenv("WG_TIME")) dayNight.time = (f32)std::atof(tt);
+    if (const char* tt = std::getenv("WG_TIME")) { dayNight.time = (f32)std::atof(tt); dayNight.realTime = false; }   // Test: feste Startzeit
     bgfx::ProgramHandle skyProgram = wg::createSkyProgram();
     auto u_skyZenith   = bgfx::createUniform("u_skyZenith",   bgfx::UniformType::Vec4);
     auto u_sunDir      = bgfx::createUniform("u_sunDir",      bgfx::UniformType::Vec4);
@@ -1101,6 +1101,13 @@ int main(int /*argc*/, char** /*argv*/) {
         // ── Oberfläche: Minikarte / Weltkarte / Schnellwahl ──
         if (worldReady && !fe) {
             worldMap.update(pLat, pLon, dt);
+            {   // Uhr unter der Minikarte: Ortszeit an der Stelle der Figur
+                const f64 hh = dayNight.clockHours();
+                const int mins = (int)std::floor(hh * 60.0) % (24 * 60);
+                char buf[16];
+                std::snprintf(buf, sizeof buf, "%02d:%02d", mins / 60, mins % 60);
+                worldMap.setClock(buf);
+            }
             const f32 hd = player.heading();
             const f32 mapAngle = std::atan2(std::sin(hd), -std::cos(hd));
             ui.begin(7, sw, sh);

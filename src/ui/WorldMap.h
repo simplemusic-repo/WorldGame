@@ -38,6 +38,8 @@ public:
     void setStyle(bgfx::TextureHandle panel, bgfx::TextureHandle plaque, bgfx::TextureHandle gear, class Font* title) {
         m_stPanel = panel; m_stPlaque = plaque; m_stGear = gear; m_stFont = title; }
     void setPlaceName(const std::string& name) { if (name != m_place) { m_placeNext = name; } }
+    // Uhr unter der Minikarte (Ortszeit, z. B. "14:05")
+    void setClock(const std::string& t) { m_clock = t; }
     // Draufsicht der geladenen Welt (Blöcke, Wasser, Bäume): Farbe an (Breite, Länge), falls dort schon gebaut
     std::function<bool(f64 lat, f64 lon, u32& rgba)> liveSample;
     void shutdown();
@@ -90,7 +92,7 @@ private:
     f64  m_miniLat = 0, m_miniLon = 0;          // Mitte des aktuellen Minikarten-Bildes
     bgfx::TextureHandle m_stPanel = BGFX_INVALID_HANDLE, m_stPlaque = BGFX_INVALID_HANDLE, m_stGear = BGFX_INVALID_HANDLE;
     class Font* m_stFont = nullptr;
-    std::string m_place, m_placeNext;
+    std::string m_place, m_placeNext, m_clock;
     f32 m_placeA = 0.f;   // Einblendung des Ortsnamens
     f64 m_clockUi = 0.0;
     // Draufsicht aus der Blockwelt (über den gemalten Karten)

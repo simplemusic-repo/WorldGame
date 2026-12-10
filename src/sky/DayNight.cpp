@@ -11,7 +11,25 @@ constexpr f32 kPi = 3.14159265358979f;
 f32 sstep(f32 a, f32 b, f32 x) { const f32 t = std::clamp((x - a) / (b - a), 0.f, 1.f); return t * t * (3.f - 2.f * t); }
 } // namespace
 
+f64 DayNight::clockHours() const {
+    if (!realTime) return (f64)time * 24.0;
+    const f64 zone = std::round(longitude / 15.0);   // Zonenzeit (ganze Stunden)
+    f64 h = (m_utc - std::floor(m_utc)) * 24.0 + zone;
+    h = std::fmod(h + 48.0, 24.0);
+    return h;
+}
+
 void DayNight::update(f32 dt) {
+    if (realTime) {
+        // echte Zeit: Weltzeit (UTC) von der Systemuhr; Sonnenstand = wahre Ortszeit nach Längengrad
+        const std::time_t now = std::time(nullptr);
+        m_utc = (f64)(now % 86400) / 86400.0;
+        const std::tm* g = std::gmtime(&now);
+        dayOfYear = g ? (f64)g->tm_yday : 172.0;
+        m_init = true;
+        const f64 local = m_utc + longitude / 360.0;
+        time = (f32)(local - std::floor(local));
+    } else
     // Weltzeit läuft überall gleich; die Ortszeit (Sonnenstand) hängt vom Längengrad ab
     if (!m_init && !placed) { time += dt / dayLength; time -= std::floor(time); }
     else if (!m_init) {

@@ -21,6 +21,9 @@ public:
     f64 longitude = 9.6;      // Längengrad: die Ortszeit folgt der Weltzeit (Philippinen ≈ 8 h vor Deutschland)
     bool placed = false;      // Spieler steht in der Welt (erst dann Ortszeit → Weltzeit festlegen)
     f64 dayOfYear = -1.0;     // Jahrestag (Jahreszeit: Tageslänge, Sonnenhöhe); < 0 = heutiges Datum
+    bool realTime = true;     // echte Uhrzeit: Weltzeit von der Systemuhr (Nacht in Berlin = Nacht im Spiel)
+    // Uhrzeit am Ort (Zonenzeit ≈ Längengrad / 15 h, ganze Stunden): Stunden 0…24
+    [[nodiscard]] f64 clockHours() const;
 
     void update(f32 dt);
 
@@ -37,6 +40,7 @@ public:
     f32 siderealAngle = 0.f;   // rad
 
     [[nodiscard]] f32 hours() const { return time * 24.f; }
+    [[nodiscard]] f64 utcDays() const { return m_utc; }
 
 private:
     f64  m_utc = 0.0;      // Weltzeit in Tagen seit Spielstart (Mitternacht am Nullmeridian = ganze Zahl)

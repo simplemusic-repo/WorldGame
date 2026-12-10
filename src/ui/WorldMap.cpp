@@ -551,6 +551,18 @@ void WorldMap::drawMinimap(UiRenderer& ui, u32 sw, u32 sh, f64 lat, f64 lon, f32
             m_stFont->drawCentered(ui, tx + tw * 0.5f, ty + th * 0.5f, fs, m_place, st);
         }
     }
+    // Uhr (Ortszeit) auf einem Schild unter der Minikarte, wie das Ortsschild oben
+    if (styled && bgfx::isValid(m_stPlaque) && m_stFont && !m_clock.empty()) {
+        const f32 fs = 22.f * s;
+        const f32 tw = std::max(m_stFont->measure(m_clock, fs) + 64.f * s, 120.f * s), th = 44.f * s;
+        const f32 tx = x + size * 0.5f - tw * 0.5f, ty = y + size + 16.f * s - th * 0.38f;
+        ui.nineSlice(tx, ty, tw, th, m_stPlaque, { 320, 96 }, 44.f, 26.f * s, { 1, 1, 1, 1 });
+        TextStyle st;
+        st.color = { 1.f, 0.93f, 0.80f, 1.f };
+        st.outline = { 0.18f, 0.08f, 0.03f, 0.95f };
+        st.outlineWidth = 0.16f;
+        m_stFont->drawCentered(ui, tx + tw * 0.5f, ty + th * 0.5f, fs, m_clock, st);
+    }
     // Norden-Markierung
     ui.triangle({ x + size * 0.5f, y + 4 * s }, { x + size * 0.5f - 6 * s, y + 14 * s },
                 { x + size * 0.5f + 6 * s, y + 14 * s }, { 0.85f, 0.2f, 0.15f, 1 });
