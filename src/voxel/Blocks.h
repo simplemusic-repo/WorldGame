@@ -44,6 +44,7 @@ enum Block : u8 {
     // Bahnübergang: Andreaskreuz (dünne Tafel quer zur Straße: Ebene entlang x bzw. z)
     BSignAndreasX, BSignAndreasZ,
     BBridgeStone,   // Brückenpfeiler und -widerlager
+    BFlowerA, BFlowerB, BFlowerC, BFlowerD,   // Blumen (gekreuzte Tafeln)
     BCount
 };
 
@@ -59,6 +60,7 @@ enum Layer : u8 {
     TBarrierBar, TBarrierPost, TAndreaskreuz, TAndreaskreuzLight, TCrossingRubber, TCrossingSteel, TCrossingEdge, TBarrierFence,
     TBridgeStone, TBridgeStoneLight, TBridgeStoneDark, TBridgeArch, TBridgeSlabs, TBridgeSteelPlate, TBridgeIBeam, TBridgeTruss,
     TBridgeBaluster, TBridgeIronRail, TBridgeTrussX, TBridgePier,
+    TFlowerA, TFlowerB, TFlowerC, TFlowerD,   // Blumen (aus plants.png, für Beete und Verkehrsinseln)
     LCount
 };
 inline constexpr const char* kBlockLayerFiles[LCount] = {
@@ -90,7 +92,8 @@ inline constexpr const char* kBlockLayerFiles[LCount] = {
     "tiles/crossing_rubber.png", "tiles/crossing_steel.png", "tiles/crossing_edge.png", "tiles/barrier_fence.png",
     "tiles/bridge_stone.png", "tiles/bridge_stone_light.png", "tiles/bridge_stone_dark.png", "tiles/bridge_arch.png",
     "tiles/bridge_slabs.png", "tiles/bridge_steel_plate.png", "tiles/bridge_ibeam.png", "tiles/bridge_truss.png",
-    "tiles/bridge_baluster.png", "tiles/bridge_iron_rail.png", "tiles/bridge_truss_x.png", "tiles/bridge_pier.png"
+    "tiles/bridge_baluster.png", "tiles/bridge_iron_rail.png", "tiles/bridge_truss_x.png", "tiles/bridge_pier.png",
+    "tiles/flower_a.png", "tiles/flower_b.png", "tiles/flower_c.png", "tiles/flower_d.png"
 };
 
 // Eigenschaften für den Shader (Bits im Ecken-Format)
@@ -108,7 +111,7 @@ enum BlockFlag : u8 {
 // Form: 0 Würfel, 1 Zaun (dünner Pfosten mit Latten), 2 Tür (dünne Platte, begehbar)
 enum BlockShape : u8 { SCube = 0, SFence = 1, SDoor = 2, SRail = 3, SPanel = 4, SSlab = 5,
                        SRampPX = 6, SRampNX = 7, SRampPZ = 8, SRampNZ = 9,
-                       SSignX = 10, SSignZ = 11 };   // Schild: dünne Tafel in der x- bzw. z-Ebene   // Rampe: steigt zur genannten Seite an   // SSlab: Halbblock (untere Hälfte)   // SPanel: Zaunfeld (dünne Platte)
+                       SSignX = 10, SSignZ = 11, SPlant = 12 };   // SPlant: zwei gekreuzte Tafeln (Blume)   // Schild: dünne Tafel in der x- bzw. z-Ebene   // Rampe: steigt zur genannten Seite an   // SSlab: Halbblock (untere Hälfte)   // SPanel: Zaunfeld (dünne Platte)
 
 struct BlockInfo {
     u8 top, side, bottom;
@@ -239,6 +242,10 @@ inline constexpr BlockInfo kBlocks[BCount] = {
     /* SignX  */ { TAndreaskreuz, TAndreaskreuz, TAndreaskreuz, FBlockUV | FCutout, FBlockUV | FCutout, false, "Andreaskreuz", false, SSignX },
     /* SignZ  */ { TAndreaskreuz, TAndreaskreuz, TAndreaskreuz, FBlockUV | FCutout, FBlockUV | FCutout, false, "Andreaskreuz", false, SSignZ },
     /* BrStn  */ { TBridgeStoneLight, TBridgeStone, TBridgeStone, 0, 0, true, "Brückenstein" },
+    /* FlwA   */ { TFlowerA, TFlowerA, TFlowerA, FBlockUV | FCutout, FBlockUV | FCutout, false, "Blume", false, SPlant },
+    /* FlwB   */ { TFlowerB, TFlowerB, TFlowerB, FBlockUV | FCutout, FBlockUV | FCutout, false, "Blume", false, SPlant },
+    /* FlwC   */ { TFlowerC, TFlowerC, TFlowerC, FBlockUV | FCutout, FBlockUV | FCutout, false, "Blume", false, SPlant },
+    /* FlwD   */ { TFlowerD, TFlowerD, TFlowerD, FBlockUV | FCutout, FBlockUV | FCutout, false, "Blume", false, SPlant },
 };
 
 inline bool isSolid(u8 b) { return b < BCount && kBlocks[b].solid; }

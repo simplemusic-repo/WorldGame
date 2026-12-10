@@ -823,6 +823,11 @@ void RoadNet::buildProfile(Line& l, const Tile& tile) const {
         for (size_t k = (i >= 3 ? i - 3 : 0); k <= std::min(n - 1, i + 3); ++k) { sum += bank[k]; ++c; }
         bs[i] = sum / (f32)c;
     }
+    {   // fast ganz über Wasser (Fährverbindung, falsch eingeordnet): weglassen – sonst liegt sie auf dem Seegrund
+        size_t nw = 0;
+        for (size_t i = 0; i < n; ++i) nw += wet[i] ? 1 : 0;
+        if (n >= 4 && nw * 10 >= n * 8 && !(l.type & kRoadBridge)) return;
+    }
     l.segs.reserve(n);
     for (size_t i = 1; i < n; ++i) {
         RoadSeg sg{ dp[i - 1], dp[i], sm[i - 1], sm[i], l.type };
