@@ -815,7 +815,9 @@ int main(int /*argc*/, char** /*argv*/) {
                 static bool testSpawned = false;   // Test: WG_ANIMALS=1 setzt alle vier Arten vor die Figur
                 if (!testSpawned && std::getenv("WG_ANIMALS") && voxels.nearReady(player.position())) {
                     testSpawned = true;
-                    animals.spawnTest(player.position(), player.heading(), voxels);
+                    const char* av = std::getenv("WG_ANIMALS");
+                    const int only = !std::strcmp(av, "sheep") ? 0 : !std::strcmp(av, "horse") ? 1 : !std::strcmp(av, "cat") ? 2 : !std::strcmp(av, "dog") ? 3 : -1;
+                    animals.spawnTest(player.position(), player.heading(), voxels, only);
                 }
             }
             figure.update(dt, control ? player.fwdSpeed() : 0.f, control ? player.sideSpeed() : 0.f,

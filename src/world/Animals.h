@@ -42,7 +42,7 @@ public:
     void drawDepth(bgfx::ViewId view, bgfx::ProgramHandle prog, const glm::vec3& center, f32 radius) const;
     [[nodiscard]] size_t count() const { return m_list.size(); }
     // Test: je Art ein paar Tiere vor die Figur setzen (heading: Blickrichtung der Figur)
-    void spawnTest(const glm::vec3& player, f32 heading, const VoxelWorld& vox);
+    void spawnTest(const glm::vec3& player, f32 heading, const VoxelWorld& vox, int only = -1);
 
 private:
     struct Mesh { bgfx::VertexBufferHandle vb = BGFX_INVALID_HANDLE; u32 quads = 0; glm::vec3 pivot{ 0.f }; f32 pitch = 0.f; };

@@ -121,12 +121,13 @@ bool Animals::init(const std::string& skinFile) {
         mesh(M.part[PBody], { 0.f, 1.24f, 0.f }, { { { { -0.3f, -0.3f, -0.8f }, { 0.3f, 0.3f, 0.8f } },
                                                      bodyFaces({ 640, 368, 836, 447 }, fur, { 700, 430, 780, 445 }) } });
         const Rect mane{ 748, 60, 790, 180 };
-        mesh(M.part[PNeck], { 0.f, 1.40f, 0.66f }, { { { { -0.15f, 0.f, -0.2f }, { 0.15f, 0.78f, 0.16f } },
-                                                       Faces{ { fur, mir(fur), mane, fur, fur, mane } } } }, 0.55f);
-        // Kopf hängt am oberen Ende des Halses (Drehpunkt im Halsraum)
-        mesh(M.part[PHead], { 0.f, 0.74f, 0.f }, { { { { -0.17f, -0.62f, -0.06f }, { 0.17f, 0.10f, 0.34f } },
+        mesh(M.part[PNeck], { 0.f, 1.38f, 0.64f }, { { { { -0.15f, 0.f, -0.24f }, { 0.15f, 0.80f, 0.2f } },
+                                                       Faces{ { fur, mir(fur), mane, fur, fur, mane } } } }, 0.45f);
+        // Kopf am oberen Ende des Halses (Drehpunkt im Halsraum): lang entlang −y, so gekippt, dass das Maul
+        // nach vorn unten zeigt – das Gesicht (Blesse) liegt dann oben vorn wie beim echten Pferd
+        mesh(M.part[PHead], { 0.f, 0.72f, 0.04f }, { { { { -0.16f, -0.66f, -0.14f }, { 0.16f, 0.08f, 0.24f } },
                                                      headFaces({ 702, 184, 833, 345 }, { 571, 184, 702, 320 }, { 833, 184, 964, 320 },
-                                                               { 702, 52, 833, 182 }, { 745, 320, 795, 345 }) } }, 0.35f);
+                                                               { 702, 52, 833, 182 }, { 745, 320, 795, 345 }) } }, -1.75f);
         mesh(M.part[PTail], { 0.f, 1.48f, -0.8f }, { { { { -0.08f, -0.75f, -0.14f }, { 0.08f, 0.02f, 0.03f } },
                                                        allFaces({ 920, 364, 968, 488 }) } }, 0.22f);
         legs(M, 0.19f, 0.94f, 0.62f, 0.1f, { 567, 366, 615, 522 });
@@ -217,8 +218,21 @@ void Animals::spawnCell(i64 key, int kind, i32 cx, i32 cz, const VoxelWorld& vox
     }
 }
 
-void Animals::spawnTest(const glm::vec3& player, f32 heading, const VoxelWorld& vox) {
+void Animals::spawnTest(const glm::vec3& player, f32 heading, const VoxelWorld& vox, int only) {
     const glm::vec3 fwd(std::sin(heading), 0.f, std::cos(heading)), side(fwd.z, 0.f, -fwd.x);
+    if (only >= 0) {   // eine Art im Profil: links stehend, rechts grasend
+        for (int i = 0; i < 2; ++i) {
+            const glm::vec3 p = player + fwd * 4.5f + side * (i == 0 ? -1.4f : 1.4f) * (only == Horse ? 1.3f : 0.6f);
+            const VoxelWorld::Surface s = vox.surfaceAt((i32)std::floor(p.x), (i32)std::floor(p.z));
+            Animal a;
+            a.sp = only; a.pos = { p.x, (f32)s.top + 1.f, p.z };
+            a.yaw = i == 0 ? std::atan2(-fwd.x, -fwd.z) + 0.8f : std::atan2(side.x, side.z);   // links schräg zur Kamera
+            a.home = a.pos; a.range = 0.f; a.cell = -1;
+            a.state = i == 0 ? Idle : Graze; a.timer = 1e9f; a.headDown = i == 0 ? 0.f : 1.f;
+            m_list.push_back(a);
+        }
+        return;
+    }
     const int counts[SpeciesCount] = { 3, 2, 1, 1 };
     const f32 offs[SpeciesCount] = { -4.5f, -1.0f, 2.2f, 4.0f };
     for (int sp = 0; sp < SpeciesCount; ++sp)
@@ -390,7 +404,7 @@ glm::mat4 Animals::partMatrix(const Animal& a, int p) const {
         if (M.part[PNeck].quads) {   // Pferd: Kopf am Halsende
             const Mesh& n = M.part[PNeck];
             return T(n.pivot + glm::vec3(0.f, bob, 0.f)) * Rx(n.pitch + a.headDown * 1.25f) * Ry(a.headYaw * 0.5f)
-                 * T(m.pivot) * Rx(m.pitch - a.headDown * 0.35f + chew) * Ry(a.headYaw * 0.5f);
+                 * T(m.pivot) * Rx(m.pitch - a.headDown * 0.3f + chew) * Ry(a.headYaw * 0.5f);
         }
         // Grasen: Kopf zum Boden
         const glm::vec3 down(0.f, -a.headDown * (m.pivot.y - 0.25f) * 0.55f, a.headDown * 0.06f);
