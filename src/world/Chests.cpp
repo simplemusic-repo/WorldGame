@@ -86,7 +86,7 @@ void buildChest(bool wide, int mat, std::vector<FigVertex>& body, std::vector<Fi
     Q(body, false, { -w, kHb, -d }, { -w, kHb, d }, { -w, 0.f, d }, { -w, 0.f, -d }, sideL, { 0, vb }, { 1, vb }, { 1, 1 }, { 0, 1 });
     // Inneres (offen sichtbar): dunkler Boden knapp unter dem Rand, Innenwände
     const f32 iw = w - 0.05f, idp = d - 0.05f, iy = kHb - 0.30f;
-    const Tile in = prop(PInterior);
+    const Tile in = { 0.f + (f32)mat * 128.f, 1152.f, 128.f + (f32)mat * 128.f, 1280.f };   // innen einfarbig im Material der Kiste
     Q(body, false, { -iw, iy, -idp }, { iw, iy, -idp }, { iw, iy, idp }, { -iw, iy, idp }, in, { 0, 0 }, { 1, 0 }, { 1, 1 }, { 0, 1 });
     Q(body, false, { -iw, kHb, -idp }, { iw, kHb, -idp }, { iw, iy, -idp }, { -iw, iy, -idp }, in, { 0, 0 }, { 1, 0 }, { 1, 1 }, { 0, 1 });
     Q(body, false, { iw, kHb, idp }, { -iw, kHb, idp }, { -iw, iy, idp }, { iw, iy, idp }, in, { 0, 0 }, { 1, 0 }, { 1, 1 }, { 0, 1 });
@@ -102,7 +102,20 @@ void buildChest(bool wide, int mat, std::vector<FigVertex>& body, std::vector<Fi
     Q(lid, true, { -w, kH, -ti }, { w, kH, -ti }, { w, kH, ti }, { -w, kH, ti }, top, { 0, 0 }, { 1, 0 }, { 1, 1 }, { 0, 1 });
     Q(lid, true, { w, kH, ti }, { w, kH, -ti }, { w, kHb, -d }, { w, kHb, d }, sideR, { s0, 0 }, { s1, 0 }, { 1, vb }, { 0, vb });
     Q(lid, true, { -w, kH, -ti }, { -w, kH, ti }, { -w, kHb, d }, { -w, kHb, -d }, sideL, { s0, 0 }, { s1, 0 }, { 1, vb }, { 0, vb });
-    Q(lid, true, { -w, kHb, d }, { w, kHb, d }, { w, kHb, -d }, { -w, kHb, -d }, sideL, { 0.1f, 0.25f }, { 0.9f, 0.25f }, { 0.9f, 0.95f }, { 0.1f, 0.95f });   // Innenseite des Deckels: wie die Seiten, ohne Schloss
+    // Deckel hohl: Innenwände (Wandstärke t) in der Farbe des Materials, unten ein schmaler Rand
+    {
+        const f32 t = 0.05f, wi = w - t, di = d - t, yi = kH - t, tii = ti - t * 0.6f;
+        const glm::vec2 a0(0, 0), a1(1, 0), a2(1, 1), a3(0, 1);
+        Q(lid, true, { wi, yi, tii }, { -wi, yi, tii }, { -wi, kHb, di }, { wi, kHb, di }, in, a0, a1, a2, a3);       // vorn innen
+        Q(lid, true, { -wi, yi, -tii }, { wi, yi, -tii }, { wi, kHb, -di }, { -wi, kHb, -di }, in, a0, a1, a2, a3);   // hinten innen
+        Q(lid, true, { -wi, yi, tii }, { wi, yi, tii }, { wi, yi, -tii }, { -wi, yi, -tii }, in, a0, a1, a2, a3);     // Decke innen
+        Q(lid, true, { wi, yi, -tii }, { wi, yi, tii }, { wi, kHb, di }, { wi, kHb, -di }, in, a0, a1, a2, a3);       // rechts innen
+        Q(lid, true, { -wi, yi, tii }, { -wi, yi, -tii }, { -wi, kHb, -di }, { -wi, kHb, di }, in, a0, a1, a2, a3);   // links innen
+        Q(lid, true, { -w, kHb, di }, { w, kHb, di }, { w, kHb, d }, { -w, kHb, d }, in, a0, a1, a2, a3);             // Rand unten
+        Q(lid, true, { -w, kHb, -d }, { w, kHb, -d }, { w, kHb, -di }, { -w, kHb, -di }, in, a0, a1, a2, a3);
+        Q(lid, true, { -w, kHb, -di }, { -wi, kHb, -di }, { -wi, kHb, di }, { -w, kHb, di }, in, a0, a1, a2, a3);
+        Q(lid, true, { wi, kHb, -di }, { w, kHb, -di }, { w, kHb, di }, { wi, kHb, di }, in, a0, a1, a2, a3);
+    }
 }
 
 inline glm::mat4 modelOf(const glm::vec3& p, f32 yaw) {

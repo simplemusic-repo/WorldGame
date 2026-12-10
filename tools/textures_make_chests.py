@@ -234,5 +234,15 @@ for i, (fn, em) in enumerate(cells):
 for i, col in enumerate([[60, 230, 255], [255, 70, 200], [170, 90, 255], [90, 255, 140], [255, 210, 60]]):
     atlas.paste(cell_img(crystal(col), True), ((11 + i) * 128, 1024))
 
+# Innenseiten je Material (Zeile 1152, Zelle = Material): einfarbig in der Farbe der Kiste, etwas dunkler, leicht strukturiert
+arr = np.asarray(atlas).astype(np.float32)
+for m in range(8):
+    tile = arr[m * 128 + 24:m * 128 + 104, 24:104, :3]   # Mitte der Vorderseite (Einzelkiste)
+    base = np.median(tile.reshape(-1, 3), axis=0) * 0.78
+    n = noise(np.mgrid[0:128, 0:128][1].astype(np.float32), np.mgrid[0:128, 0:128][0].astype(np.float32), 8, 20 + m)
+    cell = np.clip(base[None, None, :] * (0.92 + 0.12 * n)[..., None], 0, 255)
+    img = np.concatenate([cell, np.full((128, 128, 1), 255, np.float32)], 2).astype(np.uint8)
+    atlas.paste(Image.fromarray(img, "RGBA"), (m * 128, 1152))
+
 atlas.save(f"{ROOT}/assets/skins/chests.png", optimize=True)
 print("chests.png geschrieben")
