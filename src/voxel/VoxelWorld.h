@@ -93,6 +93,7 @@ public:
     // (Gänge, Kammern, schräge Eingänge, waagerechte Stollen in Hängen; nie mehr als 3 Blöcke Luft übereinander)
     [[nodiscard]] bool caveAir(i32 x, i32 y, i32 z, i32 top) const;
     [[nodiscard]] i32 caveFloor(i32 x, i32 z, i32 top) const;
+    [[nodiscard]] static f32 ravineAt(i32 x, i32 z);   // Tiefe einer Schlucht unter der Oberfläche (0: keine)
     // schräger Höhleneingang einer 80-m-Zelle (Mund an der Oberfläche, Richtung hinab)
     static constexpr i32 kRampCellSize = 80;
     static bool rampMouth(i32 cx, i32 cz, glm::vec2& mouth, glm::vec2& dir);

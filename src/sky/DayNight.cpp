@@ -81,13 +81,13 @@ void DayNight::update(f32 dt) {
     const f32 wSun  = sstep(-0.05f, 0.15f, se);
     const f32 wMoon = sstep(0.0f, 0.2f, me) * (1.f - wSun);
     const glm::vec3 sunCol  = glm::mix(glm::vec3(1.00f, 0.96f, 0.88f), glm::vec3(1.0f, 0.62f, 0.40f), low);
-    const glm::vec3 moonCol = glm::vec3(0.42f, 0.50f, 0.70f) * 0.75f;
+    const glm::vec3 moonCol = glm::vec3(0.42f, 0.50f, 0.70f) * 0.65f;
     lightColor = sunCol * wSun + moonCol * wMoon;
     lightDir   = -(wSun >= wMoon ? sunDir : moonDir);
     // tief stehendes Licht nie ganz waagerecht (sonst fast nur Schatten)
     lightDir.y = std::min(lightDir.y, -0.12f);
     lightDir   = glm::normalize(lightDir);
-    ambient    = glm::mix(0.36f, 0.55f, day);               // nachts nicht ganz dunkel
+    ambient    = glm::mix(0.31f, 0.55f, day);               // nachts nicht ganz dunkel (etwa 13 % dunkler als früher)
     shadowStrength = 0.62f * wSun + 0.35f * wMoon;
 
     // Himmel

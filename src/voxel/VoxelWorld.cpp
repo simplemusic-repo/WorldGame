@@ -125,22 +125,69 @@ bool caveRaw(i32 x, i32 y, i32 z, i32 top) {
             }
     }
     if (depth < 3) return false;
-    const f32 a = cvNoise3(fx / 26.f, fy / 14.f, fz / 26.f, 75) - 0.5f;
-    const f32 b = cvNoise3(fx / 26.f, fy / 14.f, fz / 26.f, 77) - 0.5f;
-    const f32 r = 0.0042f * std::clamp((reg - 0.40f) / 0.12f, 0.f, 1.f);
-    if (a * a + b * b < r) return true;
-    // zweites Gangnetz mit anderer Richtung und Größe: kreuzt das erste – Abzweigungen und Gabelungen
-    const f32 a2 = cvNoise3(fx / 18.f, fy / 11.f, fz / 34.f, 83) - 0.5f;
-    const f32 b2 = cvNoise3(fx / 34.f, fy / 11.f, fz / 18.f, 85) - 0.5f;
-    if (depth >= 4 && a2 * a2 + b2 * b2 < r * 0.8f) return true;
-    // Kammern: große Blasen, nur in der Tiefe
-    if (depth >= 6 && cvNoise2(fx / 48.f, fz / 48.f, 81) > 0.62f) {
-        const f32 c = cvNoise3(fx / 13.f, fy / 8.f, fz / 13.f, 79);
-        if (c > 0.80f) return true;
+    const f32 dens = std::clamp((reg - 0.40f) / 0.12f, 0.f, 1.f);       // Gegend: dichter zur Mitte hin
+    const f32 deep = std::clamp((f32)(depth - 3) / 30.f, 0.f, 1.f);      // tiefer unten etwas weiter
+    // Spaghetti: lange, gewundene Hauptgänge, wo zwei Rauschfelder zugleich nahe der Mitte liegen.
+    // In der Höhe gestaucht – die Gänge laufen meist waagerecht und treffen sich von selbst (Netz)
+    {
+        const f32 a = cvNoise3(fx / 30.f, fy / 17.f, fz / 30.f, 75) - 0.5f;
+        const f32 b = cvNoise3(fx / 30.f + 40.f, fy / 17.f, fz / 30.f - 40.f, 77) - 0.5f;
+        const f32 t = (0.045f + 0.012f * deep) * (0.55f + 0.45f * dens);
+        if (std::abs(a) < t && std::abs(b) < t) return true;
+    }
+    // zweites, quer laufendes Netz: Gabelungen und Abzweige
+    if (depth >= 4) {
+        const f32 a2 = cvNoise3(fx / 18.f, fy / 11.f, fz / 34.f, 83) - 0.5f;
+        const f32 b2 = cvNoise3(fx / 34.f, fy / 11.f, fz / 18.f, 85) - 0.5f;
+        if (a2 * a2 + b2 * b2 < 0.0034f * dens) return true;
+    }
+    // Nudeln: feines Netz enger Gänge in der Tiefe
+    if (depth >= 12 && depth <= 46) {
+        const f32 n1 = cvNoise3(fx / 13.f, fy / 9.f, fz / 13.f, 301) - 0.5f;
+        const f32 n2 = cvNoise3(fx / 13.f - 70.f, fy / 9.f, fz / 13.f + 70.f, 303) - 0.5f;
+        if (std::abs(n1) < 0.030f * dens && std::abs(n2) < 0.030f * dens) return true;
+    }
+    // Käse: unregelmäßige Kammern in der Tiefe, darin bleiben Steinsäulen stehen
+    if (depth >= 10 && cvNoise2(fx / 64.f, fz / 64.f, 81) > 0.55f) {
+        const f32 c = cvNoise3(fx / 22.f, fy / 12.f, fz / 22.f, 79);
+        if (c > 0.74f && cvNoise3(fx / 5.f, fy / 14.f, fz / 5.f, 307) < 0.80f) return true;
     }
     return false;
 }
 
+
+// Schluchten: lange, schmale Risse von der Oberfläche in die Tiefe. Sie laufen an beiden Enden sanft
+// aus (der Boden steigt höchstens 0,7 Blöcke je Schritt) – wer hineinfällt, geht einfach zum Ende hinaus.
+// Gibt die Tiefe des Schluchtbodens unter der Oberfläche zurück (0: keine Schlucht).
+f32 ravineDepth(i32 x, i32 z) {
+    constexpr f32 kR = 260.f;
+    const f32 fx = (f32)x + 0.5f, fz = (f32)z + 0.5f;
+    const i32 rcx = (i32)std::floor(fx / kR), rcz = (i32)std::floor(fz / kR);
+    f32 best = 0.f;
+    for (i32 dz = -1; dz <= 1; ++dz)
+        for (i32 dx = -1; dx <= 1; ++dx) {
+            const i32 cx = rcx + dx, cz = rcz + dz;
+            if (cvHash(cx, 7, cz, 401) > 0.45f) continue;
+            const f32 ex = ((f32)cx + 0.25f + 0.5f * cvHash(cx, 8, cz, 403)) * kR;
+            const f32 ez = ((f32)cz + 0.25f + 0.5f * cvHash(cx, 9, cz, 405)) * kR;
+            const f32 a = cvHash(cx, 10, cz, 407) * 3.1415927f;
+            const f32 len = 70.f + 70.f * cvHash(cx, 11, cz, 409);
+            const f32 ux = std::sin(a), uz = std::cos(a);
+            const f32 rx = fx - ex, rz = fz - ez;
+            const f32 along = rx * ux + rz * uz;
+            if (along < 0.f || along > len) continue;
+            const f32 bend = 6.f * std::sin(along * 0.045f + (f32)cx) + 2.f * std::sin(along * 0.13f + (f32)cz);   // gewunden
+            const f32 perp = std::abs(rx * uz - rz * ux - bend);
+            const f32 t = along / len;
+            const f32 w = (1.2f + 2.6f * std::sin(3.1415927f * t)) * (0.8f + 0.4f * cvNoise2(along / 9.f, (f32)cx, 411));
+            if (perp > w) continue;
+            const f32 floorD = std::min({ 16.f, along * 0.7f, (len - along) * 0.7f });   // an den Enden flach
+            const f32 q = perp / w;
+            const f32 d = floorD * (1.f - q * q * q * q);                                   // steile Wände, breiter Boden
+            best = std::max(best, d);
+        }
+    return best;
+}
 
 
 struct Gen {
@@ -479,6 +526,7 @@ void collectTrees(const Gen& g, i32 bx0, i32 bz0, std::vector<TreeSpec>& out) {
             if (r0 > 0.92f) continue;   // schnell: die meisten Zellen fallen weg
             const Col c = g.column(tx, tz, 1, 0);
             if (c.wtop > c.top + 1) continue;
+            if (ravineDepth(tx, tz) > 0.f || ravineDepth(tx + 3, tz) > 0.f || ravineDepth(tx - 3, tz) > 0.f || ravineDepth(tx, tz + 3) > 0.f || ravineDepth(tx, tz - 3) > 0.f) continue;   // nicht am Schluchtrand
             if (c.surf != BGrass && c.surf != BForest && c.surf != BDirt && c.surf != BDryEarth && c.surf != BSand) continue;
             if (c.hm > c.treeLine + 120.f) continue;
             // Wald nach den echten Walddaten, Ränder laufen locker aus; auf offenem Land nur
@@ -699,11 +747,14 @@ bool VoxelWorld::caveAirRaw(i32 x, i32 y, i32 z, i32 top) const {
 // Wer seitlich in einen Nachbarraum tritt, fällt so höchstens einen Block und kommt immer wieder hinauf.
 bool VoxelWorld::caveAir(i32 x, i32 y, i32 z, i32 top) const {
     if (y > top) return false;
+    if (top - y < 18) { const f32 rd = ravineDepth(x, z); if (rd >= 1.f && (f32)(top - y) < std::floor(rd)) return true; }   // Schlucht
     if (const int cv = cavernAt(x, y, z, top)) return cv != 3;   // Hallen: begehbarer Boden, hohe Decke (ohne Begrenzung); Lava ist keine Luft
     if (!caveAirRaw(x, y, z, top)) return false;
     for (i32 k = 1; k <= 3; ++k) if (!caveAirRaw(x, y + k, z, top)) return true;
     return false;
 }
+
+f32 VoxelWorld::ravineAt(i32 x, i32 z) { return ravineDepth(x, z); }
 
 i32 VoxelWorld::caveFloor(i32 x, i32 z, i32 top) const {
     for (i32 y = top - 2; y > top - 54; --y)
@@ -1206,7 +1257,8 @@ VoxelWorld::Built VoxelWorld::build(const Job& job) const {
         u8 skyL = 63;
         if (L == 0 && !water) {
             const i32 qx = std::clamp(q.x, -1, C), qz = std::clamp(q.z, -1, C);
-            const i32 depth = cols[(size_t)(qz + 1) * CP + (qx + 1)].top - q.y;
+            i32 depth = cols[(size_t)(qz + 1) * CP + (qx + 1)].top - q.y;
+            if (depth > 0) { const f32 rd = ravineDepth(bx0 + qx, bz0 + qz); if (rd >= 1.f) depth = std::max(0, depth - (i32)std::floor(rd) - 1) + (i32)(rd * 0.12f); }   // Schlucht: offen zum Himmel
             if (depth > 0) skyL = (u8)std::clamp((int)std::lround(63.f * (1.f - (f32)depth / 6.f)), 0, 63);
         }
         // Bodenflecken weich einblenden: an jeder Ecke der Oberseite zur mittleren Farbe der Böden ringsum

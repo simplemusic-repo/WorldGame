@@ -386,6 +386,8 @@ void Chests::genCell(i32 cx, i32 cz, const VoxelWorld& vox, const WorldOrigin& o
                 glm::vec2 m, d;
                 if (!VoxelWorld::rampMouth(rx, rz, m, d)) continue;
                 if (m.x < (f32)x0 || m.x >= (f32)(x0 + N) || m.y < (f32)z0 || m.y >= (f32)(z0 + N)) continue;   // gehört zu dieser Zelle
+                // nur manche Eingänge sind beleuchtet – die meisten (und gerade die guten) muss man selbst finden
+                if (((u32)(rx * 73856093) ^ (u32)(rz * 19349663) ^ 0x7A3u) % 100u >= 30u) continue;
                 const glm::vec2 side(d.y, -d.x);
                 for (const f32 sd : { -1.f, 1.f }) {
                     const glm::vec2 q = m + side * sd * 2.9f - d * 0.8f;
@@ -423,8 +425,12 @@ void Chests::genCell(i32 cx, i32 cz, const VoxelWorld& vox, const WorldOrigin& o
                             for (i32 y = v.floorY - 6; y < v.floorY + 4; ++y)
                                 if (vox.cavernAt(gx, y, gz, t) == 3) { m_glows.push_back({ { (f32)gx + 0.5f, (f32)y + 1.3f, (f32)gz + 0.5f }, rnd(r) * 10.f, key }); break; }
                         }
+                // Kiste der Halle: vorab festgelegt – je edler, desto dunkler (die guten muss man suchen)
+                u32 mr = (u32)(vx * 2654435761u) ^ (u32)(vz * 40503u) ^ (u32)(layer * 911u) ^ 0x5EEDu;
+                const int hallMat = pickMaterial(mr, true, false);
+                const int hallTier = kTier[hallMat];
                 // Fackeln im Kreis (nur die, die in dieser Zelle liegen)
-                const int nT = layer ? 3 : 7;
+                const int nT = hallTier >= 5 ? 0 : hallTier >= 3 ? (layer ? 1 : 2) : (layer ? 3 : 7);
                 for (int k = 0; k < nT; ++k) {
                     const f32 a = (f32)k / (f32)nT * 6.2831853f + v.ea;
                     const f32 fx = v.x + std::sin(a) * v.R * 0.62f, fz = v.z + std::cos(a) * v.R * 0.62f;
@@ -458,7 +464,7 @@ void Chests::genCell(i32 cx, i32 cz, const VoxelWorld& vox, const WorldOrigin& o
                 if (v.x < (f32)x0 || v.x >= (f32)(x0 + N) || v.z < (f32)z0 || v.z >= (f32)(z0 + N)) continue;   // Mitte gehört zu dieser Zelle
                 const i32 cy = floorAt(v.x, v.z);
                 if (cy == INT_MIN) continue;
-                const int mat = pickMaterial(r, true, false);
+                const int mat = hallMat;
                 addChest({ std::floor(v.x) + 0.5f, (f32)cy, std::floor(v.z) + 0.5f }, std::round(v.ea / 1.5707963f) * 1.5707963f, mat, rnd(r) < 0.5f, origin, key);
                 const f32 fx = v.x + std::sin(v.ea) * 3.f, fz = v.z + std::cos(v.ea) * 3.f;
                 const i32 fy = floorAt(fx, fz);
@@ -484,10 +490,14 @@ void Chests::genCell(i32 cx, i32 cz, const VoxelWorld& vox, const WorldOrigin& o
         const i32 t = vox.surfaceAt(x, z).top;
         return y <= t && !vox.caveAir(x, y, z, t);
     };
+    // jede Höhle hat ihre Kiste; je edler sie ist, desto weniger Fackeln führen hin
+    const int tunnelMat = pickMaterial(r, true, false);
+    const int tunnelTier = kTier[tunnelMat];
+    const int maxTorches = tunnelTier >= 5 ? 0 : tunnelTier >= 3 ? 2 : 6;
     // Fackeln an den Wänden entlang der Gänge (Abstand ≥ 9 m)
     int placed = 0;
     for (const Floor& f : floors) {
-        if (placed >= 7) break;
+        if (placed >= maxTorches) break;
         bool near = false;
         const glm::vec3 c((f32)f.x + 0.5f, (f32)f.y + 1.6f, (f32)f.z + 0.5f);
         for (const Torch& t : m_torches) if (t.cell == key && glm::distance(t.pos, c) < 9.f) { near = true; break; }
@@ -512,7 +522,7 @@ void Chests::genCell(i32 cx, i32 cz, const VoxelWorld& vox, const WorldOrigin& o
     for (size_t i = 0; i < floors.size() && i < 24; i += 5)
         if (rnd(r) < 0.45f) addCrystals({ (f32)floors[i].x + 0.3f + rnd(r) * 0.4f, (f32)floors[i].y, (f32)floors[i].z + 0.3f + rnd(r) * 0.4f }, false, r, key);
     // Kiste am Ende eines Gangs (wenige offene Richtungen), manchmal mit Lagerfeuer
-    if (rnd(r) < 0.55f) {
+    {
         int bestOpen = 99; size_t bi = 0; glm::vec2 openDir(0.f);
         for (size_t i = 0; i < std::min<size_t>(floors.size(), 14); ++i) {
             const Floor& f = floors[i];
@@ -526,7 +536,7 @@ void Chests::genCell(i32 cx, i32 cz, const VoxelWorld& vox, const WorldOrigin& o
         }
         if (bestOpen < 99) {
             const Floor& f = floors[bi];
-            const int mat = pickMaterial(r, true, false);
+            const int mat = tunnelMat;
             const f32 yaw = glm::length(openDir) > 0.01f ? yawTo(openDir.x, openDir.y) : 0.f;   // Vorderseite zum offenen Gang
             bool wide = rnd(r) < 0.35f;
             if (wide) {   // nur, wenn daneben Boden auf gleicher Höhe und Platz ist

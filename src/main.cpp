@@ -1030,7 +1030,8 @@ int main(int /*argc*/, char** /*argv*/) {
                 }
                 {
                     const glm::vec3 pp = player.position();
-                    const i32 gt = voxels.groundTop((i32)std::floor(pp.x), (i32)std::floor(pp.z));
+                    i32 gt = voxels.groundTop((i32)std::floor(pp.x), (i32)std::floor(pp.z));
+                if (const f32 rd = wg::VoxelWorld::ravineAt((i32)std::floor(pp.x), (i32)std::floor(pp.z)); rd >= 1.f && pp.y > (f32)gt - rd - 1.f) gt = (i32)pp.y;   // Schlucht: unter freiem Himmel
                     monsters.update((f32)dt, pp, std::clamp(1.f - ((f32)gt - pp.y) / 6.f, 0.f, 1.f), voxels, origin.lat0 * 1000.0 + origin.lon0);
                 }
                 if (showcasePending && voxels.nearReady(player.position()) && trans.mode == 0) {
@@ -1106,10 +1107,33 @@ int main(int /*argc*/, char** /*argv*/) {
                         }
                         caveTest = true;
                     }
+                    if (!std::strcmp(std::getenv("WG_CAVETEST"), "ravine")) {   // an den Rand der nächsten Schlucht stellen
+                        const glm::vec3 p0 = player.position();
+                        bool rf = false;
+                        for (i32 rr = 0; rr < 1400 && !rf; rr += 4)
+                            for (i32 k = 0; k < 96 && !rf; ++k) {
+                                const f32 ang = (f32)k / 96.f * 6.2831853f;
+                                const i32 x = (i32)std::floor(p0.x + std::cos(ang) * (f32)rr), z = (i32)std::floor(p0.z + std::sin(ang) * (f32)rr);
+                                if (wg::VoxelWorld::ravineAt(x, z) < 12.f || voxels.surfaceAt(x, z).water) continue;
+                                if (std::getenv("WG_RAVIN")) {   // Test: unten in der Schlucht stehen, längs schauen
+                                    const i32 t0 = voxels.groundTop(x, z);
+                                    const f32 rd = wg::VoxelWorld::ravineAt(x, z);
+                                    player.place({ (f32)x + 0.5f, (f32)(t0 - (i32)std::floor(rd) + 1), (f32)z + 0.5f }, ang + 1.57f);
+                                    rf = true; break;
+                                }
+                                const f32 ba = ang + 1.2f;
+                                const f32 bx = (f32)x + std::cos(ba) * 14.f, bz = (f32)z + std::sin(ba) * 14.f;
+                                const i32 t = voxels.groundTop((i32)std::floor(bx), (i32)std::floor(bz));
+                                player.place({ bx, (f32)t + 1.f, bz }, std::atan2((f32)x - bx, (f32)z - bz));
+                                std::printf("Schlucht bei %d,%d Tiefe %.1f\n", x, z, wg::VoxelWorld::ravineAt(x, z)); std::fflush(stdout);
+                                rf = true;
+                            }
+                        caveTest = true;
+                    }
                     const bool inside = std::strcmp(std::getenv("WG_CAVETEST"), "entrance") != 0;
                     const glm::vec3 p0 = player.position();
                     bool found = false;
-                    if (!std::strcmp(std::getenv("WG_CAVETEST"), "adit") || !std::strcmp(std::getenv("WG_CAVETEST"), "cavern")) found = true;
+                    if (!std::strcmp(std::getenv("WG_CAVETEST"), "adit") || !std::strcmp(std::getenv("WG_CAVETEST"), "cavern") || !std::strcmp(std::getenv("WG_CAVETEST"), "ravine")) found = true;
                     for (i32 rr = 0; rr < 900 && !found; rr += 3)
                         for (i32 k = 0; k < 64 && !found; ++k) {
                             const f32 ang = (f32)k / 64.f * 6.2831853f;
