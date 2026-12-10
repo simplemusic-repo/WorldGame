@@ -80,8 +80,8 @@ private:
     f64  m_miniLat = 0, m_miniLon = 0;          // Mitte des aktuellen Minikarten-Bildes
     const class RoadNet* m_roads = nullptr;
     void drawRoads(UiRenderer& ui, f32 x, f32 y, f32 w, f32 h, f64 lon0, f64 lat0, f64 lon1, f64 lat1, f32 s) const;
-    f64  m_miniKm = 2.5;                       // angezeigter Ausschnitt (km)
-    f64  m_miniKmTarget = 2.5;                 // Ziel beim weichen Zoomen
+    f64  m_miniKm = 1.0;                       // angezeigter Ausschnitt (km)
+    f64  m_miniKmTarget = 1.0;                 // Ziel beim weichen Zoomen
     f64  m_miniPaintKm = 0.0;                   // Ausschnitt des gemalten Bildes (km)
     f64  m_miniPendingKm = 0.0;
     void minimapRect(u32 sw, u32 sh, f32& x, f32& y, f32& size) const;

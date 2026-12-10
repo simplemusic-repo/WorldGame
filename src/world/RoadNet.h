@@ -58,6 +58,7 @@ struct RoadSeg {
     glm::vec2 a, b;     // Weltmeter (x, z)
     f32 ha, hb;         // Höhe der Fahrbahnoberkante (m)
     u8  type;
+    f32 ba = 0.f, bb = 0.f;   // Querneigung in Kurven (m je m zur linken Seite hin abwärts; >0: Kurve nach links)
 };
 
 class RoadNet {

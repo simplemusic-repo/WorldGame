@@ -767,7 +767,18 @@ int main(int /*argc*/, char** /*argv*/) {
                 } else {
                     // Einloggen: Kamera kreist langsam und hoch über dem Startort
                     const f32 ang = (f32)timeSec * 0.035f;
-                    const glm::vec3 c = base + glm::vec3(std::sin(ang) * 46.f, 22.f, std::cos(ang) * 46.f);
+                    glm::vec3 c = base + glm::vec3(std::sin(ang) * 46.f, 22.f, std::cos(ang) * 46.f);
+                    // nie im Berg: über dem Gelände unter der Kamera und auf halbem Weg zur Mitte bleiben
+                    static f32 camLift = 0.f;
+                    f32 need = 0.f;
+                    for (const f32 t : { 0.f, 0.33f, 0.66f }) {
+                        const glm::vec3 q = c + (base - c) * t;
+                        need = std::max(need, (f32)(voxels.groundTop((i32)std::floor(q.x), (i32)std::floor(q.z)) + 1) + 8.f - (q.y + (1.f - t) * 0.f));
+                    }
+                    need = std::max(need, 0.f);
+                    if (need > camLift) camLift += (need - camLift) * std::min(1.f, (f32)dt * 8.f);   // schnell hoch
+                    else camLift += (need - camLift) * std::min(1.f, (f32)dt * 0.8f);                // langsam runter
+                    c.y += camLift;
                     camera.lookAt(c, base + glm::vec3(0.f, 4.f, 0.f));
                 }
             }

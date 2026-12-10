@@ -740,6 +740,16 @@ void VoxelWorld::rebuildDrawList() {
     m_drawList.clear();
     std::unordered_map<u64, bool> used;
     u64 tris = 0;
+    // Vorfahren fertiger Stücke: ein grobes Stück darf nur einspringen, wenn in seinem Gebiet noch nichts
+    // Feineres steht (sonst ragen seine großen Blöcke als Wände durch das feine Gelände)
+    std::unordered_map<u64, bool> covered;
+    for (u64 k : m_desired) {
+        auto it = m_chunks.find(k);
+        if (it == m_chunks.end() || !it->second.ready) continue;
+        i32 L = (i32)(k >> 58);
+        i32 cx = (i32)((k >> 29) & 0x1FFFFFFF) - (1 << 27), cz = (i32)(k & 0x1FFFFFFF) - (1 << 27);
+        while (L < kMaxLevel) { ++L; cx = fdiv(cx, 2); cz = fdiv(cz, 2); covered[key(L, cx, cz)] = true; }
+    }
     for (u64 k : m_desired) {
         auto it = m_chunks.find(k);
         if (it != m_chunks.end() && it->second.ready) {
@@ -754,7 +764,7 @@ void VoxelWorld::rebuildDrawList() {
             ++L; cx = fdiv(cx, 2); cz = fdiv(cz, 2);
             const u64 pk = key(L, cx, cz);
             auto pit = m_chunks.find(pk);
-            if (pit != m_chunks.end() && pit->second.ready) {
+            if (pit != m_chunks.end() && pit->second.ready && !covered[pk]) {
                 pit->second.lastUsed = m_clock;
                 if (!used[pk]) { used[pk] = true; m_drawList.push_back(pk); tris += pit->second.mesh.tris; }
                 found = true;
@@ -966,14 +976,14 @@ VoxelWorld::Built VoxelWorld::build(const Job& job) const {
                     bool halfStep = false;
                     if (L == 0) {
                         const f32 fr = bh - std::floor(bh);
-                        roadTop = (i32)std::floor(bh) - 1;   // Blöcke enden unter der Fläche (sie liegt auf bh)
+                        roadTop = (i32)std::floor(bh - 0.35f) - 1;   // Blöcke enden unter der Fläche (sie liegt auf bh, Rand in Kurven bis 0,3 m tiefer)
                         halfStep = false; (void)fr;
                     }
                     const bool water = c.wtop > c.top + 1;
                     // zwischen zwei parallelen Gleisen/Fahrbahnen (bis 5 m Abstand): Zwischenraum auffüllen,
                     // keine Schlucht zwischen zwei Brücken
                     bool between = false;
-                    if (bd > inner && best < 5.f) {
+                    if (bd > inner && best < (isRail(bt) ? 9.f : 5.f)) {
                         const glm::vec2 q1 = p - glm::vec2(-bdir.y, bdir.x) * blat;   // Lotpunkt auf dem nächsten Stück (ungefähr)
                         for (const RoadSeg& r : rs) {
                             if (isRail(r.type) != isRail(bt)) continue;
@@ -984,7 +994,7 @@ VoxelWorld::Built VoxelWorld::build(const Job& job) const {
                             const f32 t = std::clamp(glm::dot(p - r.a, ab) / l2, 0.f, 1.f);
                             const glm::vec2 q2 = r.a + ab * t;
                             const f32 e2 = glm::length(p - q2) - roadHalfWidth(r.type);
-                            if (e2 <= 0.f || e2 > 5.f) continue;
+                            if (e2 <= 0.f || e2 > (isRail(bt) ? 9.f : 5.f)) continue;
                             if (glm::dot(q1 - p, q2 - p) < 0.f) { between = true; break; }
                         }
                     }
@@ -1060,7 +1070,18 @@ VoxelWorld::Built VoxelWorld::build(const Job& job) const {
         // keine Bäume auf Straßen, Gleisen und Böschungen
         trees.erase(std::remove_if(trees.begin(), trees.end(), [&](const TreeSpec& t) {
             const i32 lx = t.x - bx0, lz = t.z - bz0;
-            if (lx < -1 || lx > C || lz < -1 || lz > C) return false;
+            if (lx < -1 || lx > C || lz < -1 || lz > C) {
+                // Stamm im Nachbarstück: dort entfernt, wenn er an einer Straße steht – hier dann auch die Krone
+                const glm::vec2 tp((f32)t.x + 0.5f, (f32)t.z + 0.5f);
+                for (const std::vector<RoadSeg>* v : { &roadSegs, &railSegs })
+                    for (const RoadSeg& r : *v) {
+                        const glm::vec2 ab = r.b - r.a;
+                        const f32 l2 = glm::dot(ab, ab);
+                        const f32 tt = l2 > 1e-6f ? std::clamp(glm::dot(tp - r.a, ab) / l2, 0.f, 1.f) : 0.f;
+                        if (glm::length(tp - (r.a + ab * tt)) < roadHalfWidth(r.type) + 8.f) return true;
+                    }
+                return false;
+            }
             return cols[(size_t)(lz + 1) * CP + (lx + 1)].noTree;
         }), trees.end());
         if (!trees.empty()) ymax += kTreeTall;
@@ -1429,45 +1450,100 @@ VoxelWorld::Built VoxelWorld::build(const Job& job) const {
         };
         constexpr f32 kLift = 0.04f;   // Fläche knapp über der Profilhöhe (Blöcke darunter höchstens auf floor(h))
         // Fahrbahn bzw. Schotterbett eines Stücks: Oberfläche + Böschungen, Stücke von ~1 m
+        f32 dBA = 0.f, dBB = 0.f;   // Querneigung des aktuellen Stücks (für Markierungen, Schienen …)
         auto surface = [&](const RoadSeg& r, f32 hw, u8 topLayer, u8 sideLayer, f32 extra,
                            const std::function<void(glm::vec2 m, glm::vec2 d, f32 ta, f32 tb, f32 ha, f32 hb)>& detail) {
             const glm::vec2 ab = r.b - r.a;
             const f32 len = glm::length(ab);
             if (len < 0.01f) return;
             const glm::vec2 d = ab / len, nrm(-d.y, d.x);
+            const f32 bmax = std::min(0.05f, 0.3f / std::max(hw, 0.1f));   // Rand höchstens 0,3 m tiefer/höher
             const i32 n = std::max(1, (i32)std::ceil(len));
             for (i32 k = 0; k < n; ++k) {
                 const f32 ta = len * (f32)k / (f32)n, tb = len * (f32)(k + 1) / (f32)n;
                 const glm::vec2 m = r.a + d * ((ta + tb) * 0.5f);
                 if (!owns(m)) continue;
                 const f32 ha = r.ha + (r.hb - r.ha) * (ta / len) + kLift, hb = r.ha + (r.hb - r.ha) * (tb / len) + kLift;
+                const f32 bA = std::clamp(r.ba + (r.bb - r.ba) * (ta / len), -bmax, bmax);
+                const f32 bB = std::clamp(r.ba + (r.bb - r.ba) * (tb / len), -bmax, bmax);
+                dBA = bA; dBB = bB;
                 // etwas länger, damit sich die Stücke in Kurven überlappen (keine Spalte außen)
                 const glm::vec2 pa = r.a + d * (ta - 0.06f), pb = r.a + d * (tb + 0.06f);
-                quad({ pa.x - nrm.x * hw, ha, pa.y - nrm.y * hw }, { pb.x - nrm.x * hw, hb, pb.y - nrm.y * hw },
-                     { pb.x + nrm.x * hw, hb, pb.y + nrm.y * hw }, { pa.x + nrm.x * hw, ha, pa.y + nrm.y * hw }, topLayer, true);
+                quad({ pa.x - nrm.x * hw, ha + bA * hw, pa.y - nrm.y * hw }, { pb.x - nrm.x * hw, hb + bB * hw, pb.y - nrm.y * hw },
+                     { pb.x + nrm.x * hw, hb - bB * hw, pb.y + nrm.y * hw }, { pa.x + nrm.x * hw, ha - bA * hw, pa.y + nrm.y * hw }, topLayer, true);
                 // Böschung links/rechts: schmales Bankett (Belag der Seite), dann schräg zum Gelände
                 // (Gras in der Farbe der Gegend) – so verschwimmt der Rand; auf Brücken eine kurze Kante
                 const bool bridge = deckAt(m);
+                // liegt die Stelle auf einer anderen (querenden) Fahrbahn? Dann dort keine Böschung/kein Bankett
+                auto onOther = [&](glm::vec2 q) {
+                    for (const RoadSeg& o : roadSegs) {
+                        const glm::vec2 ob = o.b - o.a;
+                        const f32 l2 = glm::dot(ob, ob);
+                        if (l2 < 1e-6f) continue;
+                        if (std::abs(glm::dot(ob / std::sqrt(l2), d)) > 0.9f) continue;   // dieselbe Straße (Nachbarstück)
+                        const f32 t = std::clamp(glm::dot(q - o.a, ob) / l2, 0.f, 1.f);
+                        if (glm::length(q - (o.a + ob * t)) < roadHalfWidth(o.type) + 0.3f) return true;
+                    }
+                    return false;
+                };
+                auto onRail = [&](glm::vec2 q) {   // Gleisfeld: Bett eines anderen Gleises
+                    if (!isRail(r.type)) return false;
+                    for (const RoadSeg& o : railSegs) {
+                        const glm::vec2 ob = o.b - o.a;
+                        const f32 l2 = glm::dot(ob, ob);
+                        if (l2 < 1e-6f) continue;
+                        const f32 t = std::clamp(glm::dot(q - o.a, ob) / l2, 0.f, 1.f);
+                        if (glm::length(q - (o.a + ob * t)) < roadHalfWidth(o.type) + 0.2f) return true;
+                    }
+                    return false;
+                };
                 for (const f32 side : { -1.f, 1.f }) {
+                    if (!bridge && onOther(m + nrm * ((hw + 0.3f) * side))) continue;
+                    if (!bridge && onRail(m + nrm * ((hw + 0.45f) * side))) {
+                        // Gleisfeld: Schotter eben bis zum Nachbargleis (keine Rinne dazwischen)
+                        const glm::vec2 ea = pa + nrm * (hw * side), eb = pb + nrm * (hw * side);
+                        const glm::vec2 fa = pa + nrm * ((hw + 2.0f) * side), fb = pb + nrm * ((hw + 2.0f) * side);
+                        const f32 eha = ha - bA * hw * side - 0.01f, ehb = hb - bB * hw * side - 0.01f;
+                        quad({ ea.x, eha, ea.y }, { eb.x, ehb, eb.y }, { fb.x, ehb, fb.y }, { fa.x, eha, fa.y }, topLayer, true);
+                        continue;
+                    }
+                    const f32 eha = ha - bA * hw * side, ehb = hb - bB * hw * side;
                     const glm::vec2 ea = pa + nrm * (hw * side), eb = pb + nrm * (hw * side);
                     if (bridge) {
-                        quad({ ea.x, ha, ea.y }, { eb.x, hb, eb.y }, { eb.x, hb - 0.6f, eb.y }, { ea.x, ha - 0.6f, ea.y }, sideLayer, false);
+                        quad({ ea.x, eha, ea.y }, { eb.x, ehb, eb.y }, { eb.x, ehb - 0.6f, eb.y }, { ea.x, eha - 0.6f, ea.y }, sideLayer, false);
                         continue;
                     }
                     const f32 bk = 0.45f;   // Bankett
                     const glm::vec2 ka = pa + nrm * ((hw + bk) * side), kb = pb + nrm * ((hw + bk) * side);
-                    quad({ ea.x, ha, ea.y }, { eb.x, hb, eb.y }, { kb.x, hb - 0.04f, kb.y }, { ka.x, ha - 0.04f, ka.y }, sideLayer, true);
-                    const glm::vec2 oa = pa + nrm * ((hw + extra) * side), ob2 = pb + nrm * ((hw + extra) * side);
-                    const f32 ga = std::clamp(groundAt(oa) - 0.02f, ha - extra * 1.2f, ha + extra * 1.2f);
-                    const f32 gb = std::clamp(groundAt(ob2) - 0.02f, hb - extra * 1.2f, hb + extra * 1.2f);
-                    {
-                        const i32 lx = std::clamp((i32)std::floor(oa.x) - bx0, -1, C), lz = std::clamp((i32)std::floor(oa.y) - bz0, -1, C);
+                    quad({ ea.x, eha, ea.y }, { eb.x, ehb, eb.y }, { kb.x, ehb - 0.04f, kb.y }, { ka.x, eha - 0.04f, ka.y }, sideLayer, true);
+                    // Böschung bis zum unveränderten Gelände: Ringe im Abstand von 1 m, jeder etwas über den
+                    // Blöcken (deckt die Stufen ab), der letzte genau auf dem Gelände
+                    const f32 far = std::abs(groundAt(m + nrm * ((hw + 12.f) * side)) - (ha + hb) * 0.5f);
+                    const f32 reach = std::clamp(extra + 2.2f * far, extra, 12.f);
+                    const i32 rings = std::max(1, (i32)std::ceil(reach - bk));
+                    glm::vec2 pA = ka, pB = kb;
+                    f32 yA = eha - 0.04f, yB = ehb - 0.04f;
+                    for (i32 ri = 1; ri <= rings; ++ri) {
+                        const f32 dist = hw + bk + (reach - bk) * (f32)ri / (f32)rings;
+                        if (onOther(m + nrm * (dist * side)) || onRail(m + nrm * (dist * side))) break;
+                        const glm::vec2 qa = pa + nrm * (dist * side), qb = pb + nrm * (dist * side);
+                        const bool last = ri == rings;
+                        f32 ga = groundAt(qa), gb = groundAt(qb);
+                        // zwischen den Ringen: weich zwischen Fahrbahn und Gelände, nie unter die Blockkanten
+                        const f32 w = (f32)ri / (f32)rings;
+                        if (!last) {
+                            ga = std::max(ga + 0.5f, eha + (ga - eha) * w);
+                            gb = std::max(gb + 0.5f, ehb + (gb - ehb) * w);
+                        }
+                        ga -= 0.02f; gb -= 0.02f;
+                        const i32 lx = std::clamp((i32)std::floor(qa.x) - bx0, -1, C), lz = std::clamp((i32)std::floor(qa.y) - bz0, -1, C);
                         const Col& gc = cols[(size_t)(lz + 1) * CP + (lx + 1)];
-                        const bool grass = gc.surf == BGrass || gc.surf == BForest;
-                        tintNow = grass ? gc.tint : glm::vec3(1.f);
-                        const u8 gl = grass ? kBlocks[gc.surf].top : kBlocks[gc.surf < BCount ? gc.surf : BDirt].top;
-                        quad({ ka.x, ha - 0.04f, ka.y }, { kb.x, hb - 0.04f, kb.y }, { ob2.x, gb, ob2.y }, { oa.x, ga, oa.y }, gl, true);
+                        const bool grass = gc.surf == BGrass || gc.surf == BForest || gc.surf == BGravelPath || gc.surf == BGravelDirt;
+                        tintNow = (gc.surf == BGrass || gc.surf == BForest) ? gc.tint : glm::vec3(0.86f, 0.90f, 0.80f);
+                        const u8 gl = grass ? kBlocks[BGrass].top : kBlocks[gc.surf < BCount ? gc.surf : BDirt].top;
+                        quad({ pA.x, yA, pA.y }, { pB.x, yB, pB.y }, { qb.x, gb, qb.y }, { qa.x, ga, qa.y }, gl, true);
                         tintNow = glm::vec3(1.f);
+                        pA = qa; pB = qb; yA = ga; yB = gb;
                     }
                 }
                 if (detail) detail(m, d, ta, tb, ha - kLift, hb - kLift);
@@ -1516,25 +1592,26 @@ VoxelWorld::Built VoxelWorld::build(const Job& job) const {
                     const bool dashOn = std::fmod(std::abs(s0 + (ta + tb) * 0.5f), 6.f) < 3.f;
                     for (const Mark& mk : marks) {
                         if (mk.dashed && !dashOn) continue;
-                        box(m + nrm * mk.off, d, hl, mk.w * 0.5f, ha, hb, kLift + 0.006f, kLift + 0.012f, LSnow);
+                        box(m + nrm * mk.off, d, hl, mk.w * 0.5f, ha - dBA * mk.off, hb - dBB * mk.off, kLift + 0.006f, kLift + 0.012f, LSnow);
                     }
                     if (cls == RMotorway) {   // Mittelstreifen (Gras) mit zwei Leitplanken, Leitplanken an beiden Rändern
                         tintNow = glm::vec3(0.86f, 0.90f, 0.80f);
                         box(m, d, hl, 1.9f, ha, hb, kLift + 0.004f, kLift + 0.02f, kBlocks[BGrass].top);
                         tintNow = glm::vec3(1.f);
                         for (const f32 off : { -1.6f, 1.6f, -(hw - 0.15f), hw - 0.15f }) {
-                            box(m + nrm * off, d, hl, 0.05f, ha, hb, 0.45f, 0.75f, LSteel);
+                            box(m + nrm * off, d, hl, 0.05f, ha - dBA * off, hb - dBB * off, 0.45f, 0.75f, LSteel);
                             if (std::fmod(std::abs(s0 + ta), 2.f) < 1.f)
-                                box(m + d * (-hl + 0.1f) + nrm * off, d, 0.05f, 0.05f, ha, ha, 0.f, 0.72f, LSteel);
+                                box(m + d * (-hl + 0.1f) + nrm * off, d, 0.05f, 0.05f, ha - dBA * off, ha - dBA * off, 0.f, 0.72f, LSteel);
                         }
                     }
                 }
                 if (deckAt(m))   // Brückengeländer: Handlauf, Mittelstab, Pfosten
                     for (const f32 side : { -1.f, 1.f }) {
                         const glm::vec2 e = m + nrm * ((hw - 0.1f) * side);
-                        box(e, d, hl, 0.05f, ha, hb, 0.95f, 1.05f, LSteel);
-                        box(e, d, hl, 0.03f, ha, hb, 0.45f, 0.52f, LSteel);
-                        if (std::fmod(std::abs(s0 + ta), 2.f) < 1.f) box(e, d, 0.05f, 0.05f, ha, ha, 0.f, 1.0f, LSteel);
+                        const f32 eo = (hw - 0.1f) * side;
+                        box(e, d, hl, 0.05f, ha - dBA * eo, hb - dBB * eo, 0.95f, 1.05f, LSteel);
+                        box(e, d, hl, 0.03f, ha - dBA * eo, hb - dBB * eo, 0.45f, 0.52f, LSteel);
+                        if (std::fmod(std::abs(s0 + ta), 2.f) < 1.f) box(e, d, 0.05f, 0.05f, ha - dBA * eo, ha - dBA * eo, 0.f, 1.0f, LSteel);
                     }
             });
         }
@@ -1558,7 +1635,23 @@ VoxelWorld::Built VoxelWorld::build(const Job& job) const {
                     }
                 }
                 for (const f32 side : { -0.72f, 0.72f })
-                    box(m + nrm * side, d, hl, 0.05f, ha, hb, kLift + 0.08f, kLift + 0.20f, LSteel);
+                    box(m + nrm * side, d, hl, 0.05f, ha - dBA * side, hb - dBB * side, kLift + 0.08f, kLift + 0.20f, LSteel);
+                // Gleisende ohne Anschluss: Prellbock (Balken auf zwei Stützen)
+                if (!isTram)
+                    for (const int end : { 0, 1 }) {
+                        if ((end == 0 && ta > 0.01f) || (end == 1 && tb < len - 0.01f)) continue;
+                        const glm::vec2 ep = end == 0 ? r.a : r.b;
+                        int links = 0;
+                        for (const RoadSeg& o : railSegs)
+                            if (glm::length(o.a - ep) < 0.5f || glm::length(o.b - ep) < 0.5f) ++links;
+                        if (links > 1) continue;
+                        const glm::vec2 dd = end == 0 ? -d : d;
+                        const f32 h = end == 0 ? ha : hb;
+                        const glm::vec2 c = ep - dd * 0.4f;
+                        box(c, d, 0.15f, 1.0f, h, h, 0.55f, 0.85f, TPlanksH);                       // Balken
+                        for (const f32 sd : { -0.72f, 0.72f })
+                            box(c - dd * 0.6f + nrm * sd, glm::normalize(dd + glm::vec2(0.f)), 0.65f, 0.06f, h, h, 0.f, 0.75f, LSteel);   // Stützen
+                    }
                 if (deckAt(m))
                     for (const f32 sd : { -1.f, 1.f }) {
                         const glm::vec2 e = m + nrm * ((hw + 0.6f) * sd);
@@ -1679,10 +1772,14 @@ bool VoxelWorld::roadSurfaceAt(f32 x, f32 z, f32& h) const {
         const glm::vec2 ab = r.b - r.a;
         const f32 l2 = glm::dot(ab, ab);
         const f32 t = l2 > 1e-6f ? std::clamp(glm::dot(p - r.a, ab) / l2, 0.f, 1.f) : 0.f;
-        const f32 d = glm::length(p - (r.a + ab * t)) - roadHalfWidth(r.type);
+        // Gleise: das Schotterbett reicht sichtbar bis zum Nachbargleis (Gleisfeld) – dort auch tragen
+        const f32 d = glm::length(p - (r.a + ab * t)) - roadHalfWidth(r.type) - (isRail(r.type) ? 1.0f : 0.f);
         if (d > 0.f || d >= best) continue;
         best = d;
-        h = r.ha + (r.hb - r.ha) * t + 0.04f;
+        const glm::vec2 off = p - (r.a + ab * t);
+        const f32 lat = l2 > 1e-6f ? (ab.x * off.y - ab.y * off.x) / std::sqrt(l2) : 0.f;   // seitlich (+: links/nrm)
+        const f32 bm = std::min(0.05f, 0.3f / std::max(roadHalfWidth(r.type), 0.1f));
+        h = r.ha + (r.hb - r.ha) * t + 0.04f - std::clamp(r.ba + (r.bb - r.ba) * t, -bm, bm) * lat;
         found = true;
     }
     return found;

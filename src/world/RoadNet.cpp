@@ -419,7 +419,21 @@ std::shared_ptr<RoadNet::Tile> RoadNet::decodeTile(i32 tx, i32 ty, const std::ve
 }
 
 void RoadNet::buildProfile(Line& l) const {
-    const std::vector<glm::vec2>& pts = l.pts;
+    // enge Ecken runden (Chaikin, zweimal; Enden bleiben, damit Anschlüsse passen)
+    std::vector<glm::vec2> pts = l.pts;
+    for (int it = 0; it < 2 && pts.size() >= 3; ++it) {
+        std::vector<glm::vec2> q;
+        q.reserve(pts.size() * 2);
+        q.push_back(pts.front());
+        for (size_t i = 0; i + 1 < pts.size(); ++i) {
+            const glm::vec2 a = pts[i], b = pts[i + 1];
+            if (glm::length(b - a) < 3.f) { if (i + 1 == pts.size() - 1) q.push_back(b); continue; }
+            if (i > 0) q.push_back(a * 0.75f + b * 0.25f);
+            if (i + 2 < pts.size()) q.push_back(a * 0.25f + b * 0.75f);
+        }
+        q.push_back(pts.back());
+        pts.swap(q);
+    }
     // verdichten (alle ~6 m ein Punkt), Gelände abtasten
     std::vector<glm::vec2> dp;
     dp.push_back(pts[0]);
@@ -465,8 +479,29 @@ void RoadNet::buildProfile(Line& l) const {
         i = j;
     }
     const std::vector<f32>& sm = hs;
+    // Querneigung in Kurven: zur Innenseite hin, stärker je enger (höchstens 5 %), sanft geglättet
+    std::vector<f32> bank(n, 0.f);
+    const u8 cls = roadClass(l.type);
+    const f32 kBank = (cls <= RPrimary || isRail(l.type)) ? 30.f : 15.f;
+    for (size_t i = 1; i + 1 < n; ++i) {
+        const glm::vec2 d1 = dp[i] - dp[i - 1], d2 = dp[i + 1] - dp[i];
+        const f32 l1 = glm::length(d1), l2 = glm::length(d2);
+        if (l1 < 0.1f || l2 < 0.1f) continue;
+        const f32 th = (d1.x * d2.y - d1.y * d2.x) / (l1 * l2);
+        bank[i] = std::clamp(kBank * th / (0.5f * (l1 + l2)), -0.05f, 0.05f);
+    }
+    std::vector<f32> bs(n, 0.f);
+    for (size_t i = 0; i < n; ++i) {
+        f32 sum = 0.f; int c = 0;
+        for (size_t k = (i >= 3 ? i - 3 : 0); k <= std::min(n - 1, i + 3); ++k) { sum += bank[k]; ++c; }
+        bs[i] = sum / (f32)c;
+    }
     l.segs.reserve(n);
-    for (size_t i = 1; i < n; ++i) l.segs.push_back({ dp[i - 1], dp[i], sm[i - 1], sm[i], l.type });
+    for (size_t i = 1; i < n; ++i) {
+        RoadSeg sg{ dp[i - 1], dp[i], sm[i - 1], sm[i], l.type };
+        sg.ba = bs[i - 1]; sg.bb = bs[i];
+        l.segs.push_back(sg);
+    }
 }
 
 void RoadNet::loader() {
