@@ -11,6 +11,7 @@
 #include "camera/Camera.h"
 #include "character/BlockFigure.h"
 #include "ui/CharWindow.h"
+#include "world/Animals.h"
 #include "game/Gear.h"
 #include "player/PlayerController.h"
 #include "terrain/DetailPatch.h"
@@ -307,6 +308,7 @@ int main(int /*argc*/, char** /*argv*/) {
     struct Hero { int skin; const char* name; };
     const Hero heroes[] = { { 0, "Gnom Tüftler" }, { 1, "Gnomin Funke" } };
     wg::BlockFigure figure;
+    wg::Animals animals;   // Schafe, Pferde, Katzen, Hunde
     wg::Look heroLook = wg::Look::defaults(std::getenv("WG_SKIN") ? std::clamp(std::atoi(std::getenv("WG_SKIN")), 0, 3) : 0);   // Test: WG_SKIN=1 Gnomin
     if (const char* lv = std::getenv("WG_LOOK"))   // Test: WG_LOOK=Frisur,Haarfarbe,Bart,Bartfarbe
         std::sscanf(lv, "%d,%d,%d,%d", &heroLook.hair, &heroLook.hairCol, &heroLook.beard, &heroLook.beardCol);
@@ -336,6 +338,7 @@ int main(int /*argc*/, char** /*argv*/) {
         const std::string skins = wg::Theme::file("skins/gnome_skins.jpg");
         figure.load(wg::Theme::file(wg::looks::skinFile(heroLook.skin)), heroLook, true);
         for (size_t i = 0; i < previews.size(); ++i) previews[i]->load(skins, heroes[i].skin, true);
+        animals.init(wg::Theme::file("skins/animal_skins.jpg"));
         if (bgfx::isValid(moonTex)) bgfx::destroy(moonTex);
         if (bgfx::isValid(starTex)) bgfx::destroy(starTex);
         moonTex = wg::loadTextureMipmapped(wg::Theme::file("textures/moon.jpg"), BGFX_SAMPLER_U_CLAMP | BGFX_SAMPLER_V_CLAMP);
@@ -807,6 +810,14 @@ int main(int /*argc*/, char** /*argv*/) {
                 footpaths.step(fla, flo, dt);
             }
             footpaths.update(player.position(), origin, dt);
+            if (!fe && !std::getenv("WG_NOANIMALS")) {
+                animals.update(dt, player.position(), voxels, origin.lat0 * 1000.0 + origin.lon0);
+                static bool testSpawned = false;   // Test: WG_ANIMALS=1 setzt alle vier Arten vor die Figur
+                if (!testSpawned && std::getenv("WG_ANIMALS") && voxels.nearReady(player.position())) {
+                    testSpawned = true;
+                    animals.spawnTest(player.position(), player.heading(), voxels);
+                }
+            }
             figure.update(dt, control ? player.fwdSpeed() : 0.f, control ? player.sideSpeed() : 0.f,
                           player.runSpeed, player.airborne(), player.swimming());
             player.applyCamera(camera, world, origin);
@@ -1008,6 +1019,7 @@ int main(int /*argc*/, char** /*argv*/) {
                 if (shadowAmount > 0.f) {
                     wg::enableShadowBinding(false);
                     if (!std::getenv("WG_NOSH2")) figure.drawDepth(VIEW_SHADOW, shadowFigureProgram, figMat);
+                    if (!fe) animals.drawDepth(VIEW_SHADOW, shadowFigureProgram, player.position(), 45.f);
                     if (!std::getenv("WG_NOSH2")) voxels.drawShadow(VIEW_SHADOW, shadowBlockProgram, pp, kShadowHalf * 1.2f);
                     wg::enableShadowBinding(true);
                 }
@@ -1077,6 +1089,7 @@ int main(int /*argc*/, char** /*argv*/) {
             // (die flache Wolkenfläche ist ersetzt durch Wolken mit Volumen in Himmel, Blöcken und Wasser)
             if (!skipped("vox")) voxels.draw(VIEW_NEAR, blockProgram, frNear, cp, 0.f, kSplit);
             if (!skipped("fig") && ((!player.firstPerson && !fe) || front.showFigure())) figure.draw(VIEW_NEAR, figureProgram, figMat);   // Ich-Sicht: Figur unsichtbar (Schatten bleibt)
+            if (!skipped("fig") && !fe) animals.draw(VIEW_NEAR, figureProgram, cp, 160.f);
             if (!skipped("water")) voxels.drawWater(VIEW_NEAR, waterProgram, frNear, cp, 0.f, kSplit);   // durchsichtig: zuletzt
         }
 
@@ -1469,6 +1482,7 @@ int main(int /*argc*/, char** /*argv*/) {
     bgfx::destroy(u_wearRect);
     clouds.release();
     figure.release();
+    animals.release();
     for (auto& p : previews) p->release();
     worldMap.shutdown();
     menu.shutdown();

@@ -1,0 +1,449 @@
+#include "world/Animals.h"
+#include "character/BlockFigure.h"   // FigVertex (gleiche Vertexform und derselbe Shader wie die Figuren)
+#include "voxel/VoxelWorld.h"
+#include "voxel/Blocks.h"
+#include "renderer/Texture.h"
+#include "renderer/Shaders.h"
+#include "sky/Clouds.h"
+
+#include <glm/gtc/matrix_transform.hpp>
+#include <algorithm>
+#include <cmath>
+
+namespace wg {
+
+namespace {
+
+constexpr f32 kTex = 1024.f;
+constexpr f32 kPi = 3.14159265f;
+
+struct Rect { f32 x0, y0, x1, y1; };   // x1 < x0: gespiegelt
+// Flächen: +x, −x, +y (oben), −y (unten), +z (vorn), −z (hinten)
+struct Faces { Rect f[6]; };
+
+void addBox(std::vector<FigVertex>& v, glm::vec3 a, glm::vec3 b, const Faces& fc) {
+    auto uv = [&](const Rect& r, f32 s, f32 t) {
+        const f32 in = 1.5f;
+        const f32 lo = std::min(r.x0, r.x1), hi = std::max(r.x0, r.x1);
+        const f32 u = r.x1 < r.x0 ? hi - in - (hi - lo - 2.f * in) * s : lo + in + (hi - lo - 2.f * in) * s;
+        return glm::vec2(u / kTex, (r.y0 + in + (r.y1 - r.y0 - 2.f * in) * t) / kTex);
+    };
+    auto quad = [&](const glm::vec3& n, const Rect& r, glm::vec3 c0, glm::vec3 c1, glm::vec3 c2, glm::vec3 c3) {
+        const glm::vec3 cs[4] = { c0, c1, c2, c3 };
+        const glm::vec2 ts[4] = { uv(r, 0, 0), uv(r, 1, 0), uv(r, 1, 1), uv(r, 0, 1) };
+        for (int k = 0; k < 4; ++k) v.push_back({ cs[k].x, cs[k].y, cs[k].z, n.x, n.y, n.z, ts[k].x, ts[k].y });
+    };
+    quad({ 1, 0, 0 }, fc.f[0], { b.x, b.y, b.z }, { b.x, b.y, a.z }, { b.x, a.y, a.z }, { b.x, a.y, b.z });
+    quad({ -1, 0, 0 }, fc.f[1], { a.x, b.y, a.z }, { a.x, b.y, b.z }, { a.x, a.y, b.z }, { a.x, a.y, a.z });
+    quad({ 0, 1, 0 }, fc.f[2], { a.x, b.y, a.z }, { b.x, b.y, a.z }, { b.x, b.y, b.z }, { a.x, b.y, b.z });
+    quad({ 0, -1, 0 }, fc.f[3], { a.x, a.y, b.z }, { b.x, a.y, b.z }, { b.x, a.y, a.z }, { a.x, a.y, a.z });
+    quad({ 0, 0, 1 }, fc.f[4], { a.x, b.y, b.z }, { b.x, b.y, b.z }, { b.x, a.y, b.z }, { a.x, a.y, b.z });
+    quad({ 0, 0, -1 }, fc.f[5], { b.x, b.y, a.z }, { a.x, b.y, a.z }, { a.x, a.y, a.z }, { b.x, a.y, a.z });
+}
+
+Rect mir(const Rect& r) { return { r.x1, r.y0, r.x0, r.y1 }; }
+
+// Rumpf: Seiten = Seitenansicht (Kopf im Bild links = vorn), sonst Fell aus der Mitte
+Faces bodyFaces(const Rect& side, const Rect& fur, const Rect& belly) {
+    return { { side, mir(side), fur, belly, fur, fur } };
+}
+Faces allFaces(const Rect& r) { return { { r, r, r, r, r, r } }; }
+// Kopf aus dem Kreuz: Seiten links/rechts, oben, vorn = Gesicht
+Faces headFaces(const Rect& face, const Rect& sideL, const Rect& sideR, const Rect& top, const Rect& bottom) {
+    return { { sideR, sideL, top, bottom, face, top } };
+}
+
+inline u32 xs(u32& s) { s ^= s << 13; s ^= s >> 17; s ^= s << 5; return s; }
+inline f32 rnd(u32& s) { return (f32)(xs(s) & 0xFFFFFF) / 16777216.f; }
+inline f32 hash01(i32 x, i32 z, u32 salt) {
+    u32 h = (u32)x * 73856093u ^ (u32)z * 19349663u ^ salt * 83492791u;
+    h ^= h >> 13; h *= 0x5bd1e995u; h ^= h >> 15;
+    return (f32)(h & 0xFFFFFF) / 16777216.f;
+}
+inline glm::mat4 T(const glm::vec3& v) { return glm::translate(glm::mat4(1.f), v); }
+inline glm::mat4 Rx(f32 a) { return glm::rotate(glm::mat4(1.f), a, glm::vec3(1, 0, 0)); }
+inline glm::mat4 Ry(f32 a) { return glm::rotate(glm::mat4(1.f), a, glm::vec3(0, 1, 0)); }
+inline f32 angDiff(f32 a, f32 b) { f32 d = std::fmod(a - b + kPi, 2.f * kPi); if (d < 0) d += 2.f * kPi; return d - kPi; }
+
+constexpr f32 kHerdCell = 192.f, kPetCell = 150.f;
+constexpr f32 kSpawnR = 230.f, kDespawnR = 330.f;
+
+} // namespace
+
+Animals::~Animals() { release(); }
+
+void Animals::release() {
+    for (Model& m : m_model)
+        for (Mesh& p : m.part) { if (bgfx::isValid(p.vb)) bgfx::destroy(p.vb); p.vb = BGFX_INVALID_HANDLE; p.quads = 0; }
+    if (bgfx::isValid(m_ib)) bgfx::destroy(m_ib);
+    if (bgfx::isValid(m_tex)) bgfx::destroy(m_tex);
+    if (bgfx::isValid(m_sampler)) bgfx::destroy(m_sampler);
+    m_ib = BGFX_INVALID_HANDLE; m_tex = BGFX_INVALID_HANDLE; m_sampler = BGFX_INVALID_HANDLE;
+}
+
+bool Animals::init(const std::string& skinFile) {
+    release();
+    m_tex = loadTextureFilled(skinFile, 242, 245, 238, 40, BGFX_SAMPLER_U_CLAMP | BGFX_SAMPLER_V_CLAMP);
+    m_sampler = bgfx::createUniform("s_skin", bgfx::UniformType::Sampler);
+    auto mesh = [&](Mesh& m, glm::vec3 pivot, std::initializer_list<std::pair<std::pair<glm::vec3, glm::vec3>, Faces>> boxes, f32 pitch = 0.f) {
+        std::vector<FigVertex> v;
+        for (const auto& b : boxes) addBox(v, b.first.first, b.first.second, b.second);
+        m.quads = (u32)(v.size() / 4);
+        m.pivot = pivot;
+        m.pitch = pitch;
+        m.vb = bgfx::createVertexBuffer(bgfx::copy(v.data(), (u32)(v.size() * sizeof(FigVertex))), FigVertex::layout);
+    };
+    auto legs = [&](Model& M, f32 hx, f32 hy, f32 hz, f32 w, const Rect& r) {
+        const Faces f = allFaces(r);
+        const glm::vec3 a(-w, -hy, -w), b(w, 0.f, w);
+        mesh(M.part[PLegFL], { hx, hy, hz }, { { { a, b }, f } });
+        mesh(M.part[PLegFR], { -hx, hy, hz }, { { { a, b }, f } });
+        mesh(M.part[PLegBL], { hx, hy, -hz }, { { { a, b }, f } });
+        mesh(M.part[PLegBR], { -hx, hy, -hz }, { { { a, b }, f } });
+    };
+
+    {   // Schaf: wolliger Rumpf, kurze Beine (Kopfhöhe ~1 m)
+        Model& M = m_model[Sheep];
+        const Rect fur{ 200, 380, 300, 440 };
+        mesh(M.part[PBody], { 0.f, 0.66f, 0.f }, { { { { -0.3f, -0.25f, -0.45f }, { 0.3f, 0.25f, 0.45f } },
+                                                     bodyFaces({ 170, 358, 330, 462 }, fur, { 200, 440, 300, 460 }) } });
+        mesh(M.part[PHead], { 0.f, 0.80f, 0.42f }, { { { { -0.18f, -0.18f, -0.04f }, { 0.18f, 0.20f, 0.32f } },
+                                                       headFaces({ 198, 182, 316, 325 }, { 59, 182, 190, 320 }, { 322, 182, 453, 320 },
+                                                                 { 190, 52, 322, 180 }, { 205, 300, 310, 330 }) } }, 0.15f);
+        mesh(M.part[PTail], { 0.f, 0.80f, -0.45f }, { { { { -0.07f, -0.2f, -0.1f }, { 0.07f, 0.0f, 0.02f } },
+                                                        allFaces({ 404, 378, 465, 460 }) } }, 0.2f);
+        legs(M, 0.17f, 0.42f, 0.30f, 0.075f, { 54, 382, 104, 516 });
+        M.walk = 0.8f; M.run = 2.2f; M.stride = 0.35f; M.legAmp = 0.55f;
+    }
+    {   // Pferd: Widerrist ~1,55 m, langer Hals, Kopf vorn unten
+        Model& M = m_model[Horse];
+        const Rect fur{ 700, 385, 780, 430 };
+        mesh(M.part[PBody], { 0.f, 1.24f, 0.f }, { { { { -0.3f, -0.3f, -0.8f }, { 0.3f, 0.3f, 0.8f } },
+                                                     bodyFaces({ 640, 368, 836, 447 }, fur, { 700, 430, 780, 445 }) } });
+        const Rect mane{ 748, 60, 790, 180 };
+        mesh(M.part[PNeck], { 0.f, 1.40f, 0.66f }, { { { { -0.15f, 0.f, -0.2f }, { 0.15f, 0.78f, 0.16f } },
+                                                       Faces{ { fur, mir(fur), mane, fur, fur, mane } } } }, 0.55f);
+        // Kopf hängt am oberen Ende des Halses (Drehpunkt im Halsraum)
+        mesh(M.part[PHead], { 0.f, 0.74f, 0.f }, { { { { -0.17f, -0.62f, -0.06f }, { 0.17f, 0.10f, 0.34f } },
+                                                     headFaces({ 702, 184, 833, 345 }, { 571, 184, 702, 320 }, { 833, 184, 964, 320 },
+                                                               { 702, 52, 833, 182 }, { 745, 320, 795, 345 }) } }, 0.35f);
+        mesh(M.part[PTail], { 0.f, 1.48f, -0.8f }, { { { { -0.08f, -0.75f, -0.14f }, { 0.08f, 0.02f, 0.03f } },
+                                                       allFaces({ 920, 364, 968, 488 }) } }, 0.22f);
+        legs(M, 0.19f, 0.94f, 0.62f, 0.1f, { 567, 366, 615, 522 });
+        M.walk = 1.4f; M.run = 4.5f; M.stride = 0.8f; M.legAmp = 0.45f;
+    }
+    {   // Katze: klein, langer Schwanz nach oben
+        Model& M = m_model[Cat];
+        const Rect fur{ 240, 850, 300, 880 };
+        mesh(M.part[PBody], { 0.f, 0.27f, 0.f }, { { { { -0.1f, -0.085f, -0.24f }, { 0.1f, 0.085f, 0.24f } },
+                                                     bodyFaces({ 205, 840, 330, 918 }, fur, { 240, 905, 300, 918 }) } });
+        mesh(M.part[PHead], { 0.f, 0.36f, 0.23f }, { { { { -0.1f, -0.07f, -0.03f }, { 0.1f, 0.15f, 0.15f } },
+                                                       headFaces({ 200, 655, 300, 754 }, { 103, 677, 200, 754 }, { 300, 677, 405, 754 },
+                                                                 { 216, 596, 293, 672 }, { 216, 756, 293, 820 }) } });
+        mesh(M.part[PTail], { 0.f, 0.32f, -0.24f }, { { { { -0.022f, -0.022f, -0.36f }, { 0.022f, 0.022f, 0.f } },
+                                                        Faces{ { { 334, 861, 478, 884 }, mir({ 334, 861, 478, 884 }), { 334, 861, 478, 870 },
+                                                                 { 334, 875, 478, 884 }, { 440, 861, 478, 884 }, { 334, 861, 360, 884 } } } } }, 0.75f);
+        legs(M, 0.065f, 0.185f, 0.17f, 0.032f, { 52, 848, 94, 972 });
+        M.walk = 0.8f; M.run = 3.2f; M.stride = 0.22f; M.legAmp = 0.6f;
+    }
+    {   // Hund: mittelgroß, Halsband, Schwanz wedelt
+        Model& M = m_model[Dog];
+        const Rect fur{ 720, 860, 800, 895 };
+        mesh(M.part[PBody], { 0.f, 0.44f, 0.f }, { { { { -0.14f, -0.12f, -0.32f }, { 0.14f, 0.12f, 0.32f } },
+                                                     bodyFaces({ 668, 842, 846, 920 }, fur, { 730, 905, 790, 918 }) } });
+        mesh(M.part[PHead], { 0.f, 0.58f, 0.32f }, { { { { -0.13f, -0.11f, -0.04f }, { 0.13f, 0.15f, 0.2f } },
+                                                       headFaces({ 702, 650, 800, 755 }, { 605, 672, 700, 755 }, { 800, 672, 915, 755 },
+                                                                 { 718, 584, 800, 643 }, { 718, 757, 800, 820 }) } });
+        mesh(M.part[PTail], { 0.f, 0.54f, -0.32f }, { { { { -0.04f, -0.04f, -0.28f }, { 0.04f, 0.04f, 0.f } },
+                                                        allFaces({ 902, 842, 984, 898 }) } }, 0.8f);
+        legs(M, 0.095f, 0.32f, 0.24f, 0.05f, { 860, 852, 898, 972 });
+        M.walk = 1.4f; M.run = 4.0f; M.stride = 0.35f; M.legAmp = 0.6f;
+    }
+    if (!bgfx::isValid(m_ib)) {
+        std::vector<u16> idx;
+        for (u16 f = 0; f < 6 * 8; ++f) for (u16 k : { 0, 1, 2, 0, 2, 3 }) idx.push_back((u16)(f * 4 + k));
+        m_ib = bgfx::createIndexBuffer(bgfx::copy(idx.data(), (u32)(idx.size() * sizeof(u16))));
+    }
+    return bgfx::isValid(m_tex);
+}
+
+// ── Verteilung ──────────────────────────────────────────────
+
+void Animals::spawnCell(i64 key, int kind, i32 cx, i32 cz, const VoxelWorld& vox) {
+    const f32 cs = kind == 0 ? kHerdCell : kPetCell;
+    auto ground = [&](f32 x, f32 z, VoxelWorld::Surface& s) {
+        s = vox.surfaceAt((i32)std::floor(x), (i32)std::floor(z));
+        return !s.water;
+    };
+    if (kind == 0) {   // Herde (selten): Schafe oder Pferde auf offener Wiese
+        if (hash01(cx, cz, 11) > 0.06f) return;
+        const f32 x = ((f32)cx + 0.25f + 0.5f * hash01(cx, cz, 12)) * cs, z = ((f32)cz + 0.25f + 0.5f * hash01(cx, cz, 13)) * cs;
+        VoxelWorld::Surface s;
+        if (!ground(x, z, s) || s.surf != BGrass || s.forest > 0.3f || s.desert) return;
+        const int sp = hash01(cx, cz, 14) < 0.6f ? Sheep : Horse;
+        const int n = sp == Sheep ? 3 + (int)(hash01(cx, cz, 15) * 5.f) : 2 + (int)(hash01(cx, cz, 15) * 4.f);
+        u32 r = (u32)(key * 2654435761u) | 1u;
+        const int herdId = (int)(key & 0x7FFFFFFF);
+        for (int i = 0; i < n; ++i) {
+            for (int tries = 0; tries < 6; ++tries) {
+                const f32 ang = rnd(r) * 2.f * kPi, d = 1.5f + rnd(r) * (sp == Sheep ? 5.f : 7.f);
+                const f32 px = x + std::cos(ang) * d, pz = z + std::sin(ang) * d;
+                VoxelWorld::Surface q;
+                if (!ground(px, pz, q) || std::abs(q.top - s.top) > 3) continue;
+                Animal a;
+                a.sp = sp; a.pos = { px, (f32)q.top + 1.f, pz }; a.yaw = rnd(r) * 2.f * kPi;
+                a.home = { x, a.pos.y, z }; a.range = sp == Sheep ? 9.f : 14.f;
+                a.cell = key; a.herd = herdId; a.seed = rnd(r) * 10.f; a.timer = rnd(r) * 3.f;
+                a.state = rnd(r) < 0.5f ? Graze : Idle;
+                m_list.push_back(a);
+                break;
+            }
+        }
+        return;
+    }
+    // Katze oder Hund: einzeln, überall an Land
+    if (hash01(cx, cz, 21) > 0.7f) return;
+    u32 r = (u32)(key * 2246822519u) | 1u;
+    const int sp = hash01(cx, cz, 22) < 0.5f ? Cat : Dog;
+    for (int tries = 0; tries < 5; ++tries) {
+        const f32 x = ((f32)cx + 0.1f + 0.8f * rnd(r)) * cs, z = ((f32)cz + 0.1f + 0.8f * rnd(r)) * cs;
+        VoxelWorld::Surface s;
+        if (!ground(x, z, s) || s.surf == BSnow) continue;
+        Animal a;
+        a.sp = sp; a.pos = { x, (f32)s.top + 1.f, z }; a.yaw = rnd(r) * 2.f * kPi;
+        a.home = a.pos; a.range = 22.f; a.cell = key; a.seed = rnd(r) * 10.f; a.timer = rnd(r) * 3.f;
+        m_list.push_back(a);
+        return;
+    }
+}
+
+void Animals::spawnTest(const glm::vec3& player, f32 heading, const VoxelWorld& vox) {
+    const glm::vec3 fwd(std::sin(heading), 0.f, std::cos(heading)), side(fwd.z, 0.f, -fwd.x);
+    const int counts[SpeciesCount] = { 3, 2, 1, 1 };
+    const f32 offs[SpeciesCount] = { -4.5f, -1.0f, 2.2f, 4.0f };
+    for (int sp = 0; sp < SpeciesCount; ++sp)
+        for (int i = 0; i < counts[sp]; ++i) {
+            const glm::vec3 p = player + fwd * (6.f + 1.6f * (f32)i) + side * offs[sp];
+            const VoxelWorld::Surface s = vox.surfaceAt((i32)std::floor(p.x), (i32)std::floor(p.z));
+            Animal a;
+            a.sp = sp; a.pos = { p.x, (f32)s.top + 1.f, p.z };
+            a.yaw = std::atan2(side.x, side.z) + 0.5f * (f32)i;
+            a.home = a.pos; a.range = 3.f; a.cell = -1; a.herd = sp < Cat ? 999 + sp : -1;
+            a.state = sp == Sheep && i == 0 ? Graze : Idle; a.timer = 6.f; a.seed = (f32)i;
+            m_list.push_back(a);
+        }
+}
+
+void Animals::think(Animal& a, const glm::vec3& player, const VoxelWorld& vox) {
+    (void)player;
+    const f32 r = rnd(m_rng);
+    auto pickTarget = [&](f32 range) {
+        for (int tries = 0; tries < 4; ++tries) {
+            const f32 ang = rnd(m_rng) * 2.f * kPi, d = rnd(m_rng) * range;
+            const glm::vec3 t = a.home + glm::vec3(std::cos(ang) * d, 0.f, std::sin(ang) * d);
+            const VoxelWorld::Surface s = vox.surfaceAt((i32)std::floor(t.x), (i32)std::floor(t.z));
+            if (s.water) continue;
+            a.target = { t.x, (f32)s.top + 1.f, t.z };
+            return true;
+        }
+        return false;
+    };
+    if (a.sp == Sheep || a.sp == Horse) {
+        if (rnd(m_rng) < 0.08f) {   // die Herde zieht langsam weiter
+            const f32 ang = rnd(m_rng) * 2.f * kPi;
+            const glm::vec3 h = a.home + glm::vec3(std::cos(ang), 0.f, std::sin(ang)) * 6.f;
+            const VoxelWorld::Surface s = vox.surfaceAt((i32)std::floor(h.x), (i32)std::floor(h.z));
+            if (!s.water && s.surf == BGrass)
+                for (Animal& o : m_list) if (o.herd == a.herd) o.home = h;
+        }
+        if (r < 0.45f) { a.state = Graze; a.timer = 4.f + rnd(m_rng) * 8.f; }
+        else if (r < 0.68f) { a.state = Idle; a.timer = 2.f + rnd(m_rng) * 4.f; }
+        else if (r < 0.97f || a.sp == Sheep) { a.state = pickTarget(a.range) ? Walk : Idle; a.timer = 14.f; }
+        else { a.state = pickTarget(a.range * 1.5f) ? Run : Idle; a.timer = 8.f; }   // Pferde galoppieren ab und zu
+        return;
+    }
+    if (r < 0.4f) { a.state = Idle; a.timer = 3.f + rnd(m_rng) * 6.f; }
+    else if (r < 0.9f || a.sp == Cat) { a.state = pickTarget(a.range) ? Walk : Idle; a.timer = 16.f; }
+    else { a.state = pickTarget(a.range) ? Run : Idle; a.timer = 8.f; }
+}
+
+void Animals::update(f32 dt, const glm::vec3& player, const VoxelWorld& vox, f64 originKey) {
+    if (originKey != m_origin) { clear(); m_origin = originKey; }
+    dt = std::min(dt, 0.1f);
+
+    // Zellen um die Figur: neue Tiere setzen, ferne entfernen (einmal je Sekunde)
+    if ((m_scanT -= dt) <= 0.f) {
+        m_scanT = 1.f;
+        for (int kind = 0; kind < 2; ++kind) {
+            const f32 cs = kind == 0 ? kHerdCell : kPetCell;
+            const i32 c0x = (i32)std::floor((player.x - kSpawnR) / cs), c1x = (i32)std::floor((player.x + kSpawnR) / cs);
+            const i32 c0z = (i32)std::floor((player.z - kSpawnR) / cs), c1z = (i32)std::floor((player.z + kSpawnR) / cs);
+            for (i32 cz = c0z; cz <= c1z; ++cz)
+                for (i32 cx = c0x; cx <= c1x; ++cx) {
+                    const f32 mx = ((f32)cx + 0.5f) * cs - player.x, mz = ((f32)cz + 0.5f) * cs - player.z;
+                    if (mx * mx + mz * mz > kSpawnR * kSpawnR) continue;
+                    const i64 key = ((i64)kind << 56) | (((i64)cx & 0xFFFFFFF) << 28) | ((i64)cz & 0xFFFFFFF);
+                    if (m_cells.insert(key).second) spawnCell(key, kind, cx, cz, vox);
+                }
+        }
+        for (auto it = m_cells.begin(); it != m_cells.end();) {
+            const int kind = (int)(*it >> 56);
+            const f32 cs = kind == 0 ? kHerdCell : kPetCell;
+            i32 cx = (i32)((*it >> 28) & 0xFFFFFFF), cz = (i32)(*it & 0xFFFFFFF);
+            if (cx & 0x8000000) cx -= 0x10000000;
+            if (cz & 0x8000000) cz -= 0x10000000;
+            const f32 mx = ((f32)cx + 0.5f) * cs - player.x, mz = ((f32)cz + 0.5f) * cs - player.z;
+            if (mx * mx + mz * mz > kDespawnR * kDespawnR) {
+                const i64 k = *it;
+                m_list.erase(std::remove_if(m_list.begin(), m_list.end(), [&](const Animal& a) { return a.cell == k; }), m_list.end());
+                it = m_cells.erase(it);
+            } else ++it;
+        }
+    }
+
+    for (Animal& a : m_list) {
+        const Model& M = m_model[a.sp];
+        a.t += dt;
+        const glm::vec3 toP = player - a.pos;
+        const f32 dP = std::sqrt(toP.x * toP.x + toP.z * toP.z);
+        // Hunde sind neugierig: kommen näher und wedeln; Katzen weichen aus, wenn man zu nah kommt
+        if (a.sp == Dog && dP < 12.f && dP > 2.6f && a.state != Run) {
+            a.state = Walk; a.timer = 3.f;
+            a.target = player - glm::vec3(toP.x, 0.f, toP.z) / std::max(dP, 0.01f) * 2.2f;
+            if (a.state == Walk && dP > 6.f) a.state = Run;
+        } else if (a.sp == Dog && dP <= 2.6f && a.state != Idle) {
+            a.state = Idle; a.timer = 4.f;
+        } else if (a.sp == Cat && dP < 3.5f && a.state != Run) {
+            const glm::vec3 away = -glm::vec3(toP.x, 0.f, toP.z) / std::max(dP, 0.01f);
+            a.target = a.pos + away * 7.f;
+            a.state = Run; a.timer = 4.f;
+        }
+        if ((a.timer -= dt) <= 0.f) think(a, player, vox);
+
+        // laufen
+        f32 want = 0.f;
+        if (a.state == Walk || a.state == Run) {
+            const glm::vec3 d = a.target - a.pos;
+            const f32 dist = std::sqrt(d.x * d.x + d.z * d.z);
+            if (dist < 0.4f) { a.state = Idle; a.timer = 1.5f + rnd(m_rng) * 3.f; }
+            else {
+                const f32 yawT = std::atan2(d.x, d.z);
+                const f32 diff = angDiff(yawT, a.yaw);
+                a.yaw += std::clamp(diff, -2.4f * dt, 2.4f * dt);
+                want = (a.state == Run ? M.run : M.walk) * std::max(0.f, std::cos(diff));
+            }
+        }
+        // Hunde schauen die Figur an, wenn sie bei ihr stehen
+        if (a.sp == Dog && a.state == Idle && dP < 4.f) {
+            const f32 diff = angDiff(std::atan2(toP.x, toP.z), a.yaw);
+            a.yaw += std::clamp(diff, -2.f * dt, 2.f * dt);
+        }
+        a.speed += (want - a.speed) * (1.f - std::exp(-dt * 4.f));
+        if (a.speed > 0.02f) {
+            const glm::vec3 fwd(std::sin(a.yaw), 0.f, std::cos(a.yaw));
+            glm::vec3 np = a.pos + fwd * a.speed * dt;
+            // Abstand zu Herdengenossen
+            if (a.herd >= 0)
+                for (const Animal& o : m_list) {
+                    if (&o == &a || o.herd != a.herd) continue;
+                    glm::vec3 dd = np - o.pos; dd.y = 0.f;
+                    const f32 l2 = dd.x * dd.x + dd.z * dd.z;
+                    if (l2 < 1.0f && l2 > 1e-4f) np += dd / std::sqrt(l2) * (1.f - std::sqrt(l2)) * 0.5f;
+                }
+            // vorn prüfen: kein Wasser, keine Stufe höher als 1 Block, kein Stamm
+            const glm::vec3 ahead = np + fwd * 0.4f;
+            const VoxelWorld::Surface s = vox.surfaceAt((i32)std::floor(ahead.x), (i32)std::floor(ahead.z));
+            const f32 gy = (f32)s.top + 1.f;
+            const bool blocked = s.water || gy - a.pos.y > 1.1f || gy - a.pos.y < -2.5f ||
+                                 vox.solidAt((i32)std::floor(ahead.x), s.top + 1, (i32)std::floor(ahead.z));
+            if (blocked) { a.state = Idle; a.timer = 0.5f + rnd(m_rng); a.speed = 0.f; }
+            else { a.pos.x = np.x; a.pos.z = np.z; }
+        }
+        {   // Höhe sanft dem Boden nachführen
+            const VoxelWorld::Surface s = vox.surfaceAt((i32)std::floor(a.pos.x), (i32)std::floor(a.pos.z));
+            a.pos.y += ((f32)s.top + 1.f - a.pos.y) * std::min(1.f, dt * 8.f);
+        }
+        // Gangbild
+        a.phase += dt * a.speed / std::max(M.stride, 0.05f) * kPi * 0.5f;
+        const f32 ampT = std::clamp(a.speed / std::max(M.walk, 0.1f), 0.f, 1.3f);
+        a.amp += (ampT - a.amp) * (1.f - std::exp(-dt * 8.f));
+        a.headDown += ((a.state == Graze ? 1.f : 0.f) - a.headDown) * (1.f - std::exp(-dt * 3.f));
+        const f32 look = a.state == Idle ? 0.5f * std::sin(a.t * 0.4f + a.seed) * std::sin(a.t * 0.23f + a.seed * 2.f) : 0.f;
+        a.headYaw += (look - a.headYaw) * (1.f - std::exp(-dt * 2.f));
+        const f32 wagT = a.sp == Dog ? (dP < 6.f ? 1.f : 0.35f) : a.sp == Cat ? 0.5f : 0.25f;
+        a.wag += (wagT - a.wag) * (1.f - std::exp(-dt * 3.f));
+    }
+}
+
+glm::mat4 Animals::partMatrix(const Animal& a, int p) const {
+    const Model& M = m_model[a.sp];
+    const Mesh& m = M.part[p];
+    const f32 s = std::sin(a.phase), amp = std::min(a.amp, 1.3f) * M.legAmp;
+    const f32 bob = std::abs(std::cos(a.phase)) * 0.02f * std::min(a.amp, 1.f) + std::sin(a.t * 1.6f + a.seed) * 0.004f;
+    switch (p) {
+    case PBody: return T(m.pivot + glm::vec3(0.f, bob, 0.f));
+    case PLegFL: case PLegBR: return T(m.pivot) * Rx(s * amp);
+    case PLegFR: case PLegBL: return T(m.pivot) * Rx(-s * amp);
+    case PNeck: return T(m.pivot + glm::vec3(0.f, bob, 0.f)) * Rx(m.pitch + a.headDown * 1.25f) * Ry(a.headYaw * 0.5f);
+    case PHead: {
+        const f32 chew = a.headDown * 0.04f * std::sin(a.t * 6.f);
+        if (M.part[PNeck].quads) {   // Pferd: Kopf am Halsende
+            const Mesh& n = M.part[PNeck];
+            return T(n.pivot + glm::vec3(0.f, bob, 0.f)) * Rx(n.pitch + a.headDown * 1.25f) * Ry(a.headYaw * 0.5f)
+                 * T(m.pivot) * Rx(m.pitch - a.headDown * 0.35f + chew) * Ry(a.headYaw * 0.5f);
+        }
+        // Grasen: Kopf zum Boden
+        const glm::vec3 down(0.f, -a.headDown * (m.pivot.y - 0.25f) * 0.55f, a.headDown * 0.06f);
+        return T(m.pivot + down + glm::vec3(0.f, bob, 0.f)) * Ry(a.headYaw) * Rx(m.pitch + a.headDown * 0.9f + chew);
+    }
+    case PTail: {
+        f32 wag = 0.f, lift = 0.f;
+        if (a.sp == Dog) wag = std::sin(a.t * (6.f + 8.f * a.wag)) * 0.55f * a.wag;
+        else if (a.sp == Cat) { wag = std::sin(a.t * 1.3f + a.seed) * 0.35f; lift = 0.1f * std::sin(a.t * 0.7f); }
+        else if (a.sp == Horse) wag = std::sin(a.t * 1.9f + a.seed) * 0.25f * (0.4f + 0.6f * std::max(0.f, std::sin(a.t * 0.31f + a.seed)));
+        else wag = std::sin(a.t * 3.f + a.seed) * 0.12f;
+        return T(m.pivot + glm::vec3(0.f, bob, 0.f)) * Ry(wag) * Rx(m.pitch + lift + a.amp * 0.1f);
+    }
+    default: break;
+    }
+    return T(m.pivot);
+}
+
+void Animals::submit(bgfx::ViewId view, bgfx::ProgramHandle prog, const Animal& a, u64 state) const {
+    const glm::mat4 w = T(a.pos) * Ry(a.yaw);
+    const Model& M = m_model[a.sp];
+    for (int p = 0; p < PartCount; ++p) {
+        const Mesh& m = M.part[p];
+        if (!bgfx::isValid(m.vb) || m.quads == 0) continue;
+        const glm::mat4 mm = w * partMatrix(a, p);
+        bgfx::setTransform(&mm[0][0]);
+        bgfx::setVertexBuffer(0, m.vb);
+        bgfx::setIndexBuffer(m_ib, 0, m.quads * 6);
+        bgfx::setTexture(0, m_sampler, m_tex);
+        bindShadowTexture();
+        Clouds::bindOro();
+        bgfx::setState(state);
+        bgfx::submit(view, prog);
+    }
+}
+
+void Animals::draw(bgfx::ViewId view, bgfx::ProgramHandle prog, const glm::vec3& cam, f32 maxDist) const {
+    if (!bgfx::isValid(m_tex) || !bgfx::isValid(prog)) return;
+    const u64 st = BGFX_STATE_WRITE_RGB | BGFX_STATE_WRITE_A | BGFX_STATE_WRITE_Z | BGFX_STATE_DEPTH_TEST_LESS | BGFX_STATE_MSAA;
+    for (const Animal& a : m_list) {
+        const glm::vec3 d = a.pos - cam;
+        if (glm::dot(d, d) > maxDist * maxDist) continue;
+        submit(view, prog, a, st);
+    }
+}
+
+void Animals::drawDepth(bgfx::ViewId view, bgfx::ProgramHandle prog, const glm::vec3& center, f32 radius) const {
+    if (!bgfx::isValid(m_tex) || !bgfx::isValid(prog)) return;
+    for (const Animal& a : m_list) {
+        const glm::vec3 d = a.pos - center;
+        if (glm::dot(d, d) > radius * radius) continue;
+        submit(view, prog, a, BGFX_STATE_WRITE_Z | BGFX_STATE_DEPTH_TEST_LESS);
+    }
+}
+
+} // namespace wg

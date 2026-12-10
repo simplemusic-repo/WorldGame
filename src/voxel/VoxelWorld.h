@@ -84,6 +84,9 @@ public:
     [[nodiscard]] bool solidAt(i32 x, i32 y, i32 z) const { return isSolid(blockAt(x, y, z)); }
     // oberster fester Block einer Säule (Rechnung, ohne Bäume)
     [[nodiscard]] i32 groundTop(i32 x, i32 z) const;
+    // Oberfläche einer Säule (Rechnung): oberster fester Block, Wasser darüber?, Bodenart, Waldanteil
+    struct Surface { i32 top = 0; bool water = false; u8 surf = 0; f32 forest = 0.f; bool desert = false; };
+    [[nodiscard]] Surface surfaceAt(i32 x, i32 z) const;
     // Standhöhe (Welt-y) an einer Stelle: oberster fester Block unter yFrom
     // Ladefortschritt der Sicht: Anteil der gewünschten Stücke in der Nähe, die fertig sind (0…1)
     [[nodiscard]] f32 viewReady() const { return m_viewReady.load(); }

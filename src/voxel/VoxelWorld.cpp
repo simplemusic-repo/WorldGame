@@ -1217,6 +1217,19 @@ i32 VoxelWorld::groundTop(i32 x, i32 z) const {
     return c.top;
 }
 
+VoxelWorld::Surface VoxelWorld::surfaceAt(i32 x, i32 z) const {
+    Surface r;
+    if (!m_world) return r;
+    const Gen g{ m_world, m_origin, m_coast };
+    const Col c = g.column(x, z, 1, 0);
+    r.top = c.top;
+    r.water = c.wtop > c.top + 1;
+    r.surf = c.surf;
+    r.forest = c.fc;
+    r.desert = c.desert;
+    return r;
+}
+
 void VoxelWorld::debugColumn(i32 x, i32 z) const {
     const Gen g{ m_world, m_origin, m_coast };
     const f32 fx = (f32)x + 0.5f, fz = (f32)z + 0.5f;
