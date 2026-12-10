@@ -116,9 +116,33 @@ void main()
         col = mix(col, dirt, smoothstep(0.30, 0.70, w));
     }
 
+    // ── Relief (Bump-Mapping): die Helligkeit der Textur als Höhe – Fugen tief, Steine erhaben ──
+    // Felsen, Steine, Ziegel, Rinde, Kies wirken plastisch; Gras nur leicht, Laub und Wasser gar nicht
+    vec3 nb = n;
+    {
+        float bumpK = (leaf > 0.5) ? 0.0 : (tinted > 0.5 ? 0.35 : 1.0);
+        bumpK *= 1.0 - smoothstep(25.0 * S, 70.0 * S, length(p - u_camPos.xyz));   // in der Ferne flach (kein Flimmern)
+        if (bumpK > 0.01)
+        {
+            vec3  lw = vec3(0.30, 0.59, 0.11);
+            float tx = 1.0 / 256.0;
+            float h0 = dot(texture2DArray(s_blocks, vec3(tuv, layer)).rgb, lw);
+            float hx = dot(texture2DArray(s_blocks, vec3(tuv + vec2(tx * 1.5, 0.0), layer)).rgb, lw);
+            float hy = dot(texture2DArray(s_blocks, vec3(tuv + vec2(0.0, tx * 1.5), layer)).rgb, lw);
+            vec2  g  = vec2(hx - h0, hy - h0) * 5.0 * bumpK;
+            // Richtungen der Texturachsen auf der Fläche (oben/unten: x, z; ±x: z, −y; ±z: x, −y)
+            vec3 T = abs(n.y) > 0.5 ? vec3(1.0, 0.0, 0.0) : (abs(n.x) > 0.5 ? vec3(0.0, 0.0, 1.0) : vec3(1.0, 0.0, 0.0));
+            vec3 B = abs(n.y) > 0.5 ? vec3(0.0, 0.0, 1.0) : vec3(0.0, -1.0, 0.0);
+            nb = normalize(n - g.x * T - g.y * B);
+        }
+    }
+
     // ── Licht (Cel) ──
     vec3  L   = normalize(-u_lightDir.xyz);
     float ndl = dot(n, L);
+    // Relief: im Licht heller zur Sonne geneigte Stellen, dunklere Fugen; im Schatten leicht vom Himmel
+    float bumpSun = clamp(1.0 + (dot(nb, L) - ndl) * 1.6, 0.55, 1.45);
+    float bumpSky = clamp(1.0 + (nb.y - n.y) * 0.6, 0.75, 1.25);
     float sh  = wg_shadow(p + n * 0.10 * S) * wg_cloudShade(p, L);
     float lit = smoothstep(0.0, 0.06, ndl) * sh;
     vec4  lc  = u_lightColor;
@@ -131,8 +155,8 @@ void main()
     float aoK   = 0.52 + 0.48 * ao;
     // Höhlen: ohne Himmel fast dunkel – dort leuchten nur Fackeln und Feuer
     float skyL  = v_flow.y;
-    vec3  amb   = mix(shadowC, lightC, lit) * skyL + vec3(0.10, 0.105, 0.13) * (1.0 - skyL);
-    vec3  c     = col * (amb * faceK * aoK + wg_pointLights(p + n * 0.05, n) * (0.55 + 0.45 * ao));
+    vec3  amb   = mix(shadowC * bumpSky, lightC * bumpSun, lit) * skyL + vec3(0.10, 0.105, 0.13) * bumpSky * (1.0 - skyL);
+    vec3  c     = col * (amb * faceK * aoK + wg_pointLights(p + n * 0.05, nb) * (0.55 + 0.45 * ao));
     if (abs(layer - u_lava.x) < 0.5)   // Lava: leuchtet selbst, fließt und pulsiert langsam
     {
         float tl = u_cloudSh.z;
