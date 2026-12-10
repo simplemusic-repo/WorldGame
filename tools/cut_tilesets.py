@@ -41,6 +41,18 @@ TILES = {
         (6, 0): ("fence_picket", "alpha"), (6, 2): ("fence_lattice", "alpha"), (6, 6): ("fence_rail", "alpha"),
         (7, 4): "window_wood",
     },
+    "bahnuebergaenge.jpg": {
+        (0, 0): ("barrier_bar", "alpha"), (0, 7): ("barrier_post", "alpha"),
+        (1, 0): ("andreaskreuz", "alpha"), (1, 1): ("andreaskreuz_light", "alpha"),
+        (3, 0): "crossing_rubber", (3, 1): "crossing_steel", (3, 7): "crossing_edge",
+        (6, 0): ("barrier_fence", "alpha"),
+    },
+    "brueckenbau.jpg": {
+        (2, 1): "bridge_stone", (2, 3): "bridge_stone_light", (2, 7): "bridge_stone_dark",
+        (3, 1): "bridge_arch", (4, 1): "bridge_slabs", (5, 0): "bridge_steel_plate", (5, 1): ("bridge_ibeam", "alpha"),
+        (5, 5): ("bridge_truss", "alpha"), (6, 0): ("bridge_baluster", "alpha"), (6, 3): ("bridge_iron_rail", "alpha"),
+        (7, 1): ("bridge_truss_x", "alpha"), (7, 4): "bridge_pier",
+    },
     "strassen.jpg": {
         (0, 0): "asphalt", (0, 2): "asphalt_cracked", (2, 2): ("road_dash", "rot"), (2, 0): ("road_yellow", "rot"),
         (4, 0): "cliff", (4, 2): "cliff2", (5, 0): "cliff3", (4, 5): "cliff_moss", (5, 4): "rubble",

@@ -41,6 +41,9 @@ enum Block : u8 {
     BRampAsphalt, BRampAsphalt2, BRampAsphalt3, BRampAsphalt4,
     BRampCracked, BRampCracked2, BRampCracked3, BRampCracked4,
     BRampGravel, BRampGravel2, BRampGravel3, BRampGravel4,
+    // Bahnübergang: Andreaskreuz (dünne Tafel quer zur Straße: Ebene entlang x bzw. z)
+    BSignAndreasX, BSignAndreasZ,
+    BBridgeStone,   // Brückenpfeiler und -widerlager
     BCount
 };
 
@@ -52,6 +55,10 @@ enum Layer : u8 {
     // Kacheln aus den Tilesets des Spielers (assets/textures/tiles, tools/cut_tilesets.py)
     TStoneMoss, TStoneMoss2, TBrickCracked, TBrickBroken, TStonebrickLight, TStonebrickGrey, TGearBrass, TGearBroken, TGearRune, TCopper, TCopperPatina, TCopperPatina2, TSteelFrame, TSteelPlate, TCopperPipe, TCopperPipe2, TCrate, TPlanksH, TCrateX, TTimberPlaster, TPlanksFloor, TPlanksV, TShingleOrange, TShingleRed, TShingleBlue, TShingleGreen, TSlateMixed, TShingleWood, TWindowGear, TWindowBars, TPorthole, TFurnace, TGauge, TIvyStone, TIvyStone2, TMossStone, TMossBrick, TPipeWall, TGrate, TPlaster, TPlasterBroken, TSandstoneBrick, TLogBark, TLogEnd, TRoofTileOrange, TThatch, TCobble, TFlagstone, TGravelPath, TDirtPath, TSteppingStones, TRailStraight, TRailStraightEw, TRailCurve, TRailDiag, TRailDiagEw, TFencePicket, TFenceLattice, TFenceRail, TAsphaltCracked, TRoadDash, TRoadDashEw, TRoadYellow, TRoadYellowEw, TCliff, TCliff2, TCliff3, TCliffMoss, TRubble, TBikeRed, TConcrete, TGravelDirt,
     LGuardRail, TAsphaltSmooth, LPothole,
+    // Bahnübergänge und Brückenbau (Tilesets bahnuebergaenge.jpg, brueckenbau.jpg)
+    TBarrierBar, TBarrierPost, TAndreaskreuz, TAndreaskreuzLight, TCrossingRubber, TCrossingSteel, TCrossingEdge, TBarrierFence,
+    TBridgeStone, TBridgeStoneLight, TBridgeStoneDark, TBridgeArch, TBridgeSlabs, TBridgeSteelPlate, TBridgeIBeam, TBridgeTruss,
+    TBridgeBaluster, TBridgeIronRail, TBridgeTrussX, TBridgePier,
     LCount
 };
 inline constexpr const char* kBlockLayerFiles[LCount] = {
@@ -78,7 +85,12 @@ inline constexpr const char* kBlockLayerFiles[LCount] = {
     "tiles/concrete.png", "tiles/gravel_dirt.png",
     "guardrail.png",   // Platzhalter (selbst gemalt), austauschbar
     "tiles/asphalt_smooth.png",   // glatter Ausschnitt aus asphalt.png (tools: siehe Commit)
-    "pothole.png"   // Schlagloch (Platzhalter, selbst gemalt; Alpha = Form)
+    "pothole.png",   // Schlagloch (Platzhalter, selbst gemalt; Alpha = Form)
+    "tiles/barrier_bar.png", "tiles/barrier_post.png", "tiles/andreaskreuz.png", "tiles/andreaskreuz_light.png",
+    "tiles/crossing_rubber.png", "tiles/crossing_steel.png", "tiles/crossing_edge.png", "tiles/barrier_fence.png",
+    "tiles/bridge_stone.png", "tiles/bridge_stone_light.png", "tiles/bridge_stone_dark.png", "tiles/bridge_arch.png",
+    "tiles/bridge_slabs.png", "tiles/bridge_steel_plate.png", "tiles/bridge_ibeam.png", "tiles/bridge_truss.png",
+    "tiles/bridge_baluster.png", "tiles/bridge_iron_rail.png", "tiles/bridge_truss_x.png", "tiles/bridge_pier.png"
 };
 
 // Eigenschaften für den Shader (Bits im Ecken-Format)
@@ -95,7 +107,8 @@ enum BlockFlag : u8 {
 
 // Form: 0 Würfel, 1 Zaun (dünner Pfosten mit Latten), 2 Tür (dünne Platte, begehbar)
 enum BlockShape : u8 { SCube = 0, SFence = 1, SDoor = 2, SRail = 3, SPanel = 4, SSlab = 5,
-                       SRampPX = 6, SRampNX = 7, SRampPZ = 8, SRampNZ = 9 };   // Rampe: steigt zur genannten Seite an   // SSlab: Halbblock (untere Hälfte)   // SPanel: Zaunfeld (dünne Platte)
+                       SRampPX = 6, SRampNX = 7, SRampPZ = 8, SRampNZ = 9,
+                       SSignX = 10, SSignZ = 11 };   // Schild: dünne Tafel in der x- bzw. z-Ebene   // Rampe: steigt zur genannten Seite an   // SSlab: Halbblock (untere Hälfte)   // SPanel: Zaunfeld (dünne Platte)
 
 struct BlockInfo {
     u8 top, side, bottom;
@@ -223,6 +236,9 @@ inline constexpr BlockInfo kBlocks[BCount] = {
     /* Ramp   */ { TGravelDirt, LDirt, LDirt, FBlockUV, 0, true, "Schotter (Rampe)", false, SRampNX },
     /* Ramp   */ { TGravelDirt, LDirt, LDirt, FBlockUV, 0, true, "Schotter (Rampe)", false, SRampPZ },
     /* Ramp   */ { TGravelDirt, LDirt, LDirt, FBlockUV, 0, true, "Schotter (Rampe)", false, SRampNZ },
+    /* SignX  */ { TAndreaskreuz, TAndreaskreuz, TAndreaskreuz, FBlockUV | FCutout, FBlockUV | FCutout, false, "Andreaskreuz", false, SSignX },
+    /* SignZ  */ { TAndreaskreuz, TAndreaskreuz, TAndreaskreuz, FBlockUV | FCutout, FBlockUV | FCutout, false, "Andreaskreuz", false, SSignZ },
+    /* BrStn  */ { TBridgeStoneLight, TBridgeStone, TBridgeStone, 0, 0, true, "Brückenstein" },
 };
 
 inline bool isSolid(u8 b) { return b < BCount && kBlocks[b].solid; }

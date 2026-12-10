@@ -1654,7 +1654,7 @@ VoxelWorld::Built VoxelWorld::build(const Job& job) const {
                 else if (y <= c.top) b = y == c.top ? c.surf : (y > c.top - c.subN ? c.sub : c.rock);
                 else if (c.deck != INT_MIN && y == c.deck) b = c.deckB;                         // Brückenplatte
                 else if (c.deck != INT_MIN && y > c.deck) b = (c.rail && y == c.deck + 1) ? c.rail : BAir;
-                else if (c.pillar && c.deck != INT_MIN && y < c.deck) b = BStoneBrick;           // Pfeiler
+                else if (c.pillar && c.deck != INT_MIN && y < c.deck) b = BBridgeStone;          // Pfeiler
                 else if (c.rail && c.deck == INT_MIN && y == c.top + 1) b = c.rail;              // Gleis auf dem Schotter
                 else if (c.slab && y == c.top + 1) b = c.slab;                                   // Halbblock der Fahrbahn
                 else if (c.ramp && y == c.top + 1) b = c.ramp;                                   // Rampe an der Stufe
@@ -1685,6 +1685,36 @@ VoxelWorld::Built VoxelWorld::build(const Job& job) const {
                 const i32 ext = std::max(hs.W, hs.D) + 10;
                 if (hs.x0 - ext > bx0 + C || hs.x0 + ext < bx0 - 1 || hs.z0 - ext > bz0 + C || hs.z0 + ext < bz0 - 1) continue;
                 buildHouse(hs, setV, groundAt);
+            }
+        }
+        // Bahnübergänge (Straße und Gleis auf gleicher Höhe): Andreaskreuz auf einem Pfosten an beiden Seiten
+        for (const RoadSeg& rd : roadSegs) {
+            const glm::vec2 ab = rd.b - rd.a;
+            const f32 la = glm::length(ab);
+            if (la < 0.5f) continue;
+            for (const RoadSeg& rl : railSegs) {
+                if (roadClass(rl.type) == RTram) continue;
+                const glm::vec2 sv = rl.b - rl.a;
+                const f32 den = ab.x * sv.y - ab.y * sv.x;
+                if (std::abs(den) < 1e-6f) continue;
+                const glm::vec2 qp = rl.a - rd.a;
+                const f32 t = (qp.x * sv.y - qp.y * sv.x) / den, u = (qp.x * ab.y - qp.y * ab.x) / den;
+                if (t < 0.f || t > 1.f || u < 0.f || u > 1.f) continue;
+                const f32 hr = rd.ha + (rd.hb - rd.ha) * t, hq = rl.ha + (rl.hb - rl.ha) * u;
+                if (std::abs(hr - hq) > 1.0f) continue;   // Brücke/Unterführung: kein Übergang
+                const glm::vec2 P = rd.a + ab * t, d = ab / la, nn(-d.y, d.x);
+                const f32 hw = roadHalfWidth(rd.type), off = roadHalfWidth(rl.type) + 3.0f;
+                const glm::vec2 sl = glm::normalize(sv);
+                const f32 sinA = std::max(0.3f, std::abs(d.x * sl.y - d.y * sl.x));   // schräge Kreuzung: weiter weg
+                for (const f32 sd : { -1.f, 1.f }) {
+                    const glm::vec2 q = P - d * (sd * off / sinA) + nn * (sd * (hw + 1.1f));
+                    const i32 qx = (i32)std::floor(q.x), qz = (i32)std::floor(q.y);
+                    const i32 g0 = groundAt(qx, qz);
+                    if (g0 == INT_MIN) continue;
+                    const i32 gy = std::max(g0, (i32)std::floor(hr - 0.3f));
+                    setV(qx, gy + 1, qz, BFence, 0);
+                    setV(qx, gy + 2, qz, std::abs(d.x) > std::abs(d.y) ? BSignAndreasZ : BSignAndreasX, 0);
+                }
             }
         }
         for (const TreeSpec& t : trees)
@@ -1856,6 +1886,10 @@ VoxelWorld::Built VoxelWorld::build(const Job& job) const {
             const bool alongZ = (fenceAt(0, -1) || fenceAt(0, 1)) && !(fenceAt(-1, 0) || fenceAt(1, 0));
             if (alongZ) emitBox(lx, y, lz, { 0.46f, 0.f, 0.f }, { 0.54f, 1.f, 1.f }, b);
             else        emitBox(lx, y, lz, { 0.f, 0.f, 0.46f }, { 1.f, 1.f, 0.54f }, b);
+        } else if (shape == SSignX) {
+            emitBox(lx, y, lz, { 0.f, 0.f, 0.48f }, { 1.f, 1.f, 0.52f }, b);
+        } else if (shape == SSignZ) {
+            emitBox(lx, y, lz, { 0.48f, 0.f, 0.f }, { 0.52f, 1.f, 1.f }, b);
         } else if (shape == SDoor) {
             // Platte in der Wandebene (Wand links/rechts entlang x → Tür quer in x)
             const bool alongX = isOpaque(V.get(lx - 1, y, lz)) || isOpaque(V.get(lx + 1, y, lz));
@@ -2048,8 +2082,27 @@ VoxelWorld::Built VoxelWorld::build(const Job& job) const {
                 // etwas länger, damit sich die Stücke in Kurven überlappen (keine Spalte außen)
                 const f32 ov = 0.1f + hw * 0.03f;   // Überlappung: deckt den Keil außen in Kurven
                 const glm::vec2 pa = r.a + d * (ta - (k == 0 ? ov : 0.f)), pb = r.a + d * (tb + (k == n - 1 ? ov : 0.f));
-                quad({ pa.x - nrm.x * hw, ha + bA * hw, pa.y - nrm.y * hw }, { pb.x - nrm.x * hw, hb + bB * hw, pb.y - nrm.y * hw },
-                     { pb.x + nrm.x * hw, hb - bB * hw, pb.y + nrm.y * hw }, { pa.x + nrm.x * hw, ha - bA * hw, pa.y + nrm.y * hw }, topLayer, true);
+                // Gleis über eine Straße auf gleicher Höhe (Bahnübergang): Gummiplatten statt Schotter, keine Böschung
+                bool levelX = false;
+                if (isRail(r.type)) {
+                    const Cell* cc = cellAt(m);
+                    if (cc && cc->nDir > 0)
+                        for (const RoadSeg& o : roadSegs) {
+                            const glm::vec2 ob = o.b - o.a;
+                            const f32 l2 = glm::dot(ob, ob);
+                            if (l2 < 1e-6f) continue;
+                            const f32 tt = std::clamp(glm::dot(m - o.a, ob) / l2, 0.f, 1.f);
+                            if (glm::length(m - (o.a + ob * tt)) > roadHalfWidth(o.type) + 0.2f) continue;
+                            if (std::abs(o.ha + (o.hb - o.ha) * tt + kLift - (ha + hb) * 0.5f) < 1.0f) { levelX = true; break; }
+                        }
+                }
+                {
+                    const f32 lift = levelX ? 0.012f : 0.f;
+                    quad({ pa.x - nrm.x * hw, ha + bA * hw + lift, pa.y - nrm.y * hw }, { pb.x - nrm.x * hw, hb + bB * hw + lift, pb.y - nrm.y * hw },
+                         { pb.x + nrm.x * hw, hb - bB * hw + lift, pb.y + nrm.y * hw }, { pa.x + nrm.x * hw, ha - bA * hw + lift, pa.y + nrm.y * hw },
+                         levelX ? (u8)TCrossingRubber : topLayer, true);
+                }
+                if (levelX) { if (detail) detail(m, d, ta, tb, ha - kLift, hb - kLift); continue; }
                 // Böschung links/rechts: schmales Bankett (Belag der Seite), dann schräg zum Gelände
                 // (Gras in der Farbe der Gegend) – so verschwimmt der Rand; auf Brücken eine kurze Kante
                 const bool bridge = deckAt(m);
@@ -2139,8 +2192,8 @@ VoxelWorld::Built VoxelWorld::build(const Job& job) const {
                     }
                     const f32 eha = ha - bA * hw * side, ehb = hb - bB * hw * side;
                     const glm::vec2 ea = pa + nrm * (hw * side), eb = pb + nrm * (hw * side);
-                    if (bridge) {
-                        quad({ ea.x, eha, ea.y }, { eb.x, ehb, eb.y }, { eb.x, ehb - 0.6f, eb.y }, { ea.x, eha - 0.6f, ea.y }, sideLayer, false);
+                    if (bridge) {   // Brückenkante: Stein aus dem Brückenbau-Tileset
+                        quad({ ea.x, eha, ea.y }, { eb.x, ehb, eb.y }, { eb.x, ehb - 0.6f, eb.y }, { ea.x, eha - 0.6f, ea.y }, (u8)TBridgeStone, false);
                         continue;
                     }
                     const f32 bk = 0.45f;   // Bankett
