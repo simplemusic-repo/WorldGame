@@ -228,7 +228,7 @@ void RoadNet::query(f32 x0, f32 z0, f32 x1, f32 z1, std::vector<RoadSeg>& out) c
             Line& l = *t->lines[i];
             const f32 pad = roadHalfWidth(l.type) + 24.f;
             if (l.mx.x + pad < x0 || l.mn.x - pad > x1 || l.mx.y + pad < z0 || l.mn.y - pad > z1) continue;
-            std::call_once(l.once, [&] { buildProfile(l); });
+            std::call_once(l.once, [&] { buildProfile(l, *t); });
             for (const RoadSeg& s : l.segs) {
                 if (std::max(s.a.x, s.b.x) + pad < x0 || std::min(s.a.x, s.b.x) - pad > x1 ||
                     std::max(s.a.y, s.b.y) + pad < z0 || std::min(s.a.y, s.b.y) - pad > z1) continue;
@@ -418,7 +418,7 @@ std::shared_ptr<RoadNet::Tile> RoadNet::decodeTile(i32 tx, i32 ty, const std::ve
     return tile;
 }
 
-void RoadNet::buildProfile(Line& l) const {
+void RoadNet::buildProfile(Line& l, const Tile& tile) const {
     // enge Ecken runden (Chaikin, zweimal; Enden bleiben, damit Anschlüsse passen)
     std::vector<glm::vec2> pts = l.pts;
     for (int it = 0; it < 2 && pts.size() >= 3; ++it) {
@@ -441,6 +441,77 @@ void RoadNet::buildProfile(Line& l) const {
         const glm::vec2 a = pts[i - 1], b = pts[i];
         const i32 n = std::max(1, (i32)std::ceil(glm::length(b - a) / kStep));
         for (i32 s = 1; s <= n; ++s) dp.push_back(a + (b - a) * ((f32)s / (f32)n));
+    }
+    // Straße dicht neben einem Gleis (Daten liegen fast aufeinander, die Fahrbahn ist breiter gezeichnet):
+    // seitlich vom Gleis wegschieben, damit beide nebeneinander Platz haben
+    if (!isRail(l.type) && dp.size() >= 2) {
+        std::vector<std::pair<glm::vec2, glm::vec2>> rails;
+        const f32 hwS = roadHalfWidth(l.type);
+        const f32 need = hwS + 1.5f + 1.2f;   // halbe Fahrbahn + Schotterbett + Abstand
+        const i32 cx0 = (i32)std::floor((l.mn.x - 30.f) / kCell), cx1 = (i32)std::floor((l.mx.x + 30.f) / kCell);
+        const i32 cz0 = (i32)std::floor((l.mn.y - 30.f) / kCell), cz1 = (i32)std::floor((l.mx.y + 30.f) / kCell);
+        std::vector<u32> cand;
+        for (i32 cz = cz0; cz <= cz1; ++cz)
+            for (i32 cx = cx0; cx <= cx1; ++cx) {
+                auto it = tile.cells.find(((u64)(u32)cx << 32) | (u32)cz);
+                if (it != tile.cells.end()) cand.insert(cand.end(), it->second.begin(), it->second.end());
+            }
+        std::sort(cand.begin(), cand.end());
+        cand.erase(std::unique(cand.begin(), cand.end()), cand.end());
+        for (u32 id : cand) {
+            const Line& o = *tile.lines[id];
+            const u8 oc = roadClass(o.type);
+            if (!isRail(o.type) || oc == RTram || oc == RSubway) continue;
+            if (o.mx.x + need < l.mn.x || o.mn.x - need > l.mx.x || o.mx.y + need < l.mn.y || o.mn.y - need > l.mx.y) continue;
+            for (size_t j = 1; j < o.pts.size(); ++j) rails.push_back({ o.pts[j - 1], o.pts[j] });
+        }
+        if (!rails.empty()) {
+            // Gleisstücke in ein 32-m-Raster (sonst dauert das in Bahnhöfen ewig)
+            std::unordered_map<u64, std::vector<u32>> rg;
+            auto rkey = [](i32 x, i32 z) { return ((u64)(u32)x << 32) | (u32)z; };
+            for (u32 k = 0; k < (u32)rails.size(); ++k) {
+                const glm::vec2 a = rails[k].first, b = rails[k].second;
+                const i32 x0 = (i32)std::floor((std::min(a.x, b.x) - need) / 32.f), x1 = (i32)std::floor((std::max(a.x, b.x) + need) / 32.f);
+                const i32 z0 = (i32)std::floor((std::min(a.y, b.y) - need) / 32.f), z1 = (i32)std::floor((std::max(a.y, b.y) + need) / 32.f);
+                for (i32 z = z0; z <= z1; ++z) for (i32 x = x0; x <= x1; ++x) rg[rkey(x, z)].push_back(k);
+            }
+            std::vector<glm::vec2> shift(dp.size(), glm::vec2(0.f));
+            for (size_t i = 0; i < dp.size(); ++i) {
+                const glm::vec2 dir = glm::normalize(dp[std::min(i + 1, dp.size() - 1)] - dp[i > 0 ? i - 1 : 0] + glm::vec2(1e-6f));
+                const glm::vec2 nrm(-dir.y, dir.x);
+                auto itc = rg.find(rkey((i32)std::floor(dp[i].x / 32.f), (i32)std::floor(dp[i].y / 32.f)));
+                if (itc == rg.end()) continue;
+                for (u32 k : itc->second) {
+                    const glm::vec2 a = rails[k].first, b = rails[k].second;
+                    const glm::vec2 ab = b - a;
+                    const f32 l2 = glm::dot(ab, ab);
+                    if (l2 < 1e-6f) continue;
+                    if (std::abs(glm::dot(ab / std::sqrt(l2), dir)) < 0.8f) continue;   // nur entlang, nicht kreuzend
+                    const f32 t = std::clamp(glm::dot(dp[i] - a, ab) / l2, 0.f, 1.f);
+                    const glm::vec2 q = a + ab * t;
+                    const f32 dd = glm::length(dp[i] - q);
+                    if (dd >= need) continue;
+                    const f32 sd = glm::dot(dp[i] - q, nrm) >= 0.f ? 1.f : -1.f;   // vom Gleis weg
+                    const glm::vec2 push = nrm * (sd * (need - dd));
+                    if (glm::length(push) > glm::length(shift[i])) shift[i] = push;
+                }
+            }
+            // sanft verteilen (kein Knick an Anfang/Ende der Strecke)
+            std::vector<glm::vec2> sm2(shift.size());
+            for (size_t i = 0; i < shift.size(); ++i) {
+                glm::vec2 acc(0.f); f32 w = 0.f;
+                for (i32 k = -6; k <= 6; ++k) {
+                    const i64 j = (i64)i + k;
+                    if (j < 0 || j >= (i64)shift.size()) continue;
+                    const f32 ww = 1.f - std::abs((f32)k) / 7.f;
+                    acc += shift[(size_t)j] * ww; w += ww;
+                }
+                sm2[i] = acc / std::max(w, 1e-4f);
+                if (glm::length(shift[i]) > glm::length(sm2[i])) sm2[i] = shift[i];
+            }
+            // Enden der Linie bleiben (Anschluss an Kreuzungen)
+            for (size_t i = 1; i + 1 < dp.size(); ++i) dp[i] += sm2[i];
+        }
     }
     const size_t n = dp.size();
     std::vector<f32> hs(n), dist(n, 0.f);
@@ -477,6 +548,74 @@ void RoadNet::buildProfile(Line& l) const {
         const f32 span = std::max(dist[jb] - dist[ia], 1.f);
         for (size_t k = i; k < j; ++k) hs[k] = ha + (hb - ha) * ((dist[k] - dist[ia]) / span) + 1.f;
         i = j;
+    }
+    // Überführungen: die Bahn bleibt am Boden, die Autobahn meist auch – kreuzende Straßen führen auf
+    // einer Brücke darüber (ca. 6,5 m lichte Höhe, Rampen von je ~70 m). Kreuzungspunkte aus den Rohlinien.
+    {
+        const u8 cls = roadClass(l.type);
+        const bool canBridge = !isRail(l.type) && !(l.type & kRoadLink) && cls != RMotorway;
+        if (canBridge && n >= 2) {
+            auto segX = [](glm::vec2 p1, glm::vec2 p2, glm::vec2 q1, glm::vec2 q2, f32& tOut) {
+                const glm::vec2 r = p2 - p1, sv = q2 - q1;
+                const f32 den = r.x * sv.y - r.y * sv.x;
+                if (std::abs(den) < 1e-6f) return false;
+                const glm::vec2 qp = q1 - p1;
+                const f32 t = (qp.x * sv.y - qp.y * sv.x) / den, u = (qp.x * r.y - qp.y * r.x) / den;
+                if (t < 0.f || t > 1.f || u < 0.f || u > 1.f) return false;
+                tOut = t; return true;
+            };
+            std::vector<f32> crossAt;   // Strecke entlang dieser Linie
+            // eigene Stücke in ein 64-m-Raster (Nachbarzellen mit, damit lange Stücke gefunden werden)
+            std::unordered_map<u64, std::vector<u32>> segGrid;
+            for (u32 i = 1; i < (u32)n; ++i) {
+                const glm::vec2 mnp = glm::min(dp[i - 1], dp[i]) - glm::vec2(70.f), mxp = glm::max(dp[i - 1], dp[i]) + glm::vec2(70.f);
+                for (i32 z = (i32)std::floor(mnp.y / 64.f); z <= (i32)std::floor(mxp.y / 64.f); ++z)
+                    for (i32 x = (i32)std::floor(mnp.x / 64.f); x <= (i32)std::floor(mxp.x / 64.f); ++x)
+                        segGrid[((u64)(u32)x << 32) | (u32)z].push_back(i);
+            }
+            std::vector<u32> cand;
+            const i32 cx0 = (i32)std::floor(l.mn.x / kCell), cx1 = (i32)std::floor(l.mx.x / kCell);
+            const i32 cz0 = (i32)std::floor(l.mn.y / kCell), cz1 = (i32)std::floor(l.mx.y / kCell);
+            for (i32 cz = cz0; cz <= cz1; ++cz)
+                for (i32 cx = cx0; cx <= cx1; ++cx) {
+                    auto it = tile.cells.find(((u64)(u32)cx << 32) | (u32)cz);
+                    if (it != tile.cells.end()) cand.insert(cand.end(), it->second.begin(), it->second.end());
+                }
+            std::sort(cand.begin(), cand.end());
+            cand.erase(std::unique(cand.begin(), cand.end()), cand.end());
+            for (u32 id : cand) {
+                const Line& o = *tile.lines[id];
+                if (&o == &l) continue;
+                const u8 oc = roadClass(o.type);
+                const bool under = isRail(o.type) ? (oc != RTram && oc != RSubway) : (oc == RMotorway && !(o.type & kRoadLink));
+                if (!under) continue;
+                if (o.mx.x < l.mn.x || o.mn.x > l.mx.x || o.mx.y < l.mn.y || o.mn.y > l.mx.y) continue;
+                for (size_t j = 1; j < o.pts.size(); ++j) {
+                    const glm::vec2 q1 = o.pts[j - 1], q2 = o.pts[j];
+                    const glm::vec2 qmn = glm::min(q1, q2), qmx = glm::max(q1, q2);
+                    if (qmx.x < l.mn.x - 10.f || qmn.x > l.mx.x + 10.f || qmx.y < l.mn.y - 10.f || qmn.y > l.mx.y + 10.f) continue;
+                    auto itc = segGrid.find(((u64)(u32)(i32)std::floor((q1.x + q2.x) * 0.5f / 64.f) << 32) | (u32)(i32)std::floor((q1.y + q2.y) * 0.5f / 64.f));
+                    if (itc == segGrid.end()) continue;
+                    for (u32 i : itc->second) {
+                        f32 t;
+                        if (segX(dp[i - 1], dp[i], q1, q2, t)) crossAt.push_back(dist[i - 1] + (dist[i] - dist[i - 1]) * t);
+                    }
+                }
+            }
+            if (!crossAt.empty()) {
+                constexpr f32 kClear = 7.0f, kRamp = 75.f, kFlat = 18.f;
+                for (size_t i = 0; i < n; ++i) {
+                    f32 add = 0.f;
+                    for (const f32 c : crossAt) {
+                        const f32 d = std::abs(dist[i] - c);
+                        f32 w = d <= kFlat ? 1.f : d >= kFlat + kRamp ? 0.f : 1.f - (d - kFlat) / kRamp;
+                        w = w * w * (3.f - 2.f * w);
+                        add = std::max(add, kClear * w);
+                    }
+                    hs[i] += add;
+                }
+            }
+        }
     }
     const std::vector<f32>& sm = hs;
     // Querneigung in Kurven: zur Innenseite hin, stärker je enger (höchstens 5 %), sanft geglättet

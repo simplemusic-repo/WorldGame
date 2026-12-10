@@ -51,7 +51,7 @@ enum Layer : u8 {
     LPlanks, LPlaster, LStoneBrick, LRoofRed, LRoofSlate, LWindow, LDoorBottom, LDoorTop, LNeedles, LCanyon, LAsphalt, LSteel,
     // Kacheln aus den Tilesets des Spielers (assets/textures/tiles, tools/cut_tilesets.py)
     TStoneMoss, TStoneMoss2, TBrickCracked, TBrickBroken, TStonebrickLight, TStonebrickGrey, TGearBrass, TGearBroken, TGearRune, TCopper, TCopperPatina, TCopperPatina2, TSteelFrame, TSteelPlate, TCopperPipe, TCopperPipe2, TCrate, TPlanksH, TCrateX, TTimberPlaster, TPlanksFloor, TPlanksV, TShingleOrange, TShingleRed, TShingleBlue, TShingleGreen, TSlateMixed, TShingleWood, TWindowGear, TWindowBars, TPorthole, TFurnace, TGauge, TIvyStone, TIvyStone2, TMossStone, TMossBrick, TPipeWall, TGrate, TPlaster, TPlasterBroken, TSandstoneBrick, TLogBark, TLogEnd, TRoofTileOrange, TThatch, TCobble, TFlagstone, TGravelPath, TDirtPath, TSteppingStones, TRailStraight, TRailStraightEw, TRailCurve, TRailDiag, TRailDiagEw, TFencePicket, TFenceLattice, TFenceRail, TAsphaltCracked, TRoadDash, TRoadDashEw, TRoadYellow, TRoadYellowEw, TCliff, TCliff2, TCliff3, TCliffMoss, TRubble, TBikeRed, TConcrete, TGravelDirt,
-    LGuardRail, TAsphaltSmooth,
+    LGuardRail, TAsphaltSmooth, LPothole,
     LCount
 };
 inline constexpr const char* kBlockLayerFiles[LCount] = {
@@ -77,7 +77,8 @@ inline constexpr const char* kBlockLayerFiles[LCount] = {
     "tiles/cliff2.png", "tiles/cliff3.png", "tiles/cliff_moss.png", "tiles/rubble.png", "tiles/bike_red.png",
     "tiles/concrete.png", "tiles/gravel_dirt.png",
     "guardrail.png",   // Platzhalter (selbst gemalt), austauschbar
-    "tiles/asphalt_smooth.png"   // glatter Ausschnitt aus asphalt.png (tools: siehe Commit)
+    "tiles/asphalt_smooth.png",   // glatter Ausschnitt aus asphalt.png (tools: siehe Commit)
+    "pothole.png"   // Schlagloch (Platzhalter, selbst gemalt; Alpha = Form)
 };
 
 // Eigenschaften für den Shader (Bits im Ecken-Format)

@@ -97,7 +97,7 @@ private:
         struct MapLine { u8 type; glm::vec2 mn, mx; std::vector<glm::vec2> ll; };
         std::vector<MapLine> map;                         // dieselben Linien in Grad (Karte)
     };
-    void buildProfile(Line& l) const;
+    void buildProfile(Line& l, const struct Tile& t) const;
     struct IndexEntry { u64 off; u32 size; };
 
     void loader();
