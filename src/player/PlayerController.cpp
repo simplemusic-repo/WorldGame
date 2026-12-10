@@ -1,4 +1,5 @@
 #include "PlayerController.h"
+#include <SDL.h>
 #include "camera/Camera.h"
 #include "core/Window.h"
 #include "world/WorldData.h"
@@ -363,7 +364,14 @@ void PlayerController::applyCamera(Camera& cam, WorldData& world, const WorldOri
         cam.lookAt(eye, eye + dir);
         return;
     }
-    const glm::vec3 target = visualPos() + glm::vec3(0.f, voxels ? 1.15f : 0.75f, 0.f);
+    glm::vec3 target = visualPos() + glm::vec3(0.f, voxels ? 1.15f : 0.75f, 0.f);
+    // Kamerahöhe und -abstand weich nachführen (kleine Höhenwechsel und Sichtlinien-Treffer zucken nicht)
+    const u64 nowT = SDL_GetTicks64();
+    const f32 cdt = m_camT ? std::min((f32)(nowT - m_camT) / 1000.f, 0.1f) : 0.f;
+    m_camT = nowT;
+    if (std::isnan(m_camTy) || std::abs(target.y - m_camTy) > 3.f) m_camTy = target.y;
+    m_camTy += (target.y - m_camTy) * (1.f - std::exp(-cdt * 14.f));
+    target.y = m_camTy;
     // Test (WG_CAMSIDE=1): Kamera seitlich, um Animationen zu prüfen
     static const f32 side = std::getenv("WG_CAMSIDE") ? (std::atoi(std::getenv("WG_CAMSIDE")) == 2 ? 3.1416f : 1.5708f) : 0.f;
     const f32 yaw = m_camYaw + side;
@@ -391,6 +399,9 @@ void PlayerController::applyCamera(Camera& cam, WorldData& world, const WorldOri
         if (rocks && rocks->surfaceAt(p.x, p.z, 0.f, rt)) gy = std::max(gy, rt);
         if (p.y < gy + 0.35f) { dist = std::max(d - m_camDist / 24.f, 0.6f); break; }
     }
+    if (m_camDistS < 0.f || dist < m_camDistS) m_camDistS = dist;                    // näher: sofort (nicht durch Wände)
+    else m_camDistS += (dist - m_camDistS) * (1.f - std::exp(-cdt * 4.f));          // weiter weg: sanft
+    dist = m_camDistS;
     glm::vec3 eye = target - look * dist;
     if (!voxels) eye.y = std::max(eye.y, groundY(world, origin, eye, ground) + 0.3f);   // nicht in den Boden
     cam.lookAt(eye, m_camPitch < posPitch ? eye + lookView * std::max(dist, 1.f) : target);

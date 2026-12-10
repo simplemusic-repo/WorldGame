@@ -652,6 +652,7 @@ int main(int /*argc*/, char** /*argv*/) {
             if (world.load(downloader.path())) {
                 worldMap.init(&world);
                 worldMap.setRoads(&roads);
+                worldMap.setStyle(menu.panelTex(), menu.plaqueTex(), menu.gearTex(), &menu.titleFont());
                 worldMap.liveSample = [&](f64 la, f64 lo, u32& c) {
                     const glm::vec3 pl = origin.toLocal(la, lo, 0.0);
                     return voxels.sampleTop(pl.x, pl.z, c);
@@ -851,6 +852,18 @@ int main(int /*argc*/, char** /*argv*/) {
                         voxels.addVillages(std::move(one));
                         it = villageJobs.erase(it);
                     } else ++it;
+                }
+                {   // Ortsname für die Minikarte: in welchem Ort steht man (Einzugsbereich nach Größe)?
+                    static const f32 kReach[5] = { 280.f, 650.f, 1400.f, 2600.f, 4200.f };
+                    const wg::Place* here = nullptr; f32 bestScore = 1e9f;
+                    for (const wg::Place& p : pl) {
+                        const f32 d = glm::length(p.pos - glm::vec2(fp.x, fp.z));
+                        const f32 reach = kReach[std::min<u8>(p.cls, 4)];
+                        if (d > reach || p.name.empty()) continue;
+                        const f32 score = d / reach;
+                        if (score < bestScore) { bestScore = score; here = &p; }
+                    }
+                    worldMap.setPlaceName(here ? here->name : std::string());
                 }
                 for (const wg::Place& p : pl) {
                     if (villageJobs.size() >= 3) break;

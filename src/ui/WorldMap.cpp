@@ -1,5 +1,6 @@
 #include "WorldMap.h"
 #include "world/RoadNet.h"
+#include "ui/Font.h"
 #include "UiRenderer.h"
 #include "renderer/Shaders.h"
 #include "core/Window.h"
@@ -489,8 +490,15 @@ void WorldMap::drawMinimap(UiRenderer& ui, u32 sw, u32 sh, f64 lat, f64 lon, f32
     const f32 s = (f32)sh / 1080.f;
     f32 x, y, size;
     minimapRect(sw, sh, x, y, size);
-    ui.rect(x - 4 * s, y - 4 * s, size + 8 * s, size + 8 * s, { 0.10f, 0.13f, 0.18f, 0.95f });   // dunkler Rahmen
-    ui.rect(x - 2 * s, y - 2 * s, size + 4 * s, size + 4 * s, { 0.62f, 0.70f, 0.78f, 1.0f });    // Silberkante
+    const bool styled = bgfx::isValid(m_stPanel);
+    if (styled) {
+        // Rahmen wie das Spielmenü: Steinblöcke mit Moos, Kupferwinkel
+        const f32 b = 16.f * s;
+        ui.nineSlice(x - b, y - b, size + 2.f * b, size + 2.f * b, m_stPanel, { 256, 256 }, 72.f, 30.f * s, { 1, 1, 1, 1 });
+    } else {
+        ui.rect(x - 4 * s, y - 4 * s, size + 8 * s, size + 8 * s, { 0.10f, 0.13f, 0.18f, 0.95f });   // dunkler Rahmen
+        ui.rect(x - 2 * s, y - 2 * s, size + 4 * s, size + 4 * s, { 0.62f, 0.70f, 0.78f, 1.0f });    // Silberkante
+    }
     if (m_miniValid) {
         // Ausschnitt so verschieben, dass die Figur in der Mitte bleibt
         const f64 kmLon = 111.32 * std::max(std::cos(m_miniLat * 3.14159265 / 180.0), 0.05);
@@ -508,6 +516,31 @@ void WorldMap::drawMinimap(UiRenderer& ui, u32 sw, u32 sh, f64 lat, f64 lon, f32
         ui.rect(x, y, size, size, { 0.25f, 0.45f, 0.30f, 1.f });
     }
     ui.arrow({ x + size * 0.5f, y + size * 0.5f }, ang, 9.f * s, { 1.f, 0.30f, 0.32f, 1 }, { 0.20f, 0.02f, 0.05f, 1 });
+    // Ortsname auf einem Schild an der Oberkante (wie der Titel im Menü), weich ein- und ausgeblendet
+    if (styled && bgfx::isValid(m_stPlaque) && m_stFont) {
+        const f32 dtu = 1.f / 60.f;
+        if (m_placeNext != m_place) {                       // erst ausblenden, dann neuen Namen einblenden
+            m_placeA = std::max(0.f, m_placeA - dtu * 3.f);
+            if (m_placeA <= 0.f) m_place = m_placeNext;
+        } else if (!m_place.empty()) m_placeA = std::min(1.f, m_placeA + dtu * 2.f);
+        if (!m_place.empty() && m_placeA > 0.f) {
+            m_clockUi += dtu;
+            const f32 fs = 21.f * s;
+            const f32 tw = std::clamp(m_stFont->measure(m_place, fs) + 70.f * s, 150.f * s, size + 60.f * s), th = 46.f * s;
+            const f32 tx = x + size * 0.5f - tw * 0.5f, ty = y - th * 0.62f;
+            const f32 a = m_placeA;
+            if (bgfx::isValid(m_stGear)) {   // kleine Zahnräder links und rechts, drehen sich gegeneinander
+                ui.image({ tx + 6.f * s, ty + th * 0.5f }, glm::vec2(34.f * s), (f32)m_clockUi * 0.5f, m_stGear, { 1, 1, 1, a });
+                ui.image({ tx + tw - 6.f * s, ty + th * 0.5f }, glm::vec2(34.f * s), -(f32)m_clockUi * 0.5f, m_stGear, { 1, 1, 1, a });
+            }
+            ui.nineSlice(tx, ty, tw, th, m_stPlaque, { 320, 96 }, 44.f, 26.f * s, { 1, 1, 1, a });
+            TextStyle st;
+            st.color = { 1.f, 0.93f, 0.80f, a };
+            st.outline = { 0.18f, 0.08f, 0.03f, 0.95f * a };
+            st.outlineWidth = 0.16f;
+            m_stFont->drawCentered(ui, tx + tw * 0.5f, ty + th * 0.5f, fs, m_place, st);
+        }
+    }
     // Norden-Markierung
     ui.triangle({ x + size * 0.5f, y + 4 * s }, { x + size * 0.5f - 6 * s, y + 14 * s },
                 { x + size * 0.5f + 6 * s, y + 14 * s }, { 0.85f, 0.2f, 0.15f, 1 });

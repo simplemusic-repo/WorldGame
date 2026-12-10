@@ -195,7 +195,8 @@ bool SettleNet::ensureIndex() {
     std::memcpy(&n, head.data() + 8, 4);
     std::memcpy(&m_tileDeg, head.data() + 12, 4);
     std::memcpy(&m_units, head.data() + 16, 4);
-    if (ver != 1 || head.size() < 20 + (size_t)n * 20) { fs::remove(idxPath, ec); return fail("Index unbrauchbar"); }
+    if ((ver != 1 && ver != 2) || head.size() < 20 + (size_t)n * 20) { fs::remove(idxPath, ec); return fail("Index unbrauchbar"); }
+    m_ver = ver;
     for (u32 i = 0; i < n; ++i) {
         const u8* e = head.data() + 20 + (size_t)i * 20;
         i32 tx, ty; u64 off; u32 sz;
@@ -244,6 +245,12 @@ void SettleNet::loader() {
                                 const u8 c = r.byte();
                                 const u64 pop = r.var() * 10;
                                 Place pl;
+                                if (m_ver >= 2) {
+                                    const u8 nl = r.byte();
+                                    if (r.p + nl > r.e) { r.ok = false; break; }
+                                    pl.name.assign((const char*)r.p, nl);
+                                    r.p += nl;
+                                }
                                 pl.lon = (f64)px / m_units; pl.lat = (f64)py / m_units;
                                 const glm::vec3 w = m_origin.toLocal(pl.lat, pl.lon, 0.0);
                                 pl.pos = { w.x, w.z };

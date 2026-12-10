@@ -1849,8 +1849,8 @@ VoxelWorld::Built VoxelWorld::build(const Job& job) const {
                     // Böschung: eine gerade Schräge vom Bankett bis zur Oberkante der Blöcke. Breite und Endhöhe hängen
                     // nur vom Eckpunkt ab – benachbarte Stücke teilen ihre Ecken, so entstehen keine Zacken
                     auto outer = [&](glm::vec2 base, f32 e, glm::vec2& o, f32& g) {
-                        const f32 far = groundAt(base + nrm * ((hw + bk + 6.f) * side));
-                        const f32 reach = std::clamp(2.f * std::abs(far - e) + 1.f, 1.5f, 8.f);
+                        (void)e;
+                        const f32 reach = 1.1f;   // nur bis zum nächsten Block – danach bleibt es blockig
                         o = base + nrm * ((hw + bk + reach) * side);
                         g = groundAt(o) - 0.02f;
                     };
@@ -2220,8 +2220,7 @@ bool VoxelWorld::roadSurfaceAt(f32 x, f32 z, f32& h, f32 yRef) const {
     constexpr f32 bk = 0.45f;
     auto blockTop = [&](glm::vec2 w) { return standY(w.x, w.y, E + 14.f); };
     if (bestD <= bk) { h = E - 0.04f * bestD / bk; return h <= yRef + 0.8f; }
-    const f32 far = blockTop(q + out * (hw + bk + 6.f));
-    const f32 reach = std::clamp(2.f * std::abs(far - E) + 1.f, 1.5f, 8.f);   // wie gezeichnet
+    const f32 reach = 1.1f;   // wie gezeichnet: nur bis zum nächsten Block
     if (bestD > bk + reach) return false;
     const f32 G = blockTop(q + out * (hw + bk + reach));
     const f32 w = std::clamp((bestD - bk) / reach, 0.f, 1.f);

@@ -31,6 +31,7 @@ struct Place {
     u8  cls = PVillage;
     u32 population = 0; // 0 = unbekannt
     u64 id = 0;         // aus der Lage (für Zufall und „schon geplant")
+    std::string name;   // deutsch, sonst Landesname (ab Datenstand 2)
 };
 
 class SettleNet {
@@ -57,6 +58,7 @@ private:
     bool m_indexOk = false, m_indexFailed = false;
     u64  m_failT = 0;
     f32  m_tileDeg = 1.f, m_units = 1e4f;
+    u32  m_ver = 1;
 
     mutable std::mutex m_tilesMutex;
     std::unordered_map<u64, std::shared_ptr<Tile>> m_tiles;

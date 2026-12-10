@@ -1,4 +1,5 @@
 #pragma once
+#include <cmath>
 #include "core/Types.h"
 #include "terrain/TerrainTile.h"
 
@@ -79,6 +80,8 @@ private:
     f32 m_camPitch = 0.35f;  // > 0 = Kamera schaut von oben
     f32 m_camDist  = 7.0f;
     f32 m_camDistTarget = 4.5f;
+    mutable f32 m_camTy = NAN, m_camDistS = -1.f;   // geglättete Kamera (Höhe, Abstand)
+    mutable u64 m_camT = 0;
     bool m_walkMode = false;   // „/“: Gehen statt Laufen
     bool m_swimming = false;   // im tiefen Wasser
     f32  m_swimSink = 0.74f;   // so tief liegt die Figur unter der Oberfläche
