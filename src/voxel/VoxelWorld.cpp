@@ -85,7 +85,7 @@ struct Gen {
             if (lv == kNoWater && wkind == CoastMask::Sea) lv = 0.f;                 // Meer ohne Spiegel in den groben Daten
             if (lv != kNoWater) {
                 const f32 lvM = lv * o.heightScale;
-                if (land >= 0.5f) h = std::max(h, lvM + 1.1f + (land - 0.5f) * 3.f);   // Land: Strand, dann Ufer
+                if (land >= 0.5f) h = std::max(h, lvM + 1.1f + (land - 0.5f) * 6.4f);   // Land: schmaler Strand, dahinter über der Strandhöhe
                 else h = std::min(h, lvM - 0.6f - (0.5f - land) * 6.f);              // Wasser: wird zur Mitte tiefer
             }
         }
@@ -636,18 +636,38 @@ void VoxelWorld::rebuildDrawList() {
                 found = true;
             }
         }
-        if (!found) {   // sonst feinere Kinder, die schon da sind
+        if (!found) {   // sonst feinere Nachfahren, die schon da sind (bis drei Stufen tiefer, lückenlos)
             const i32 L0 = (i32)(k >> 58);
-            if (L0 > 0) {
-                const i32 ccx = (i32)((k >> 29) & 0x1FFFFFFF) - (1 << 27), ccz = (i32)(k & 0x1FFFFFFF) - (1 << 27);
-                for (i32 q = 0; q < 4; ++q) {
-                    const u64 ck = key(L0 - 1, ccx * 2 + (q & 1), ccz * 2 + (q >> 1));
-                    auto cit = m_chunks.find(ck);
-                    if (cit != m_chunks.end() && cit->second.ready && !used[ck]) {
-                        cit->second.lastUsed = m_clock;
-                        used[ck] = true; m_drawList.push_back(ck); tris += cit->second.mesh.tris;
+            const i32 ccx = (i32)((k >> 29) & 0x1FFFFFFF) - (1 << 27), ccz = (i32)(k & 0x1FFFFFFF) - (1 << 27);
+            // deckt (L, x, z) sein Gebiet mit fertigen Stücken ab? Dann diese zeichnen
+            std::function<bool(i32, i32, i32, i32, bool)> cover = [&](i32 L, i32 x, i32 z, i32 depth, bool draw) -> bool {
+                const u64 ck = key(L, x, z);
+                auto cit = m_chunks.find(ck);
+                if (cit != m_chunks.end() && cit->second.ready) {
+                    if (draw && !used[ck]) { cit->second.lastUsed = m_clock; used[ck] = true; m_drawList.push_back(ck); tris += cit->second.mesh.tris; }
+                    return true;
+                }
+                if (L == 0 || depth == 0) return false;
+                for (i32 q = 0; q < 4; ++q) if (!cover(L - 1, x * 2 + (q & 1), z * 2 + (q >> 1), depth - 1, false)) return false;
+                if (draw) for (i32 q = 0; q < 4; ++q) cover(L - 1, x * 2 + (q & 1), z * 2 + (q >> 1), depth - 1, true);
+                return true;
+            };
+            if (L0 > 0 && cover(L0, ccx, ccz, 3, false)) { cover(L0, ccx, ccz, 3, true); found = true; }
+            if (!found) {
+                // nichts Feineres vollständig da: das nächste fertige gröbere Stück trotzdem (kurze Kante statt Loch)
+                i32 L = L0, x = ccx, z = ccz;
+                while (L < kMaxLevel && !found) {
+                    ++L; x = fdiv(x, 2); z = fdiv(z, 2);
+                    const u64 pk = key(L, x, z);
+                    auto pit = m_chunks.find(pk);
+                    if (pit != m_chunks.end() && pit->second.ready) {
+                        pit->second.lastUsed = m_clock;
+                        if (!used[pk]) { used[pk] = true; m_drawList.push_back(pk); tris += pit->second.mesh.tris; }
+                        found = true;
                     }
                 }
+                if (!found && L0 > 0)   // zuletzt: was an Kindern da ist
+                    for (i32 q = 0; q < 4; ++q) cover(L0 - 1, ccx * 2 + (q & 1), ccz * 2 + (q >> 1), 2, true);
             }
         }
     }
@@ -707,7 +727,6 @@ void VoxelWorld::invalidateArea(const glm::vec4& a) {
         const f32 size = (f32)(C << c.L);
         const f32 x0 = (f32)c.cx * size, z0 = (f32)c.cz * size;
         if (x0 + size < a.x || x0 > a.z || z0 + size < a.y || z0 > a.w) continue;
-        if (c.L > 4) continue;   // Straßen nur in den feinen und mittleren Stufen
         ++c.version;
     }
     m_forceDesired = true;
@@ -870,6 +889,38 @@ VoxelWorld::Built VoxelWorld::build(const Job& job) const {
                 if (!same) edges |= (u8)(1 << k);
             }
         }
+        // Bodenflecken weich einblenden: an jeder Ecke der Oberseite zur mittleren Farbe der Böden ringsum
+        // tönen (zwei Blöcke weit, innen stärker gewichtet) – am Rand eines Flecks die Farbe der Umgebung,
+        // nach innen die eigene
+        glm::vec3 blend[4] = { glm::vec3(1.f), glm::vec3(1.f), glm::vec3(1.f), glm::vec3(1.f) };
+        if (top && !water && !skirt && y == col.top && !m_layerCol.empty() && !isLeaf(b) && b < BCount) {
+            auto colorOf = [&](u8 blk, const Col& cc) {
+                const BlockInfo& bb = kBlocks[blk];
+                glm::vec3 m = bb.top < m_layerCol.size() ? m_layerCol[bb.top] : glm::vec3(0.5f);
+                if (bb.flags & FTint) m *= cc.tint;
+                return m;
+            };
+            const glm::vec3 own = glm::max(colorOf(b, col), glm::vec3(0.02f));
+            const i32 cxs[4] = { 0, 1, 1, 0 }, czs[4] = { 0, 0, 1, 1 };   // Ecken wie unten (U = x, V = z)
+            for (i32 k = 0; k < 4; ++k) {
+                glm::vec3 acc(0.f); f32 wsum = 0.f; bool diff = false;
+                for (i32 dz = -2; dz <= 1; ++dz)
+                    for (i32 dx = -2; dx <= 1; ++dx) {
+                        const i32 nx = lx + cxs[k] + dx, nz = lz + czs[k] + dz;
+                        if (nx < -1 || nx > C || nz < -1 || nz > C) continue;
+                        const Col& nc = cols[(size_t)(nz + 1) * CP + (nx + 1)];
+                        const bool inner = dx >= -1 && dx <= 0 && dz >= -1 && dz <= 0;
+                        const f32 w = inner ? 1.f : 0.35f;
+                        glm::vec3 r(1.f);
+                        if (nc.surf != b && std::abs(nc.top - y) <= 1 && nc.wtop <= nc.top + 1) {
+                            r = glm::clamp(colorOf(nc.surf, nc) / own, glm::vec3(0.5f), glm::vec3(1.9f));
+                            diff = true;
+                        }
+                        acc += r * w; wsum += w;
+                    }
+                if (diff && wsum > 0.f) blend[k] = acc / wsum;
+            }
+        }
         // Ecken der Fläche
         const glm::vec3 base((f32)(bx0 + lx), (f32)y, (f32)(bz0 + lz));
         const glm::vec3 off = glm::vec3(std::max(d.x, 0), std::max(d.y, 0), std::max(d.z, 0));
@@ -881,7 +932,7 @@ VoxelWorld::Built VoxelWorld::build(const Job& job) const {
             if (yTopOff != 0.f && (top || cv[k] > 0.5f)) pw.y -= yTopOff * fS;
             BlockVertex v;
             v.x = pw.x; v.y = pw.y; v.z = pw.z;
-            v.tint = packTint(tint, ao[k]);
+            v.tint = packTint(top ? glm::min(tint * blend[k], glm::vec3(1.99f)) : tint, ao[k]);
             v.layer = layer; v.face = (u8)f; v.flags = flags; v.edgeSize = (u8)(edges | sizeBits);
             vv.push_back(v);
             mn = glm::min(mn, pw); mx = glm::max(mx, pw);

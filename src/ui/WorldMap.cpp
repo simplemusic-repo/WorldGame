@@ -482,7 +482,7 @@ bool WorldMap::handleMinimapInput(Window& win, u32 sw, u32 sh, f64 lat, f64 lon,
     minimapRect(sw, sh, x, y, size);
     if (mx < x || mx > x + size || my < y || my > y + size) return false;
     if (win.mouseWheel() != 0.f) {
-        m_miniKmTarget = std::clamp(m_miniKmTarget * std::pow(0.8, (f64)win.mouseWheel()), 0.6, 400.0);
+        m_miniKmTarget = std::clamp(m_miniKmTarget * std::pow(0.8, (f64)win.mouseWheel()), 0.25, 400.0);
         win.consumeWheel();
     }
     // Doppelklick: dorthin reisen (Norden oben, die Figur in der Mitte)

@@ -821,6 +821,15 @@ int main(int /*argc*/, char** /*argv*/) {
                 window.keyDown(SDL_SCANCODE_E) || window.keyDown(SDL_SCANCODE_PAGEUP),
                 window.keyDown(SDL_SCANCODE_Q) || window.keyDown(SDL_SCANCODE_PAGEDOWN),
                 dt);
+            {   // nicht unter die Erde fliegen: mindestens 2 m über dem Gelände (Säulen rund um die Kamera)
+                glm::vec3 c = camera.position();
+                i32 top = INT_MIN;
+                for (int dz = -1; dz <= 1; ++dz)
+                    for (int dx = -1; dx <= 1; ++dx)
+                        top = std::max(top, voxels.groundTop((i32)std::floor(c.x) + dx, (i32)std::floor(c.z) + dz));
+                const f32 minY = (f32)(top + 1) + 2.f;
+                if (c.y < minY) { c.y = minY; camera.setPosition(c); }
+            }
             const bool look = window.mouseButtonDown(SDL_BUTTON_RIGHT) || window.mouseButtonDown(SDL_BUTTON_LEFT);
             SDL_SetRelativeMouseMode(look ? SDL_TRUE : SDL_FALSE);
             i32 dx = 0, dy = 0;

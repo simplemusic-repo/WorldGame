@@ -66,8 +66,8 @@ void main()
         col = mix(tex, gr, g);
         col *= 1.0 - 0.45 * gline;
     }
-    else if (tinted > 0.5)
-        col *= tint;
+    else
+        col *= tint;   // Biomfarbe (Gras) bzw. weicher Übergang der Bodenflecken; sonst 1
 
     if (leaf > 0.5)
     {
@@ -165,7 +165,8 @@ void main()
     {
         vec3 haze = u_fogColor.rgb * vec3(0.90, 0.96, 1.06);
         float hk = u_fogParams.w;   // Einstellung: 0 = ganz weg, sonst Entfernungsfaktor
-        if (hk > 0.0) c = mix(c, haze, smoothstep(60.0 * hk, 1400.0 * hk, dist) * 0.78);
+        // sanft und gleichmäßig (exponentiell, ohne Einsatzkante)
+        if (hk > 0.0) c = mix(c, haze, (1.0 - exp(-dist / (2400.0 * hk))) * 0.72);
     }
     c = mix(c, u_fogColor.rgb, smoothstep(u_fogParams.x, u_fogParams.y, dist));
     // unter Wasser: Sicht nur wenige Meter, je tiefer desto dunkler
@@ -179,6 +180,6 @@ void main()
         c = mix(c * mix(0.35, 1.0, dark), murk, fogA * u_uw.x);
     }
     // Alpha = Schärfe für die Nachbearbeitung: ferne Dinge werden dort weichgezeichnet (nur Silhouetten)
-    float sharp = u_fogParams.w > 0.0 ? 1.0 - smoothstep(110.0 * u_fogParams.w, 650.0 * u_fogParams.w, dist) : 1.0;
+    float sharp = u_fogParams.w > 0.0 ? 1.0 - (1.0 - exp(-max(dist - 120.0 * u_fogParams.w, 0.0) / (1800.0 * u_fogParams.w))) * 0.7 : 1.0;
     gl_FragColor = vec4(clamp(c, 0.0, 1.0), sharp);
 }

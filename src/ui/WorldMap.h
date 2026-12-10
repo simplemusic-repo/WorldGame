@@ -101,8 +101,8 @@ private:
     void paintLive(Live& lv, int n, f64 lat0, f64 lon0, f64 lat1, f64 lon1);
     void drawLive(UiRenderer& ui, const Live& lv, f32 x, f32 y, f32 w, f32 h, f64 vLon0, f64 vLat0, f64 vLon1, f64 vLat1) const;
     f64  m_clockLive = 0.0;
-    f64  m_miniKm = 1.0;                       // angezeigter Ausschnitt (km)
-    f64  m_miniKmTarget = 1.0;                 // Ziel beim weichen Zoomen
+    f64  m_miniKm = 0.5;                       // angezeigter Ausschnitt (km)
+    f64  m_miniKmTarget = 0.5;                 // Ziel beim weichen Zoomen
     f64  m_miniPaintKm = 0.0;                   // Ausschnitt des gemalten Bildes (km)
     f64  m_miniPendingKm = 0.0;
     void minimapRect(u32 sw, u32 sh, f32& x, f32& y, f32& size) const;

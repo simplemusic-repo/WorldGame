@@ -3,14 +3,14 @@
 Küsten-Baker – feine Land-/Wasser-Karte für Küsten und Seen.
 
 Die Weltdaten kennen Wasser nur in Zellen von ~1,9 km; flache Küstenorte liegen dadurch im Meer. Diese Karte
-(Raster 1/360° ≈ 310 m) sagt je Feld: Land, Meer oder See. Gespeichert werden nur 1°-Kacheln, in denen beides
+(Raster 1/720° ≈ 155 m) sagt je Feld: Land, Meer oder See. Gespeichert werden nur 1°-Kacheln, in denen beides
 vorkommt (Küste, Seeufer); überall sonst gilt, was die Weltdaten sagen.
 
 Quellen: OSM-Landflächen (osmdata.openstreetmap.de, © OpenStreetMap-Mitwirkende, ODbL),
 Seen aus Overture Maps base/water (© OpenStreetMap-Mitwirkende, ODbL).
 
 coastmask.bin:
-  "WGCM" u32 version=1 | u32 tileCount | f32 tileDeg (1°) | u32 pxPerDeg (360) | index[tileCount]
+  "WGCM" u32 version=1 | u32 tileCount | f32 tileDeg (1°) | u32 pxPerDeg (720) | index[tileCount]
   (i32 tx, i32 ty, u64 off, u32 size)
   Kachel (zstd): pxPerDeg² Felder, Zeile für Zeile von Norden nach Süden, je Feld 2 Bit
   (0 Land, 1 Meer, 2 See), 4 Felder je Byte (das erste in den unteren Bits).
@@ -20,7 +20,7 @@ coastmask.bin:
 """
 import argparse, glob, json, os, struct, subprocess, urllib.request
 
-PPD = 360
+PPD = 720
 
 
 def latest_release():
@@ -46,7 +46,7 @@ def bake_band(a):
                     "-ts", str(W), str(H), "-co", "COMPRESS=DEFLATE", "-co", "BIGTIFF=YES",
                     land, ras], check=True)
     # Seen (Overture base/water: lake, reservoir; ab ~0,3 km²) als 2 einbrennen
-    lakes = os.path.join(a.out, f"lakes_{x0}.gpkg")
+    lakes = os.path.join(a.out, f"lakes_{x0}.geojson")
     try:
         import duckdb
         con = duckdb.connect()
@@ -54,18 +54,25 @@ def bake_band(a):
             con.execute(f"INSTALL {ext}; LOAD {ext};")
         con.execute("SET s3_region='us-west-2';")
         rel = latest_release()
-        con.execute(f"""
-            COPY (SELECT geometry FROM read_parquet('s3://overturemaps-us-west-2/release/{rel}/theme=base/type=water/*', hive_partitioning=1)
-                  WHERE subtype IN ('lake', 'reservoir') AND ST_GeometryType(geometry) IN ('POLYGON', 'MULTIPOLYGON')
-                    AND bbox.xmax >= {x0} AND bbox.xmin < {x1}
-                    AND (bbox.xmax - bbox.xmin) * (bbox.ymax - bbox.ymin) > 0.00003)
-            TO '{lakes}' WITH (FORMAT GDAL, DRIVER 'GPKG')""")
-        from osgeo import ogr
-        src = ogr.Open(lakes)
-        lname = src.GetLayer(0).GetName()
-        print("Seen:", src.GetLayer(0).GetFeatureCount())
-        src = None
-        subprocess.run(["gdal_rasterize", "-q", "-burn", "2", "-l", lname, lakes, ras], check=True)
+        cur = con.execute(f"""
+            SELECT ST_AsGeoJSON(geometry) FROM read_parquet('s3://overturemaps-us-west-2/release/{rel}/theme=base/type=water/*', hive_partitioning=1)
+            WHERE subtype IN ('lake', 'reservoir') AND ST_GeometryType(geometry) IN ('POLYGON', 'MULTIPOLYGON')
+              AND bbox.xmax >= {x0} AND bbox.xmin < {x1}
+              AND (bbox.xmax - bbox.xmin) * (bbox.ymax - bbox.ymin) > 0.00003""")
+        n = 0
+        with open(lakes, "w") as f:   # GeoJSON von Hand (Länge/Breite, wie GDAL es erwartet)
+            f.write('{"type":"FeatureCollection","features":[')
+            while True:
+                rows = cur.fetchmany(2000)
+                if not rows:
+                    break
+                for (g,) in rows:
+                    f.write((',' if n else '') + '{"type":"Feature","properties":{},"geometry":' + g + '}')
+                    n += 1
+            f.write(']}')
+        print("Seen:", n)
+        if n:
+            subprocess.run(["gdal_rasterize", "-q", "-burn", "2", lakes, ras], check=True)
     except Exception as e:
         print("Seen übersprungen:", e)
     from osgeo import gdal

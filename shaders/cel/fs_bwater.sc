@@ -33,6 +33,8 @@ void main()
     c += lc.rgb * sp * 0.6;
     float dist = length(p - u_camPos.xyz);
     c = wg_aerial(c, dist, u_fogColor.rgb);
+    if (u_fogParams.w > 0.0)   // derselbe sanfte Dunst wie an Land
+        c = mix(c, u_fogColor.rgb * vec3(0.90, 0.96, 1.06), (1.0 - exp(-dist / (2400.0 * u_fogParams.w))) * 0.72);
     c = mix(c, u_fogColor.rgb, smoothstep(u_fogParams.x, u_fogParams.y, dist));
     gl_FragColor = vec4(clamp(c, 0.0, 1.0), mix(0.72, 0.92, fres));
 }
