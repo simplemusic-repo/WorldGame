@@ -8,12 +8,17 @@ on:
       bands:
         description: "leer = ganze Welt; Test: z. B. 10 (nur das Band 10°–20° O)"
         default: ""
+      from_run:
+        description: "nur neu zusammenführen: Bänder aus diesem früheren Lauf (Run-ID) übernehmen"
+        default: ""
 
 permissions:
   contents: write
+  actions: read
 
 jobs:
   plan:
+    if: inputs.from_run == ''
     runs-on: ubuntu-latest
     outputs:
       bands: ${{ steps.b.outputs.bands }}
@@ -24,6 +29,7 @@ jobs:
           else echo "bands=$(python3 -c 'print(list(range(-180,180,10)))')" >> $GITHUB_OUTPUT; fi
   band:
     needs: plan
+    if: inputs.from_run == ''
     runs-on: ubuntu-latest
     timeout-minutes: 340
     strategy:
@@ -58,6 +64,8 @@ jobs:
         with:
           path: out
           merge-multiple: true
+          run-id: ${{ inputs.from_run != '' && inputs.from_run || github.run_id }}
+          github-token: ${{ github.token }}
       - name: Zusammenführen
         run: python tools/city_baker/bake_cities.py --out out --merge
       - name: Hochladen
