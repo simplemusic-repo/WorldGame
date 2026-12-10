@@ -161,6 +161,11 @@ void main()
         vec4 cl = wg_cloudVolume(u_camPos.xyz, (p - u_camPos.xyz) / max(dist, 0.01), dist, L, u_lightColor.rgb, u_lightColor.a);
         c = c * (1.0 - cl.a) + cl.rgb;
     }
+    // Dunst nach der Sichtweite: schon ab gut 10 % der Sicht beginnend, ferne Hänge blass und bläulich
+    {
+        vec3 haze = u_fogColor.rgb * vec3(0.90, 0.96, 1.06);
+        c = mix(c, haze, smoothstep(60.0, 1400.0, dist) * 0.78);
+    }
     c = mix(c, u_fogColor.rgb, smoothstep(u_fogParams.x, u_fogParams.y, dist));
     // unter Wasser: Sicht nur wenige Meter, je tiefer desto dunkler
     if (u_uw.x > 0.001)
@@ -173,6 +178,6 @@ void main()
         c = mix(c * mix(0.35, 1.0, dark), murk, fogA * u_uw.x);
     }
     // Alpha = Schärfe für die Nachbearbeitung: ferne Dinge werden dort weichgezeichnet (nur Silhouetten)
-    float sharp = 1.0 - smoothstep(u_fogParams.y * 0.18, u_fogParams.y * 0.75, dist);
+    float sharp = 1.0 - smoothstep(140.0, 900.0, dist);
     gl_FragColor = vec4(clamp(c, 0.0, 1.0), sharp);
 }

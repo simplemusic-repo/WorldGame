@@ -1564,6 +1564,16 @@ VoxelWorld::Built VoxelWorld::build(const Job& job) const {
                             quad({ ea.x, eha, ea.y }, { eb.x, ehb, eb.y }, { fb.x, mB - 0.02f, fb.y }, { fa.x, mA - 0.02f, fa.y },
                                  wide ? kBlocks[BGrass].top : topLayer, true);
                             tintNow = glm::vec3(1.f);
+                            // Bahnsteig zwischen zwei Gleisen (Bahnhof): Kante aus Stein, oben Pflaster – je Gleis die eigene Hälfte
+                            const f32 room = gap - hw;   // Platz zwischen den Schotterbetten
+                            if (room >= 3.0f && room <= 12.f) {
+                                const f32 e0 = hw + 0.7f;               // Bahnsteigkante (0,7 m neben dem Bett)
+                                const f32 ph = 0.76f;                    // Höhe über Schienenoberkante (wie in echt)
+                                const glm::vec2 sa = pa + nrm * (e0 * side), sb = pb + nrm * (e0 * side);
+                                const f32 ya = mA + ph, yb = mB + ph;
+                                quad({ sa.x, ya, sa.y }, { sb.x, yb, sb.y }, { fb.x, yb, fb.y }, { fa.x, ya, fa.y }, TFlagstone, true);
+                                quad({ sa.x, eha - 0.05f, sa.y }, { sb.x, ehb - 0.05f, sb.y }, { sb.x, yb, sb.y }, { sa.x, ya, sa.y }, TStonebrickGrey, false);
+                            }
                             continue;
                         }
                     }
@@ -1900,7 +1910,13 @@ bool VoxelWorld::roadSurfaceAt(f32 x, f32 z, f32& h, f32 yRef) const {
             if (dd < dl) { dr = dl; hr = hl; dl = dd; hl = hh; dirL = q - p; }
             else if (dd < dr && glm::dot(q - p, dirL) < 0.f) { dr = dd; hr = hh; }
         }
-        if (dl > 0.f && dr < 1e8f && dl + dr < 25.f && std::abs(hl - hr) < 0.6f) { h = std::max(hl, hr) - 0.01f; return true; }
+        if (dl > 0.f && dr < 1e8f && dl + dr < 25.f && std::abs(hl - hr) < 0.6f) {
+            h = std::max(hl, hr) - 0.01f;
+            const f32 room = dl + dr;   // Bahnsteig dazwischen (wie gezeichnet)
+            if (room >= 3.0f && room <= 12.f && dl > 0.7f && dr > 0.7f) h = (hl + hr) * 0.5f + 0.75f;
+            if (h > yRef + 0.8f) h = std::max(hl, hr) - 0.01f;
+            return true;
+        }
     }
     f32 best = 1e9f;
     bool found = false;
