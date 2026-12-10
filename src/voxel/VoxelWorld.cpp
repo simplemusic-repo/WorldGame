@@ -59,6 +59,7 @@ struct Col {
     u8  deckB = 0, rail = 0;   // Material der Platte; Gleis obenauf
     u8  slab = 0;           // Halbblock auf der Fahrbahn (sanfte Steigung)
     u8  ramp = 0;           // Rampe auf der Fahrbahn: führt eine Blockstufe hinauf
+    i32 tunLo = 0, tunHi = -1;   // Tunnel: diese Höhen sind hohl (Straße/Gleis durch den Berg)
     u8  paved = 0;          // 1 Straße, 2 Gleis (Fahrbahn/Schotterbett, nicht Brücke)
     glm::vec2 pdir{ 0.f };  // Richtung der Straße/des Gleises hier
     bool pillar = false;    // Brückenpfeiler bis zum Grund
@@ -1010,7 +1011,11 @@ VoxelWorld::Built VoxelWorld::build(const Job& job) const {
                         u8 mat = rail ? BGravelDirt : (cls == RTertiary ? BAsphaltCracked : BAsphalt);
                         if (L == 0 && !rail && bd > hw - 0.6f) mat = BGravelPath;   // Rand: Bankett, darüber liegt der Belag
                         (void)nsDir; (void)dashOn;   // Markierungen: als Linien entlang der Straße (unten)
-                        if (water || roadTop - c.top > 4) {
+                        if (!water && c.top - roadTop > 8) {
+                            // Berg: Tunnel statt Einschnitt – das Gelände bleibt, innen 6 m hohl
+                            c.tunLo = roadTop + 1; c.tunHi = roadTop + 6;
+                            c.surf = c.surf; 
+                        } else if (water || roadTop - c.top > 4) {
                             // Brücke: Platte auf Fahrbahnhöhe, Pfeiler alle 16 m in der Mitte
                             c.deck = std::max(roadTop, c.wtop);
                             c.deckB = mat;
@@ -1037,6 +1042,7 @@ VoxelWorld::Built VoxelWorld::build(const Job& job) const {
                         const f32 e = (bd - inner) / fS0 * (L == 0 ? 0.5f : 1.f);   // Böschung flach (1:2)
                         const i32 dt = c.top - roadTop;
                         const i32 topBefore = c.top;
+                        if (dt > 8) { if (e < 3.f) { c.noTree = true; c.canopyH = 0; } continue; }   // Tunnel: Berg bleibt stehen
                         if (dt > 0 && e < (f32)dt + 1.f) c.top = std::min(c.top, roadTop + (i32)std::floor(e));
                         else if (dt < 0 && e < (f32)(-dt) + 1.f) {
                             const i32 nt = std::max(c.top, roadTop - (i32)std::floor(e));
@@ -1115,7 +1121,8 @@ VoxelWorld::Built VoxelWorld::build(const Job& job) const {
             const Col& c = cols[(size_t)(lz + 1) * CP + (lx + 1)];
             for (i32 y = ymin; y <= ymax; ++y) {
                 u8 b = BAir;
-                if (y <= c.top) b = y == c.top ? c.surf : (y > c.top - c.subN ? c.sub : c.rock);
+                if (y >= c.tunLo && y <= c.tunHi) b = BAir;                                       // Tunnel
+                else if (y <= c.top) b = y == c.top ? c.surf : (y > c.top - c.subN ? c.sub : c.rock);
                 else if (c.deck != INT_MIN && y == c.deck) b = c.deckB;                         // Brückenplatte
                 else if (c.deck != INT_MIN && y > c.deck) b = (c.rail && y == c.deck + 1) ? c.rail : BAir;
                 else if (c.pillar && c.deck != INT_MIN && y < c.deck) b = BStoneBrick;           // Pfeiler
@@ -1519,6 +1526,11 @@ VoxelWorld::Built VoxelWorld::build(const Job& job) const {
                 // Böschung links/rechts: schmales Bankett (Belag der Seite), dann schräg zum Gelände
                 // (Gras in der Farbe der Gegend) – so verschwimmt der Rand; auf Brücken eine kurze Kante
                 const bool bridge = deckAt(m);
+                const bool tunnel = [&] {
+                    const i32 lx = std::clamp((i32)std::floor(m.x) - bx0, -1, C), lz = std::clamp((i32)std::floor(m.y) - bz0, -1, C);
+                    const Col& c = cols[(size_t)(lz + 1) * CP + (lx + 1)];
+                    return c.tunHi >= c.tunLo;
+                }();
                 // liegt die Stelle auf einer anderen (querenden) Fahrbahn? Dann dort keine Böschung/kein Bankett
                 auto onOther = [&](glm::vec2 q) {   // liegt q auf einer anderen (querenden) Fahrbahn?
                     const Cell* c = cellAt(q);
@@ -1532,6 +1544,7 @@ VoxelWorld::Built VoxelWorld::build(const Job& job) const {
                     return c && c->rail;
                 };
                 for (const f32 side : { -1.f, 1.f }) {
+                    if (tunnel) break;   // im Berg: keine Böschung
                     if (!bridge && onOther(m + nrm * ((hw + 0.3f) * side))) continue;
                     if (!bridge && isRail(r.type)) {
                         // Gleisfeld: liegt in bis zu 25 m ein Nachbargleis, eben bis zur Mitte dazwischen (keine Rinne,
