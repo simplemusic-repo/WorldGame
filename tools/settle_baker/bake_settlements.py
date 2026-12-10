@@ -29,6 +29,14 @@ def latest_release():
     return "2026-11-18.0"
 
 
+def search_key(name):
+    """Suchschlüssel: klein, Umlaute als ae/oe/ue, ß als ss, Akzente weg (é → e)."""
+    import unicodedata
+    t = name.lower().replace("ä", "ae").replace("ö", "oe").replace("ü", "ue").replace("ß", "ss")
+    t = unicodedata.normalize("NFKD", t)
+    return "".join(c for c in t if not unicodedata.combining(c))
+
+
 def varint(v):
     out = bytearray()
     while True:
@@ -83,6 +91,21 @@ def main():
                 nb = nb[:-1]
         tiles[(int(x // 1), int(y // 1))].append((int(round(x * Q)), int(round(y * Q)), c, int((pop or 0) // 10), nb))
     print("Klassen:", dict(stats))
+    # Suchliste: Städte, Großstädte und größere Dörfer der ganzen Welt (Name → Lage)
+    search = []
+    for x, y, cls, pop, name in rows:
+        if not name or x is None or y is None:
+            continue
+        c = CLASSES.get(cls or "", 1)
+        if c >= 2 or (pop or 0) >= 1000:
+            search.append((search_key(name), name.replace("\t", " ").replace("\n", " "), y, x, c, pop or 0))
+    search.sort()
+    import zstandard as _z
+    txt = "".join(f"{k}\t{n}\t{la:.4f}\t{lo:.4f}\t{c}\t{p}\n" for k, n, la, lo, c, p in search).encode("utf-8")
+    os.makedirs(a.out, exist_ok=True)
+    with open(os.path.join(a.out, "places_search.zst"), "wb") as f:
+        f.write(_z.ZstdCompressor(level=19).compress(txt))
+    print(f"Suchliste: {len(search)} Orte, {os.path.getsize(os.path.join(a.out, 'places_search.zst')) / 1e6:.1f} MB")
     cctx = zstandard.ZstdCompressor(level=19)
     blobs = []
     for (tx, ty), pts in sorted(tiles.items()):

@@ -29,4 +29,4 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           gh release view settlement-data >/dev/null 2>&1 || gh release create settlement-data --title "Siedlungsdaten" --notes "Orte aus Overture Maps (© OpenStreetMap-Mitwirkende, ODbL)"
-          gh release upload settlement-data out/settlements.bin out/settlements_info.json --clobber
+          gh release upload settlement-data out/settlements.bin out/settlements_info.json out/places_search.zst --clobber
