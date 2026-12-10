@@ -61,6 +61,8 @@ public:
 
     // mapAngle: Blickrichtung der Figur, 0 = Norden, im Uhrzeigersinn (rad)
     void drawMinimap(UiRenderer& ui, u32 sw, u32 sh, f64 lat, f64 lon, f32 mapAngle);
+    // Höhlenkarte: unter der Erde zeigt die Minikarte nur die schon gesehenen Gänge
+    void setCaveMap(bool on, const std::vector<glm::ivec2>* seen, f32 px, f32 pz) { m_caveOn = on; m_caveSeen = seen; m_cavePx = px; m_cavePz = pz; }
 
     [[nodiscard]] bool isOpen() const { return m_open; }
     void setOpen(bool open, f64 lat, f64 lon);
@@ -167,6 +169,9 @@ private:
     void searchLayout(u32 sw, u32 sh, f32& bx, f32& by, f32& bw, f32& bh, f32& rowH) const;
     bool searchInput(Window& win, u32 sw, u32 sh, f64& outLat, f64& outLon);
     void drawSearch(UiRenderer& ui, u32 sw, u32 sh);
+    bool m_caveOn = false; f32 m_caveFade = 0.f;
+    const std::vector<glm::ivec2>* m_caveSeen = nullptr;
+    f32 m_cavePx = 0.f, m_cavePz = 0.f;
 };
 
 } // namespace wg

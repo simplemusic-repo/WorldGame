@@ -857,6 +857,7 @@ void BlockFigure::update(f32 dt, f32 fwd, f32 side, f32 runSpeed, bool airborne,
     m_swim += ((swimming ? 1.f : 0.f) - m_swim) * (1.f - std::exp(-dt * 5.f));
     m_swingT += dt;
     m_roll += ((m_rollOn ? 1.f : 0.f) - m_roll) * (1.f - std::exp(-dt * 8.f));
+    m_torch += ((m_torchOn ? 1.f : 0.f) - m_torch) * (1.f - std::exp(-dt * 6.f));
 }
 
 glm::mat4 BlockFigure::partMatrix(int p) const {
@@ -892,6 +893,12 @@ glm::mat4 BlockFigure::partMatrix(int p) const {
         az = az * (1.f - m_swim) - sg * (0.35f + 0.45f * std::sin(swimT)) * m_swim;
         // Abbauen / Setzen: rechter Arm schlägt nach vorn
         if (p == ArmR && m_swingT < 0.32f) ax += -1.9f * std::sin(3.14159f * m_swingT / 0.32f);
+        // Fackel: der linke Arm hält sie vorn, leicht angehoben (beim Laufen nur ein wenig Wippen)
+        if (p == ArmL && m_torch > 0.001f) {
+            const f32 k = m_torch * (1.f - m_swim);
+            ax = ax * (1.f - k) + (-0.95f + 0.06f * s * amp) * k;
+            az = az * (1.f - k) + 0.10f * k;
+        }
         // Kiste öffnen: Hände vorn zusammen, sie kreisen gegeneinander (wie einen Schneeball rollen)
         if (m_roll > 0.001f) {
             const f32 w = m_time * 7.5f + sg * 1.5708f;
@@ -925,6 +932,11 @@ void BlockFigure::submit(bgfx::ViewId view, bgfx::ProgramHandle prog, const glm:
         bgfx::setState(state);
         bgfx::submit(view, prog);
     }
+}
+
+glm::vec3 BlockFigure::handPoint(const glm::mat4& world) const {
+    const glm::vec4 h = world * glm::scale(glm::mat4(1.f), m_scale) * partMatrix(ArmL) * glm::vec4(0.f, -9.5f * kU, 0.f, 1.f);
+    return glm::vec3(h);
 }
 
 void BlockFigure::draw(bgfx::ViewId view, bgfx::ProgramHandle prog, const glm::mat4& world) const {

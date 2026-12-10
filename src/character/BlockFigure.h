@@ -44,7 +44,10 @@ public:
     // fwd/side: Geschwindigkeit (m/s) relativ zur Körperrichtung
     void update(f32 dt, f32 fwd, f32 side, f32 runSpeed, bool airborne, bool swimming);
     void swing() { m_swingT = 0.f; }
-    void setRolling(bool on) { m_rollOn = on; }   // Kiste öffnen: mit beiden Händen vorn kreisen (wie einen Schneeball rollen)
+    void setRolling(bool on) { m_rollOn = on; }
+    void setTorch(bool on) { m_torchOn = on; }   // Fackel in der linken Hand (Arm angewinkelt vorn)
+    [[nodiscard]] f32 torchAmount() const { return m_torch; }
+    [[nodiscard]] glm::vec3 handPoint(const glm::mat4& world) const;   // Welt: linke Hand (Faust)   // Kiste öffnen: mit beiden Händen vorn kreisen (wie einen Schneeball rollen)
     void resetPose() { m_phase = m_amp = m_run = m_air = m_swim = 0.f; m_swingT = 10.f; }   // stehend, ohne Nachschwingen   // Arm schwingen (Abbauen / Setzen)
 
     void draw(bgfx::ViewId view, bgfx::ProgramHandle prog, const glm::mat4& world) const;
@@ -72,6 +75,7 @@ private:
     f32 m_air = 0.f, m_swim = 0.f;
     f32 m_swingT = 10.f;
     f32 m_roll = 0.f; bool m_rollOn = false;
+    f32 m_torch = 0.f; bool m_torchOn = false;
 };
 
 } // namespace wg

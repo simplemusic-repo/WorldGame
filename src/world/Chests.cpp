@@ -757,6 +757,8 @@ int Chests::lights(const glm::vec3& cam, glm::vec4* out, glm::vec4* col) const {
         const f32 w = 1.35f * (1.f + 0.15f * std::sin(m_time * 0.9f + c.seed));
         all.push_back({ glm::distance(p, cam), glm::vec4(p, w), kCrystalCol[c.color] });
     }
+    if (m_handOn) all.push_back({ 0.f, glm::vec4(m_handPos + glm::vec3(0.f, 0.08f, 0.f), flick(3.7f, 1.25f)), fire });          // Fackel in der Hand: immer dabei
+    if (m_wispOn) all.push_back({ 0.1f, glm::vec4(m_wispPos, 1.05f * (1.f + 0.2f * std::sin(m_time * 5.f))), glm::vec3(0.70f, 1.f, 0.42f) });   // Glühwürmchen
     std::sort(all.begin(), all.end(), [](const L& a, const L& b) { return a.d < b.d; });
     int n = 0;
     for (const L& l : all) { if (n >= kMaxLights || l.d > 60.f) break; out[n] = l.v; col[n] = glm::vec4(l.c, 0.f); ++n; }
@@ -805,6 +807,11 @@ void Chests::drawAll(bgfx::ViewId view, bgfx::ProgramHandle prog, const glm::vec
         } else {
             submitMesh(view, prog, m_torchStand.vb, m_torchStand.quads, modelOf(t.pos, t.seed), st);
         }
+    }
+    if (m_handOn && m_handMesh) {   // Fackel in der Hand: die Stehfackel, klein
+        constexpr f32 k = 0.40f;
+        const glm::mat4 m = glm::scale(modelOf(m_handPos - glm::vec3(0.f, 1.34f * k, 0.f), m_handYaw), glm::vec3(k));
+        submitMesh(view, prog, m_torchStand.vb, m_torchStand.quads, m, st);
     }
     for (const CrystalProp& c : m_crystals) {
         const glm::vec3 d = c.pos - cam;
@@ -864,7 +871,9 @@ void Chests::updateParticles(f32 dt, const glm::vec3& cam) {
     for (Particle& p : m_parts) {
         p.age += dt;
         p.p += p.v * dt;
+        if (m_draftOn && (p.kind == 0 || p.kind == 1)) p.v += m_draft * (0.9f * dt);   // Luftzug: Flammen neigen sich zum Ausgang
         if (p.kind == 1) { p.v.x += (0.25f - p.v.x) * dt * 0.4f; p.v *= 1.f - 0.12f * dt; }   // Rauch treibt leicht mit dem Wind
+        else if (p.kind == 4) { p.v *= 1.f - 0.8f * dt; }   // Glimmer: schweben
         else if (p.kind == 0) {   // Flammen züngeln (große des Lagerfeuers ruhiger)
             const f32 j = p.size > 0.22f ? 0.5f : 1.6f;
             p.v.x += (rnd(m_prng) - 0.5f) * dt * j; p.v.z += (rnd(m_prng) - 0.5f) * dt * j;
@@ -891,6 +900,33 @@ void Chests::updateParticles(f32 dt, const glm::vec3& cam) {
             Particle p; p.kind = 2; p.p = base + jitter(0.04f);
             p.v = glm::vec3((rnd(m_prng) - 0.5f) * 0.5f, 1.2f + rnd(m_prng), (rnd(m_prng) - 0.5f) * 0.5f);
             p.life = 0.5f + rnd(m_prng) * 0.5f; p.size = 0.025f; return p;
+        });
+    }
+    if (m_handOn && m_handMesh) {   // Fackel in der Hand
+        emit(m_handAcc, 30.f, [&] {
+            Particle p; p.kind = 0; p.p = m_handPos + jitter(0.035f);
+            p.v = glm::vec3((rnd(m_prng) - 0.5f) * 0.12f, 0.5f + rnd(m_prng) * 0.4f, (rnd(m_prng) - 0.5f) * 0.12f);
+            p.life = 0.28f + rnd(m_prng) * 0.22f; p.size = 0.08f + rnd(m_prng) * 0.04f; return p;
+        });
+        emit(m_handAcc2, 0.8f, [&] {
+            Particle p; p.kind = 2; p.p = m_handPos + jitter(0.03f);
+            p.v = glm::vec3((rnd(m_prng) - 0.5f) * 0.4f, 1.0f + rnd(m_prng), (rnd(m_prng) - 0.5f) * 0.4f);
+            p.life = 0.5f + rnd(m_prng) * 0.4f; p.size = 0.02f; return p;
+        });
+    }
+    if (m_wispOn) {   // Glühwürmchen: leuchtender Schweif
+        emit(m_wispAcc, 34.f, [&] {
+            Particle p; p.kind = 4; p.p = m_wispPos + jitter(0.06f) + glm::vec3(0.f, (rnd(m_prng) - 0.5f) * 0.1f, 0.f);
+            p.v = glm::vec3((rnd(m_prng) - 0.5f) * 0.2f, (rnd(m_prng) - 0.5f) * 0.2f, (rnd(m_prng) - 0.5f) * 0.2f);
+            p.life = 0.5f + rnd(m_prng) * 0.4f; p.size = rnd(m_prng) < 0.2f ? 0.11f : 0.05f; p.col = glm::vec3(0.72f, 1.f, 0.40f); return p;
+        });
+    }
+    if (m_draftOn) {   // Luftzug: feine Stäubchen treiben zum Ausgang
+        emit(m_draftAcc, 9.f, [&] {
+            Particle p; p.kind = 4;
+            p.p = m_draftAt + glm::vec3((rnd(m_prng) - 0.5f) * 7.f, 0.3f + rnd(m_prng) * 1.8f, (rnd(m_prng) - 0.5f) * 7.f);
+            p.v = m_draft * (0.7f + rnd(m_prng) * 0.6f) + glm::vec3(0.f, (rnd(m_prng) - 0.5f) * 0.1f, 0.f);
+            p.life = 2.5f + rnd(m_prng) * 2.f; p.size = 0.022f + rnd(m_prng) * 0.015f; p.col = glm::vec3(0.85f, 0.82f, 0.70f) * 0.55f; p.seed = 1.f; return p;
         });
     }
     for (Glow& g : m_glows) {   // Lava: Funken und kleine Flämmchen steigen auf
@@ -950,6 +986,9 @@ void Chests::drawParticles(bgfx::ViewId view, const glm::vec3& cam, const glm::v
                 const f32 a = std::pow(1.f - t, 1.3f) * std::min(1.f, p.age * 18.f) * (p.size > 0.22f ? 0.22f : 0.38f);   // viele überlagern sich: einzeln schwach
                 c = glm::vec4(col * a, a);
                 sz *= 1.f - 0.55f * t;
+            } else if (p.kind == 4) {   // Glimmer: Glühwürmchen, Stäubchen im Luftzug
+                const f32 a = std::sin(3.14159f * t) * (p.seed > 0.5f ? 0.8f : 1.f);
+                c = glm::vec4(p.col * a, a);
             } else if (p.kind == 2) {   // Funke
                 const f32 a = 1.f - t;
                 c = glm::vec4(glm::vec3(1.f, 0.72f, 0.30f) * a, a);

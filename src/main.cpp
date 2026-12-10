@@ -15,6 +15,7 @@
 #include "world/Animals.h"
 #include "world/Chests.h"
 #include "world/Monsters.h"
+#include "world/CaveGuide.h"
 #include "world/RiverNet.h"
 #include "game/Gear.h"
 #include "player/PlayerController.h"
@@ -321,6 +322,8 @@ int main(int /*argc*/, char** /*argv*/) {
     wg::Monsters monsters; // Goblins in Höhlen, Wächter an den Stollen
     struct Toast { std::string text; glm::vec3 col; f32 t; };
     std::vector<Toast> toasts;   // Meldungen oben (gefundene Beute)
+    wg::CaveGuide caveGuide;     // unter der Erde: Weg hinaus, Höhlenkarte, Glühwürmchen
+    bool handTorch = false;
     // Kisten: Rechtsklick öffnet (3 s, Zahnrad und Balken am Zeiger), danach das Beutefenster
     int chestHover = -1, chestOpening = -1, lootChest = -1;
     f32 chestOpenT = 0.f, rmbT = 0.f, rmbX = 0.f, rmbY = 0.f, lootEmptyT = 0.f;
@@ -882,7 +885,7 @@ int main(int /*argc*/, char** /*argv*/) {
             gfx.firstPerson = gfx.firstPerson ? 0 : 1;
             gfx.save();
         }
-        player.firstPerson = gfx.firstPerson != 0;
+        player.firstPerson = gfx.firstPerson != 0 || std::getenv("WG_EGO") != nullptr;   // Test: WG_EGO Ich-Sicht
         if (window.keyPressed(SDL_SCANCODE_F4)) {
             showStats = !showStats;
             bgfx::setDebug(BGFX_DEBUG_TEXT | (showStats ? BGFX_DEBUG_STATS : 0));
@@ -896,6 +899,12 @@ int main(int /*argc*/, char** /*argv*/) {
                 bagOpen = !bagOpen;
                 if (!bagOpen && !charWin.open) inv.returnHeld();
                 SDL_SetRelativeMouseMode(SDL_FALSE);
+            }
+            if (window.keyPressed(SDL_SCANCODE_G) && !flying) {   // Glühwürmchen rufen / wegschicken
+                const bool was = caveGuide.wispOn();
+                if (!caveGuide.toggleWisp(player.position() + glm::vec3(0.f, 1.6f, 0.f)))
+                    toasts.push_back({ caveGuide.underground() ? "Das Glühwürmchen findet hier keinen Weg hinaus" : "Glühwürmchen kommen nur unter der Erde", glm::vec3(0.75f, 0.9f, 0.6f), 0.f });
+                else if (!was) toasts.push_back({ "Ein Glühwürmchen zeigt dir den Weg hinaus", glm::vec3(0.72f, 1.f, 0.45f), 0.f });
             }
             if (window.keyPressed(SDL_SCANCODE_C) && !flying) {   // Charakterfenster öffnen/schließen (unabhängig von den Taschen)
                 charWin.open = !charWin.open;
@@ -1143,6 +1152,9 @@ int main(int /*argc*/, char** /*argv*/) {
                             if (inside) {
                                 const i32 fy = voxels.caveFloor(x, z, sf.top);
                                 if (fy == INT_MIN || !voxels.caveAir(x, fy + 2, z, sf.top)) continue;
+                                if (std::getenv("WG_WISP")) {   // Test: nur eine Stelle, von der ein Weg hinaus führt (nicht zu kurz)
+                                    if (sf.top - fy < 6 || !caveGuide.findExit({ (f32)x + 0.5f, (f32)fy, (f32)z + 0.5f }, voxels) || caveGuide.path().size() < 25) continue;
+                                }
                                 player.place({ (f32)x + 0.5f, (f32)fy, (f32)z + 0.5f }, ang);
                                 found = true;
                             } else if (voxels.caveAir(x, sf.top, z, sf.top) && voxels.caveAir(x, sf.top - 2, z, sf.top)) {
@@ -1175,6 +1187,27 @@ int main(int /*argc*/, char** /*argv*/) {
                     const char* av = std::getenv("WG_ANIMALS");
                     const int only = !std::strcmp(av, "sheep") ? 0 : !std::strcmp(av, "horse") ? 1 : !std::strcmp(av, "cat") ? 2 : !std::strcmp(av, "dog") ? 3 : -1;
                     animals.spawnTest(player.position(), player.heading(), voxels, only);
+                }
+            }
+            {   // unter der Erde? (nicht in Schluchten) – Fackel in die Hand, Weg hinaus suchen
+                const glm::vec3 pp = player.position();
+                const i32 ix = (i32)std::floor(pp.x), iz = (i32)std::floor(pp.z);
+                bool under = false;
+                if (worldReady && !fe) {
+                    const i32 gt = voxels.groundTop(ix, iz);
+                    under = (f32)gt - pp.y > 3.5f && wg::VoxelWorld::ravineAt(ix, iz) < 1.f;
+                }
+                caveGuide.update((f32)dt, pp, under, voxels);
+                handTorch = !fe && !player.swimming() && (under || dayNight.ambient < 0.40f);   // in Höhlen und nachts
+                figure.setTorch(handTorch);
+                chests.setDraft(caveGuide.hasExit(), caveGuide.draft(), pp);
+                chests.setWisp(caveGuide.wispOn(), caveGuide.wispPos());
+                worldMap.setCaveMap(under, &caveGuide.seen(), pp.x, pp.z);
+                if (std::getenv("WG_WISP") && caveGuide.hasExit() && !caveGuide.wispOn()) {   // Test: Glühwürmchen gleich rufen
+                    caveGuide.toggleWisp(pp + glm::vec3(0.f, 1.6f, 0.f));
+                    const glm::ivec3 t6 = caveGuide.path()[std::min<size_t>(8, caveGuide.path().size() - 1)];
+                    player.place(pp, std::atan2((f32)t6.x + 0.5f - pp.x, (f32)t6.z + 0.5f - pp.z));
+                    std::printf("Glühwürmchen: Weg %zu Schritte\n", caveGuide.path().size()); std::fflush(stdout);
                 }
             }
             figure.update(dt, control ? player.fwdSpeed() : 0.f, control ? player.sideSpeed() : 0.f,
@@ -1365,6 +1398,7 @@ int main(int /*argc*/, char** /*argv*/) {
         // Matrix der Figur erst jetzt (nach Bewegung und Kamera) – sonst hinkt sie ein Bild hinterher und zittert
         // (in der Charakterauswahl mit ◀ ▶ drehbar)
         glm::mat4 figMat = player.worldMatrix();
+        chests.setHandTorch(handTorch && figure.torchAmount() > 0.5f, figure.handPoint(figMat) + glm::vec3(0.f, 0.30f, 0.f), player.heading(), !player.firstPerson);   // Ich-Sicht: nur das Licht
         if (fe) figMat = glm::rotate(glm::translate(glm::mat4(1.f), player.visualPos()), player.heading() + front.turn, glm::vec3(0, 1, 0));
         const f32 shadowAmount = shadowsOk && worldReady && !flying ? dayNight.shadowStrength : 0.f;
         glm::mat4 shadowMtxKeep(1.f);
@@ -2305,7 +2339,7 @@ int main(int /*argc*/, char** /*argv*/) {
             else if (flying)
                 bgfx::dbgTextPrintf(1, 2, 0x07, "FLUG: WASD | Q/E runter/hoch | Shift schnell | Maus halten: umsehen | F landen");
             else
-                bgfx::dbgTextPrintf(1, 2, 0x07, "1-9: Aktionsleiste | B: Tasche | C: Charakter | Mausrad: Zoom | F3: Ansicht | ESC: Menue | M: Karte");
+                bgfx::dbgTextPrintf(1, 2, 0x07, "1-9: Aktionsleiste | B: Tasche | C: Charakter | G: Gluehwuermchen | Mausrad: Zoom | F3: Ansicht | ESC: Menue | M: Karte");
             break;
         }
 

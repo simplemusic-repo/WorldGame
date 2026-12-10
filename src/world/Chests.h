@@ -52,7 +52,11 @@ public:
     // Feuer als Partikel (nach allem Festen zeichnen); ambient: Tageslicht 0…1 für die Farbe des Rauchs
     void drawParticles(bgfx::ViewId view, const glm::vec3& cam, const glm::vec3& camFwd, f32 ambient) const;
     // Lichter für die Shader: bis kMaxLights nahe Fackeln und Feuer (xyz, Stärke mit Flackern)
-    int lights(const glm::vec3& cam, glm::vec4* out, glm::vec4* col) const;   // col: Farbe je Licht
+    int lights(const glm::vec3& cam, glm::vec4* out, glm::vec4* col) const;
+    // Fackel in der Hand (Flammenpunkt, Blickrichtung), Glühwürmchen, Luftzug zum Ausgang
+    void setHandTorch(bool on, const glm::vec3& flame, f32 yaw, bool showMesh = true) { m_handOn = on; m_handPos = flame; m_handYaw = yaw; m_handMesh = showMesh; }
+    void setWisp(bool on, const glm::vec3& pos) { m_wispOn = on; m_wispPos = pos; }
+    void setDraft(bool on, const glm::vec3& dir, const glm::vec3& around) { m_draftOn = on; m_draft = dir; m_draftAt = around; }   // col: Farbe je Licht
 
     // Kiste unter dem Mauszeiger (in Reichweite der Figur), −1: keine
     [[nodiscard]] int pick(f32 mx, f32 my, const glm::mat4& viewProj, f32 sw, f32 sh, const glm::vec3& player) const;
@@ -119,6 +123,9 @@ private:
     Mesh m_crystal[kCrystalColors][kCrystalVariants];
     void addCrystals(const glm::vec3& at, bool hang, u32& r, i64 cell);
     std::vector<Particle> m_parts;
+    bool m_handOn = false, m_handMesh = true; glm::vec3 m_handPos{ 0.f }; f32 m_handYaw = 0.f, m_handAcc = 0.f, m_handAcc2 = 0.f;
+    bool m_wispOn = false; glm::vec3 m_wispPos{ 0.f }; f32 m_wispAcc = 0.f;
+    bool m_draftOn = false; glm::vec3 m_draft{ 0.f }, m_draftAt{ 0.f }; f32 m_draftAcc = 0.f;
     u32 m_prng = 0x2F6E2B1u;
     bgfx::ProgramHandle m_pProg = BGFX_INVALID_HANDLE;
     bgfx::UniformHandle m_pSampler = BGFX_INVALID_HANDLE;

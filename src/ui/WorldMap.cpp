@@ -566,6 +566,20 @@ void WorldMap::drawMinimap(UiRenderer& ui, u32 sw, u32 sh, f64 lat, f64 lon, f32
     } else {
         ui.rect(x, y, size, size, { 0.25f, 0.45f, 0.30f, 1.f });
     }
+    // Höhlenkarte: dunkler Grund, darauf die schon gesehenen Gänge (64 m im Blick, Norden oben)
+    m_caveFade += ((m_caveOn ? 1.f : 0.f) - m_caveFade) * 0.12f;
+    if (m_caveFade > 0.01f && m_caveSeen) {
+        const f32 a = m_caveFade;
+        ui.rect(x, y, size, size, { 0.05f, 0.045f, 0.06f, 0.96f * a });
+        constexpr f32 kSpan = 64.f;
+        const f32 px = size / kSpan;
+        const f32 cx = x + size * 0.5f, cy = y + size * 0.5f;
+        for (const glm::ivec2& c : *m_caveSeen) {
+            const f32 dx = (f32)c.x + 0.5f - m_cavePx, dz = (f32)c.y + 0.5f - m_cavePz;
+            if (std::abs(dx) > kSpan * 0.5f - 0.5f || std::abs(dz) > kSpan * 0.5f - 0.5f) continue;
+            ui.rect(cx + dx * px - px * 0.5f, cy + dz * px - px * 0.5f, px + 0.6f, px + 0.6f, { 0.66f, 0.58f, 0.44f, 0.92f * a });
+        }
+    }
     ui.arrow({ x + size * 0.5f, y + size * 0.5f }, ang, 9.f * s, { 1.f, 0.30f, 0.32f, 1 }, { 0.20f, 0.02f, 0.05f, 1 });
     // Ortsname auf einem Schild an der Oberkante (wie der Titel im Menü), weich ein- und ausgeblendet
     if (styled && bgfx::isValid(m_stPlaque) && m_stFont) {
