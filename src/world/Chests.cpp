@@ -120,16 +120,21 @@ std::string prefFile(const char* name) {
     return p;
 }
 
+// Seltenheit der Kisten (1 = einfachste): Holz, Strandgut, Eisen, Stein, Kupfer, Silber, Gold, Kristall
+// Index: Material (Holz, Eisen, Stein, Gold, Silber, Kupfer, Kristall, Strandgut) → Rang 0 … 7
+constexpr int kTier[Chests::kMaterials] = { 0, 2, 3, 6, 5, 4, 7, 1 };
+
 // Material nach Ort: an der Oberfläche meist Holz (am Strand Strandgut), in Höhlen öfter Stein, Eisen und Edleres
 int pickMaterial(u32& r, bool cave, bool sand) {
     if (!cave && sand && rnd(r) < 0.7f) return Chests::Beach;
-    static const int kM[7] = { Chests::Wood, Chests::Iron, Chests::Stone, Chests::Copper, Chests::Silver, Chests::Gold, Chests::Crystal };
-    static const f32 kSurf[7] = { 45, 15, 14, 12, 7, 5, 2 };
-    static const f32 kCave[7] = { 14, 20, 24, 15, 11, 10, 6 };
+    // je seltener (höherer Rang), desto weniger oft; in Höhlen etwas mehr Seltenes
+    static const int kByTier[8] = { Chests::Wood, Chests::Beach, Chests::Iron, Chests::Stone, Chests::Copper, Chests::Silver, Chests::Gold, Chests::Crystal };
+    static const f32 kSurf[8] = { 42, 6, 18, 13, 9, 6, 4, 2 };
+    static const f32 kCave[8] = { 16, 4, 20, 18, 14, 11, 9, 8 };
     const f32* w = cave ? kCave : kSurf;
-    f32 sum = 0.f; for (int i = 0; i < 7; ++i) sum += w[i];
+    f32 sum = 0.f; for (int i = 0; i < 8; ++i) sum += w[i];
     f32 x = rnd(r) * sum;
-    for (int i = 0; i < 7; ++i) { if ((x -= w[i]) < 0.f) return kM[i]; }
+    for (int i = 0; i < 8; ++i) { if ((x -= w[i]) < 0.f) return kByTier[i]; }
     return Chests::Wood;
 }
 
@@ -220,17 +225,18 @@ bool Chests::init(const std::string& atlasFile) {
 std::vector<u8> Chests::rollLoot(u64 seed, int material, bool wide) {
     u32 r = (u32)(seed ^ (seed >> 32)) | 1u;
     for (int k = 0; k < 4; ++k) xs(r);
-    // Seltenheit nach Material
-    static const int kMinQ[kMaterials] = { 1, 1, 1, 3, 2, 2, 3, 1 };
-    static const int kMaxQ[kMaterials] = { 2, 3, 3, 4, 3, 3, 4, 2 };
-    const int lo = kMinQ[material], hi = kMaxQ[material];
-    const int n = wide ? 2 + (int)(rnd(r) * 3.f) : 1 + (int)(rnd(r) * 2.f);   // 2–4 bzw. 1–2
+    // Seltenheit nach dem Rang der Kiste: je besser die Kiste, desto besser der Inhalt
+    const int tier = kTier[std::clamp(material, 0, kMaterials - 1)];
+    const f32 target = 1.f + (f32)tier * 3.f / 7.f;   // Rang 0 → gewöhnlich … Rang 7 → episch
+    const int lo = std::max(1, (int)std::floor(target - 1.0f)), hi = std::min(4, (int)std::ceil(target + 0.6f));
+    int n = wide ? 2 + (int)(rnd(r) * 3.f) : 1 + (int)(rnd(r) * 2.f);   // 2–4 bzw. 1–2
+    if (tier >= 5 && rnd(r) < 0.5f) n = std::min(n + 1, wide ? 4 : 2);  // edle Kisten sind öfter voll
     struct Cand { u8 id; f32 w; };
     std::vector<Cand> pool;
     for (const GearDef& d : kGear) {
         if (d.id == GLinenShirt || d.id == GWalkingPants || d.id == GLeatherShoes) continue;   // Einstiegskleidung hat man schon
         if (d.quality < lo || d.quality > hi) continue;
-        f32 w = d.quality == lo ? 3.f : d.quality == hi && hi > lo ? 1.f : 2.f;
+        f32 w = std::exp(-((f32)d.quality - target) * ((f32)d.quality - target) / 0.7f);   // nahe am Rang am häufigsten
         if (material == Beach && d.set == SetTide) w *= 4.f;
         if (material == Crystal && d.set == SetCrystal) w *= 4.f;
         if (material == Iron && d.set == SetIron) w *= 2.f;

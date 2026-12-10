@@ -34,7 +34,8 @@ struct WorldOrigin;
 class Chests {
 public:
     static constexpr int kMaterials = 8;
-    enum Material : int { Wood, Iron, Stone, Gold, Silver, Copper, Crystal, Beach };
+    enum Material : int { Wood, Iron, Stone, Gold, Silver, Copper, Crystal, Beach };   // Zeilen im Tileset
+    // Seltenheit (Rang 1 … 8): Holz, Strandgut, Eisen, Stein, Kupfer, Silber, Gold, Kristall
     static constexpr int kMaxLights = 8;
 
     ~Chests();
