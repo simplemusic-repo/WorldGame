@@ -209,8 +209,9 @@ FrontEnd::Action FrontEnd::handleInput(Window& win, u32 sw, u32 sh, bool worldRe
         const LookLayout L = lookLayout(sw, sh);
         Look& lk = m_newLook;
         const int K = looks::kCount;
-        if (button(BHairL, L.hairL)) lk.hair = (lk.hair + K - 1) % K;
-        if (button(BHairR, L.hairR) || button(BHairL + 1000, L.hairName)) lk.hair = (lk.hair + 1) % K;
+        const int KH = looks::hairCount(lk.skin);
+        if (button(BHairL, L.hairL)) lk.hair = (lk.hair + KH - 1) % KH;
+        if (button(BHairR, L.hairR) || button(BHairL + 1000, L.hairName)) lk.hair = (lk.hair + 1) % KH;
         for (int i = 0; i < K; ++i) if (button(BHairSw0 + i, L.hairSw[i])) lk.hairCol = i;
         if (lk.hasBeard()) {
             if (button(BBeardL, L.beardL)) lk.beard = (lk.beard + K - 1) % K;
@@ -218,7 +219,7 @@ FrontEnd::Action FrontEnd::handleInput(Window& win, u32 sw, u32 sh, bool worldRe
             for (int i = 0; i < K; ++i) if (button(BBeardSw0 + i, L.beardSw[i])) lk.beardCol = i;
         }
         if (button(BRandom, L.random)) {
-            lk.hair = std::rand() % K; lk.hairCol = std::rand() % K;
+            lk.hair = std::rand() % KH; lk.hairCol = std::rand() % K;
             lk.beard = std::rand() % K; lk.beardCol = std::rand() % 3 == 0 ? std::rand() % K : lk.hairCol;
         }
         if (button(BFinish, L.finish) || enter) {
@@ -467,7 +468,7 @@ void FrontEnd::draw(UiRenderer& ui, u32 sw, u32 sh, bool worldReady, f32 loadPro
             xf.drawCentered(ui, nm.x + nm.z * 0.5f, nm.y + nm.w * 0.5f, 25.f * s, text, t);
         };
         char b[96];
-        std::snprintf(b, sizeof b, "Frisur  (%d/%d)", lk.hair + 1, looks::kCount);
+        std::snprintf(b, sizeof b, "Frisur  (%d/%d)", lk.hair + 1, looks::hairCount(lk.skin));
         xf.draw(ui, lx, L.hairLabelY, 24.f * s, b, label);
         selector(BHairL, BHairR, L.hairL, L.hairR, L.hairName, looks::hairName(lk.skin, lk.hair));
         std::snprintf(b, sizeof b, "Haarfarbe: %s", looks::colorName(lk.hairCol));

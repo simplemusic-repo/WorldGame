@@ -7,15 +7,15 @@ namespace wg::looks {
 
 namespace {
 
-const char* kHairGnom[kCount] = {
+const char* kHairGnom[kCount + 1] = {
     "Klassisch", "Haarkranz", "Zopf", "Dutt", "Irokese",
-    "Lange Haare", "Stachelkopf", "Wikingerzöpfe", "Wuschelkopf", "Tolle" };
+    "Lange Haare", "Stachelkopf", "Wikingerzöpfe", "Wuschelkopf", "Tolle", "Glatze" };
 const char* kHairGnomin[kCount] = {
     "Zwei Zöpfe", "Pferdeschwanz", "Lang und offen", "Dutt", "Zwei Dutts",
     "Bob", "Seitenzopf", "Hoher Zopf", "Lange Zöpfe", "Lockenmähne" };
-const char* kHairZwerg[kCount] = {
+const char* kHairZwerg[kCount + 1] = {
     "Klassisch", "Haarkranz", "Kriegerzopf", "Kriegerknoten", "Irokese",
-    "Lange Mähne", "Wilde Mähne", "Wikingerzöpfe", "Geflochtene Mähne", "Schmiedeknoten" };
+    "Lange Mähne", "Wilde Mähne", "Wikingerzöpfe", "Geflochtene Mähne", "Schmiedeknoten", "Glatze" };
 const char* kHairZwergin[kCount] = {
     "Seitenzöpfe", "Pferdeschwanz", "Lang und offen", "Dutt", "Zwei Dutts",
     "Zopfkranz", "Seitenzopf", "Hoher Zopf", "Lange Zöpfe", "Lockenmähne" };
@@ -57,8 +57,9 @@ const char* raceName(int skin) {
     return n[skin < 0 ? 0 : skin >= kRaces ? kRaces - 1 : skin];
 }
 const char* skinFile(int skin) { return skin >= 2 ? "skins/dwarf_skins.jpg" : "skins/gnome_skins.jpg"; }
+int hairCount(int skin) { return skin == 0 || skin == 2 ? kCount + 1 : kCount; }   // Männer: dazu die Glatze
 const char* hairName(int skin, int i) {
-    const int k = idx(i);
+    const int k = std::clamp(i, 0, hairCount(skin) - 1);
     switch (skin) {
     case 1: return kHairGnomin[k];
     case 2: return kHairZwerg[k];
@@ -144,46 +145,48 @@ void paint(std::vector<u8>& img, int w, int h, const Look& lk) {
         put(p, skin * shade * n);
     };
 
-    // Bartform: welche Bart-Pixel bleiben (Gesichtskoordinaten in Einheiten, 0 = Mitte)
-    auto keepBeard = [&](int x, int y) -> bool {
-        const f32 u = ((f32)(x - fx0) / (f32)(fx1 - fx0) - 0.5f) * 8.5f;
-        const bool stache = y >= (lk.dwarf() ? 286 : 280) && y < 312 && std::abs(u) < 3.3f;
-        if (lk.dwarf()) return lk.beard != 8 || stache || std::abs(u) > 2.2f;   // Zwerge: nur Backenbart lässt das Kinn frei
-        switch (lk.beard) {
-        case 1: case 7: return false;                          // ohne, Stoppeln
-        case 2: case 5: return stache;                         // Schnurrbart, Zwirbelbart
-        case 3: return stache || (std::abs(u) < 1.5f && y >= 312);   // Spitzbart
-        case 8: return stache || std::abs(u) > 2.2f;           // Backenbart
-        default: return true;                                  // Vollbart, lang, geflochten, Zauberbart
-        }
+    // Vorlagen für die 3D-Haare und -Bärte aus dem gemalten Haar bzw. Bart (vor dem Kahlmachen), umgefärbt
+    constexpr int PS = 60;   // Feldgröße
+    std::vector<glm::vec3> hairTpl((size_t)PS * PS), beardTpl((size_t)PS * PS);
+    {
+        auto grab = [&](std::vector<glm::vec3>& dst, int x0, int y0, int x1, int y1, const glm::vec3& col, bool recol) {
+            glm::vec3 avg(0.f); int na = 0;
+            for (int y = y0; y < y1; y += 2) for (int x = x0; x < x1; x += 2) if (isHairAt(x, y)) { const u8* q = at(x, y); avg += glm::vec3(q[0], q[1], q[2]); ++na; }
+            avg = na ? avg / (f32)na : col;
+            for (int j = 0; j < PS; ++j)
+                for (int i = 0; i < PS; ++i) {
+                    const int x = x0 + (x1 - x0) * i / PS, y = y0 + (y1 - y0) * j / PS;
+                    const u8* q = at(x, y);
+                    glm::vec3 c = isHairAt(x, y) ? glm::vec3(q[0], q[1], q[2]) : avg;
+                    if (recol) c = col * (0.30f * c.r + 0.59f * c.g + 0.11f * c.b) / Lb;
+                    dst[(size_t)j * PS + i] = c;
+                }
+        };
+        grab(hairTpl, 196 + ox, 56, 316 + ox, 176, hairC, lk.hairCol != native);
+        if (man) grab(beardTpl, 210 + ox, lk.dwarf() ? 326 : 330, 302 + ox, 370, beardC, lk.beardCol != native);
+        else beardTpl = hairTpl;
+    }
+    // Augenbrauen bleiben gemalt (in Haarfarbe); Gnomin hat dunkle Wimpern statt farbiger Brauen
+    auto isBrow = [&](int x, int y) {
+        if (lk.skin == 1 || !inFace(x, y) || y < 214 || y >= 252 || isBeard(x, y)) return false;
+        const int xr = x - ox;
+        return xr >= 198 && xr <= 314 && !(xr >= 244 && xr <= 268);
     };
-    const bool bald = man && lk.hair == 1;
 
-    // jedes Pixel genau einmal (auch bei Tilesets, die nicht 1024 groß sind)
+    // Kopf kahl und Gesicht glatt: alles gemalte Haar wird Haut (Haare und Bärte sind jetzt 3D-Teile)
     for (int py = (int)(hy0 * sc); py <= std::min(h - 1, (int)(hy1 * sc)); ++py)
         for (int px = (int)(hx0 * sc); px <= std::min(w - 1, (int)(hx1 * sc)); ++px) {
             const int x = (int)((f32)px / sc), y = (int)((f32)py / sc);
             u8* p = &img[((size_t)py * w + px) * 4];
-            // Glatze mit Haarkranz: Oberseite (auch Hinterkopf) und Stirn werden Haut
-            if (bald) {
-                const bool top = x >= 190 + ox && x <= 322 + ox && y >= 50 && y < 183;
-                const bool brow = inFace(x, y) && isHairAt(x, y) &&
-                                  ((y < 215 && x >= 206 + ox && x <= 306 + ox) || (y < 236 && x >= 242 + ox && x <= 270 + ox));
-                if (top) { skinAt(p, x, y, 0.96f + 0.04f * (f32)(y - 50) / 133.f); continue; }
-                if (brow) { skinAt(p, x, y, 1.f); continue; }
-            }
             if (!isHairAt(x, y) || isEye(x, y)) continue;
-            if (isBeard(x, y)) {
-                if (keepBeard(x, y)) { if (lk.beardCol != native) recolor(p, beardC); continue; }
-                const f32 shade = 1.f - 0.10f * std::clamp((f32)(y - fyBeard) / 100.f, 0.f, 1.f);
-                skinAt(p, x, y, shade);
-                if (!lk.dwarf() && lk.beard == 7 && hash(x / 8, y / 8) > 0.45f) {   // Stoppeln: Barthaar durchscheinen lassen
-                    const glm::vec3 sc0(p[0], p[1], p[2]);
-                    put(p, glm::mix(sc0, beardC * 0.8f, 0.35f));
-                }
-                continue;
+            if (isBrow(x, y)) { if (lk.hairCol != native) recolor(p, hairC); continue; }
+            f32 shade = y < 183 ? 1.0f : 0.97f;                                   // Schädeldecke etwas heller
+            if (isBeard(x, y)) shade = 1.f - 0.10f * std::clamp((f32)(y - beardY) / 100.f, 0.f, 1.f);
+            skinAt(p, x, y, shade);
+            if (isBeard(x, y) && !lk.dwarf() && lk.beard == 7 && hash(x / 8, y / 8) > 0.45f) {   // Stoppeln: gemalt
+                const glm::vec3 sc0(p[0], p[1], p[2]);
+                put(p, glm::mix(sc0, beardC * 0.8f, 0.35f));
             }
-            if (lk.hairCol != native) recolor(p, hairC);
         }
 
     // Farbfelder für die Quader (Haarsträhnen, Bart, Band, Haut) im Kunstpixel-Stil
@@ -195,14 +198,13 @@ void paint(std::vector<u8>& img, int w, int h, const Look& lk) {
                 p[3] = 255;
             }
     };
-    fill(kHairPatch, [&](int x, int y) {
-        const f32 streak = 0.9f + 0.12f * std::sin((f32)(x / 8) * 1.9f) + 0.10f * (hash(x / 8, y / 8) - 0.5f);
-        return hairC * streak;
-    });
-    fill(kBeardPatch, [&](int x, int y) {
-        const f32 v = 0.92f + 0.12f * std::sin((f32)(x / 8) * 2.3f + (f32)(y / 16)) + 0.08f * (hash(x / 8, y / 8 + 50) - 0.5f);
-        return (man ? beardC : hairC) * v;
-    });
+    auto tpl = [&](const std::vector<glm::vec3>& t, const Patch& r, int x, int y) {
+        const int i = std::clamp((int)((f32)(x - r.x0) / (r.x1 - r.x0) * PS), 0, PS - 1);
+        const int j = std::clamp((int)((f32)(y - r.y0) / (r.y1 - r.y0) * PS), 0, PS - 1);
+        return t[(size_t)j * PS + i];
+    };
+    fill(kHairPatch, [&](int x, int y) { return tpl(hairTpl, kHairPatch, x, y); });     // gemaltes Haar des Spielers
+    fill(kBeardPatch, [&](int x, int y) { return tpl(beardTpl, kBeardPatch, x, y); });  // gemalter Bart
     fill(kTiePatch, [&](int x, int y) {
         const glm::vec3 c = lk.skin == 0 ? glm::vec3(96, 62, 36) : glm::vec3(236, 186, 64);   // Leder bzw. Gold
         return c * (0.92f + 0.14f * hash(x / 8, y / 8 + 90));

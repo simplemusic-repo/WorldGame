@@ -195,8 +195,9 @@ void addGearParts(std::vector<FigVertex>& v, const PartDef& pd, int part, const 
 void addLookParts(std::vector<FigVertex>& v, const PartDef& head, const Look& lkIn) {
     using looks::Patch;
     Look lk = lkIn;
-    if (lk.gear[GHead] != 0) {   // Kopfbedeckung verdeckt die Frisur oben; Zöpfe bleiben
-        if (lk.hasBeard()) lk.hair = 0;
+    const bool helmet = lk.gear[GHead] != 0;
+    if (helmet) {   // Kopfbedeckung verdeckt die Frisur; bei Frauen bleiben Zöpfe sichtbar
+        if (lk.hasBeard()) lk.hair = 10;
         else if (lk.hair == 3 || lk.hair == 4 || lk.hair == 7) lk.hair = 1;
     }
     auto box = [&](glm::vec3 a, glm::vec3 b, const Patch& pt) {
@@ -214,6 +215,46 @@ void addLookParts(std::vector<FigVertex>& v, const PartDef& head, const Look& lk
         box({ x0, y0, z0 }, { x1, y1, z1 }, H);
         if (bandY > -90.f) box({ x0 - 0.2f, bandY, z0 - 0.2f }, { x1 + 0.2f, bandY + 0.9f, z1 + 0.2f }, T);
     };
+    // ── Grundschalen: der Kopf ist kahl gemalt, das Haar sitzt als 3D-Teil darauf ──
+    auto capTop = [&] { box({ -4.45f, 9.4f, -4.45f }, { 4.45f, 10.55f, 4.45f }, H); };
+    auto sides = [&](f32 y0, f32 y1, f32 zf) { for (const f32 sx : { -1.f, 1.f }) box({ sx * 4.25f, y0, -4.45f }, { sx * 4.62f, y1, zf }, H); };
+    auto back = [&](f32 y0, f32 y1) { box({ -4.45f, y0, -4.62f }, { 4.45f, y1, -4.25f }, H); };
+    auto fringe = [&](f32 y0) {   // Stirnhaar mit ein paar Strähnen
+        box({ -4.45f, y0, 4.25f }, { 4.45f, 10.0f, 4.62f }, H);
+        box({ -3.3f, y0 - 0.55f, 4.28f }, { -1.9f, y0, 4.6f }, H);
+        box({ 0.2f, y0 - 0.4f, 4.28f }, { 1.5f, y0, 4.6f }, H);
+        box({ 2.5f, y0 - 0.65f, 4.28f }, { 3.6f, y0, 4.6f }, H);
+    };
+    if (lk.hasBeard()) {
+        if (lk.hair == 1) { sides(5.2f, 8.0f, 1.4f); back(3.8f, 8.0f); }                          // Haarkranz
+        else if (lk.hair != 4 && lk.hair != 10) { capTop(); sides(6.6f, 9.9f, 1.8f); back(3.8f, 9.9f); fringe(8.8f); }
+    } else if (!helmet) {
+        capTop(); sides(4.2f, 9.9f, 2.4f); back(1.5f, 9.9f); fringe(8.3f);
+    }
+    // ── Bart als 3D-Teile (Gesicht ist glatt gemalt) ──
+    auto mustache = [&] { box({ -2.3f, 3.3f, 4.2f }, { 2.3f, 4.05f, 4.85f }, B); };
+    auto mouthSides = [&] { for (const f32 sx : { -1.f, 1.f }) box({ sx * 1.15f, 2.7f, 4.2f }, { sx * 2.4f, 3.3f, 4.85f }, B); };
+    auto cheeks = [&] { for (const f32 sx : { -1.f, 1.f }) box({ sx * 2.3f, 1.0f, 1.4f }, { sx * 4.5f, 5.5f, 4.75f }, B); };
+    auto chin = [&] { box({ -2.4f, -0.8f, 2.6f }, { 2.4f, 2.75f, 4.9f }, B); mouthSides(); };
+    if (lk.hasBeard()) {
+        const int bd = lk.beard;
+        if (lk.skin == 2) {   // Zwerge: immer reichlich Bart, Backenbart lässt das Kinn frei
+            cheeks(); mustache();
+            if (bd != 8) chin();
+        } else {
+            switch (bd) {
+            case 0: case 4: case 6: case 9: cheeks(); chin(); mustache(); break;   // Vollbart (und lange Formen)
+            case 2:   // Schnurrbart mit hängenden Enden
+                mustache();
+                for (const f32 sx : { -1.f, 1.f }) box({ sx * 1.9f, 2.5f, 4.2f }, { sx * 2.55f, 3.3f, 4.8f }, B);
+                break;
+            case 3: mustache(); mouthSides(); box({ -1.1f, -0.3f, 3.6f }, { 1.1f, 2.75f, 4.85f }, B); break;   // Spitzbart
+            case 5: mustache(); break;                                   // Zwirbelbart (Spitzen unten)
+            case 8: cheeks(); mustache(); break;                         // Backenbart
+            default: break;                                              // ohne, Stoppeln (gemalt)
+            }
+        }
+    }
     if (lk.skin == 2) {   // Zwerg: üppiges Haar, Bart immer mit Länge
         switch (lk.hair) {
         case 2:   // Kriegerzopf

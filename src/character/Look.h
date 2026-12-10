@@ -25,7 +25,7 @@ enum GearSlot : int { GHead, GShoulders, GBack, GChest, GHands, GWaist, GLegs, G
 
 struct Look {
     int skin = 0;       // 0 Gnom, 1 Gnomin, 2 Zwerg, 3 Zwergin (−1 = keine Figur)
-    int hair = 0;       // Frisur 0–9
+    int hair = 0;       // Frisur 0–9 (Männer 0–10, 10 = Glatze)
     int hairCol = 0;    // Haarfarbe 0–9
     int beard = 0;      // Bart 0–9 (nur Gnom und Zwerg)
     int beardCol = 0;   // Bartfarbe 0–9
@@ -55,6 +55,7 @@ constexpr int kRaces = 4;
 
 const char* raceName(int skin);
 const char* skinFile(int skin);   // Tileset im Theme (skins/…)
+int hairCount(int skin);           // Frisuren (Männer 11: mit Glatze)
 const char* hairName(int skin, int i);
 const char* beardName(int skin, int i);
 const char* colorName(int i);

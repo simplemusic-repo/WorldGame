@@ -46,7 +46,7 @@ void Characters::load() {
         c.heading = (f32)std::atof(p[5].c_str());
         c.hasPos = std::atoi(p[6].c_str()) != 0;
         if (p.size() >= 11) {   // Aussehen (ältere Dateien: wie gemalt)
-            c.hair = std::clamp(std::atoi(p[7].c_str()), 0, looks::kCount - 1);
+            c.hair = std::clamp(std::atoi(p[7].c_str()), 0, looks::hairCount(c.skin) - 1);
             c.hairCol = std::clamp(std::atoi(p[8].c_str()), 0, looks::kCount - 1);
             c.beard = std::clamp(std::atoi(p[9].c_str()), 0, looks::kCount - 1);
             c.beardCol = std::clamp(std::atoi(p[10].c_str()), 0, looks::kCount - 1);
