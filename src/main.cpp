@@ -287,7 +287,7 @@ int main(int /*argc*/, char** /*argv*/) {
     struct Hero { int skin; const char* name; };
     const Hero heroes[] = { { 0, "Gnom Tüftler" }, { 1, "Gnomin Funke" } };
     wg::BlockFigure figure;
-    int heroSkin = 0;
+    int heroSkin = std::getenv("WG_SKIN") ? std::atoi(std::getenv("WG_SKIN")) : 0;   // Test: WG_SKIN=1 Gnomin
     std::vector<std::unique_ptr<wg::BlockFigure>> previews;
     for (size_t i = 0; i < sizeof(heroes) / sizeof(heroes[0]); ++i) previews.push_back(std::make_unique<wg::BlockFigure>());
     bgfx::TextureHandle moonTex = BGFX_INVALID_HANDLE, starTex = BGFX_INVALID_HANDLE;

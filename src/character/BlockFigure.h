@@ -45,6 +45,7 @@ public:
 
 private:
     enum Part { Head, Body, ArmR, ArmL, LegR, LegL, Count };
+    u32 m_quads[Count] = { 6, 6, 6, 6, 6, 6 };   // Flächen je Teil (Kopf der Gnomin: mit Zöpfen)
     void submit(bgfx::ViewId view, bgfx::ProgramHandle prog, const glm::mat4& world, u64 state) const;
     [[nodiscard]] glm::mat4 partMatrix(int p) const;
 

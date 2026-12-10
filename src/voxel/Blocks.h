@@ -112,7 +112,7 @@ inline constexpr BlockInfo kBlocks[BCount] = {
     /* Grass  */ { LGrass, LDirt, LDirt, FTint | FPath, FGrassSide | FTint, true, "Gras" },
     /* Forest */ { LForest, LDirt, LDirt, FTint | FPath, FGrassSide | FTint, true, "Waldboden" },
     /* Dirt   */ { LDirt, LDirt, LDirt, FPath, 0, true, "Erde" },
-    /* Stone  */ { LStone, LStone, LStone, 0, 0, true, "Stein" },
+    /* Stone  */ { LStone, TCliff2, LStone, 0, 0, true, "Stein" },   // Felswand: Kachel aus dem Tileset (senkrechte Klüfte)
     /* Sand   */ { LSand, LSand, LSand, 0, 0, true, "Sand" },
     /* Snow   */ { LSnow, LSnow, LSnow, 0, 0, true, "Schnee" },
     /* Gravel */ { LGravel, LGravel, LGravel, 0, 0, true, "Kies" },

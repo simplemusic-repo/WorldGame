@@ -137,12 +137,33 @@ bool BlockFigure::load(const std::string& skinFile, int skin, bool reloadTexture
     if (!bgfx::isValid(m_sampler)) m_sampler = bgfx::createUniform("s_skin", bgfx::UniformType::Sampler);
     for (int p = 0; p < Count; ++p) {
         std::vector<FigVertex> v;
-        addBox(v, kSkinParts[std::clamp(skin, 0, 1)][p], 0.f);
+        const PartDef& pd = kSkinParts[std::clamp(skin, 0, 1)][p];
+        addBox(v, pd, 0.f);
+        if (skin == 1 && p == Head) {
+            // Gnomin: zwei Zöpfe seitlich am Hinterkopf (Haarfarbe aus dem Feld oben auf dem Kopf)
+            const Rect hair = pd.face[2];
+            const Rect hairS{ hair.x0 + (hair.x1 - hair.x0) * 0.35f, hair.y0 + (hair.y1 - hair.y0) * 0.1f,
+                              hair.x0 + (hair.x1 - hair.x0) * 0.65f, hair.y0 + (hair.y1 - hair.y0) * 0.4f };
+            for (const f32 sx : { -1.f, 1.f }) {
+                PartDef tail = pd;
+                tail.mn = { sx * 4.25f - 0.8f + sx * 0.8f, -3.0f, -3.4f };
+                tail.mx = { sx * 4.25f + 0.8f + sx * 0.8f, 6.0f, -1.8f };
+                for (Rect& r : tail.face) r = hairS;
+                addBox(v, tail, 0.f);
+                PartDef band = pd;   // Haarband
+                band.mn = { tail.mn.x - 0.2f, 3.0f, tail.mn.z - 0.2f };
+                band.mx = { tail.mx.x + 0.2f, 4.0f, tail.mx.z + 0.2f };
+                const Rect bandR{ hair.x0 + 2.f, hair.y0 + 2.f, hair.x0 + 8.f, hair.y0 + 8.f };   // dunkle Ecke des Haarfelds
+                for (Rect& r : band.face) r = bandR;
+                addBox(v, band, 0.f);
+            }
+        }
+        m_quads[p] = (u32)(v.size() / 4);
         m_vb[p] = bgfx::createVertexBuffer(bgfx::copy(v.data(), (u32)(v.size() * sizeof(FigVertex))), FigVertex::layout);
     }
     if (!bgfx::isValid(m_ib)) {
         std::vector<u16> idx;
-        for (u16 f = 0; f < 6; ++f) for (u16 k : { 0, 1, 2, 0, 2, 3 }) idx.push_back((u16)(f * 4 + k));
+        for (u16 f = 0; f < 6 * 5; ++f) for (u16 k : { 0, 1, 2, 0, 2, 3 }) idx.push_back((u16)(f * 4 + k));
         m_ib = bgfx::createIndexBuffer(bgfx::copy(idx.data(), (u32)(idx.size() * sizeof(u16))));
     }
     m_skin = skin;
@@ -213,7 +234,7 @@ void BlockFigure::submit(bgfx::ViewId view, bgfx::ProgramHandle prog, const glm:
         const glm::mat4 m = world * partMatrix(p);
         bgfx::setTransform(&m[0][0]);
         bgfx::setVertexBuffer(0, m_vb[p]);
-        bgfx::setIndexBuffer(m_ib);
+        bgfx::setIndexBuffer(m_ib, 0, m_quads[p] * 6);
         bgfx::setTexture(0, m_sampler, m_tex);
         bindShadowTexture();   // Schatten der Umgebung auf der Figur
         bgfx::setState(state);
