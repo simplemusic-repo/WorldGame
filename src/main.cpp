@@ -1050,8 +1050,9 @@ int main(int /*argc*/, char** /*argv*/) {
             const glm::vec3 cp = camera.position();
             const float cpos[4] = { cp.x, cp.y, cp.z, 0.f };
             // Dunst am Rand der Sicht; mit Nebel (Einstellung) früher und dichter
-            const f32 fs = gfx.fog > 0 ? maxD * 0.20f : maxD * 0.40f;
-            const float fogP[4] = { fs, maxD * 0.95f, 1.f, 0.f };
+            const f32 hk = gfx.hazeScale();   // Dunst/Unschärfe in der Ferne (0 = ganz weg)
+            const f32 fs = gfx.fog > 0 ? maxD * 0.20f : hk <= 0.f ? maxD * 0.85f : maxD * 0.40f;
+            const float fogP[4] = { fs, maxD * 0.95f, 1.f, hk };
             {   // Wasser: Figur (Schaumringe), Ursprung (Meerestiefe), Qualität, kein Loch
                 const glm::vec3 pp = player.position();
                 const float up[4] = { pp.x, pp.y, pp.z, 0.f };

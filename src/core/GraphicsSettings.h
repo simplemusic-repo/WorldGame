@@ -30,6 +30,8 @@ struct GraphicsSettings {
     int theme      = 0;   // Theme (Index in Theme::names())
     int firstPerson = 0;  // Ansicht: 0 hinter der Figur, 1 Ich-Sicht (F3)
     int fog        = 0;   // Nebel: 0 aus, 1 leicht (4 km), 2 mittel (1,5 km), 3 dicht (600 m)
+    int haze       = 1;   // Dunst und Unschärfe in der Ferne: 0 nah, 1 mittel, 2 weit, 3 sehr weit, 4 ganz weg
+    [[nodiscard]] f32 hazeScale() const { static const f32 k[5] = { 0.6f, 1.f, 1.8f, 3.f, 0.f }; return k[haze < 0 ? 0 : haze > 4 ? 4 : haze]; }
     std::string themeName = "Standard";
 
     // eine Stufe übernehmen (setzt alle Einzelwerte)

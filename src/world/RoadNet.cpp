@@ -385,6 +385,9 @@ std::shared_ptr<RoadNet::Tile> RoadNet::decodeTile(i32 tx, i32 ty, const std::ve
     size_t q = 0;
     const f64 inv = 1.0 / m_unitsPerDeg;
     std::vector<glm::vec2> pts, llp;
+    struct Pending { u8 type; std::vector<glm::vec2> pts, llp; };
+    std::vector<Pending> pend;
+    pend.reserve(lines.size());
     for (const LineHdr& l : lines) {
         pts.clear(); llp.clear();
         i64 px = lx + xs[q], py = ly + ys[q];
@@ -404,14 +407,72 @@ std::shared_ptr<RoadNet::Tile> RoadNet::decodeTile(i32 tx, i32 ty, const std::ve
         }
         q += l.n;
         lx = px; ly = py;
-        if ((l.type & kRoadTunnel) || roadClass(l.type) == RSubway) continue;   // Tunnel/U-Bahn: nicht an der Oberfläche
-        {
-            Tile::MapLine ml{ l.type, llp[0], llp[0], llp };
+        if (roadClass(l.type) == RSubway) continue;   // U-Bahn: tief unter der Stadt, nicht in der Welt
+        pend.push_back({ l.type, pts, llp });
+    }
+    // Gleisfelder vereinfachen: kurze schräge Verbindungen zwischen zwei Gleisen (Weichenverbindungen) weglassen –
+    // übrig bleiben ruhige, parallele Gleise statt eines Wirrwarrs
+    std::vector<u8> drop(pend.size(), 0);
+    {
+        auto isMainRail = [](u8 t) { const u8 c = roadClass(t); return isRail(t) && c != RTram && c != RSubway; };
+        // Richtung an einem Ende (über die ersten ~12 m), zeigt aus der Linie heraus
+        auto endDir = [](const std::vector<glm::vec2>& p, int e) {
+            const glm::vec2 E = e == 0 ? p.front() : p.back();
+            glm::vec2 q = E;
+            if (e == 0) { for (size_t i = 1; i < p.size(); ++i) { q = p[i]; if (glm::length(q - E) > 12.f) break; } }
+            else { for (size_t i = p.size() - 1; i-- > 0;) { q = p[i]; if (glm::length(q - E) > 12.f) break; } }
+            const glm::vec2 d = E - q;
+            return glm::length(d) > 1e-3f ? glm::normalize(d) : glm::vec2(0.f);
+        };
+        // Richtung einer Linie nahe einem Punkt (falls sie ihn berührt): Abstand ≤ 1,5 m
+        auto dirNear = [](const std::vector<glm::vec2>& p, glm::vec2 E, glm::vec2& d) {
+            f32 best = 1.5f; bool ok = false;
+            for (size_t i = 1; i < p.size(); ++i) {
+                const glm::vec2 ab = p[i] - p[i - 1];
+                const f32 l2 = glm::dot(ab, ab);
+                if (l2 < 1e-6f) continue;
+                const f32 t = std::clamp(glm::dot(E - p[i - 1], ab) / l2, 0.f, 1.f);
+                const f32 dd = glm::length(E - (p[i - 1] + ab * t));
+                if (dd <= best) { best = dd; d = ab / std::sqrt(l2); ok = true; }
+            }
+            return ok;
+        };
+        std::vector<size_t> rails;
+        for (size_t i = 0; i < pend.size(); ++i) if (isMainRail(pend[i].type)) rails.push_back(i);
+        for (size_t i : rails) {
+            const auto& p = pend[i].pts;
+            f32 len = 0.f;
+            for (size_t k = 1; k < p.size(); ++k) len += glm::length(p[k] - p[k - 1]);
+            if (len > 150.f || p.size() < 2) continue;
+            int branchEnds = 0;
+            for (int e = 0; e < 2; ++e) {
+                const glm::vec2 E = e == 0 ? p.front() : p.back();
+                const glm::vec2 out = endDir(p, e);
+                bool touches = false, continues = false;
+                for (size_t j : rails) {
+                    if (j == i) continue;
+                    glm::vec2 d;
+                    if (!dirNear(pend[j].pts, E, d)) continue;
+                    touches = true;
+                    if (std::abs(glm::dot(d, out)) > 0.9994f) { continues = true; break; }   // gerade weiter (< 2°)
+                }
+                if (touches && !continues) ++branchEnds;
+            }
+            if (branchEnds == 2) drop[i] = 1;   // zweigt an beiden Enden schräg ab: Weichenverbindung
+        }
+    }
+    for (size_t pi = 0; pi < pend.size(); ++pi) {
+        if (drop[pi]) continue;
+        const u8 ltype = pend[pi].type;
+        const std::vector<glm::vec2>& pts = pend[pi].pts;
+        const std::vector<glm::vec2>& llp = pend[pi].llp;
+        if (!(ltype & kRoadTunnel)) {   // Tunnel nicht auf der Karte (liegen unter dem Gelände)
+            Tile::MapLine ml{ ltype, llp[0], llp[0], llp };
             for (const glm::vec2& p : llp) { ml.mn = glm::min(ml.mn, p); ml.mx = glm::max(ml.mx, p); }
             tile->map.push_back(std::move(ml));
         }
         auto ln = std::make_unique<RoadNet::Line>();
-        ln->type = l.type;
+        ln->type = ltype;
         ln->pts = pts;
         ln->mn = ln->mx = pts[0];
         for (const glm::vec2& p : pts) { ln->mn = glm::min(ln->mn, p); ln->mx = glm::max(ln->mx, p); }
@@ -587,76 +648,146 @@ void RoadNet::buildProfile(Line& l, const Tile& tile) const {
         for (size_t k = i; k < j; ++k) hs[k] = ha + (hb - ha) * ((dist[k] - dist[ia]) / span) + 1.f;
         i = j;
     }
+    // echte Brücken und Tunnel (Kennung aus den Daten): gerade zwischen den beiden Enden – über das Tal bzw.
+    // durch den Berg, statt dem Gelände zu folgen
+    if ((l.type & (kRoadBridge | kRoadTunnel)) && n >= 2 && dist[n - 1] > 1.f) {
+        const f32 h0 = hs[0], h1 = hs[n - 1];
+        for (size_t i = 1; i + 1 < n; ++i) hs[i] = h0 + (h1 - h0) * (dist[i] / dist[n - 1]);
+    }
     // Überführungen: die Bahn bleibt am Boden, die Autobahn meist auch – kreuzende Straßen führen auf
-    // einer Brücke darüber (ca. 6,5 m lichte Höhe, Rampen von je ~70 m). Kreuzungspunkte aus den Rohlinien.
+    // einer Brücke darüber (ca. 7 m lichte Höhe, lange Rampen). Ein Gleis, das in den Daten als Brücke markiert
+    // ist (z. B. Stadtbahn-Viadukt), geht über die Straßen. Die Rampen reichen über das Ende eines kurzen
+    // Brückenstücks hinaus in die angrenzenden Stücke (sonst Stufen und Knicke an den Enden).
     {
-        const u8 cls = roadClass(l.type);
-        const bool canBridge = !isRail(l.type);   // auch Autobahn und Auffahrten – über Gleise
-        if (canBridge && n >= 2) {
-            auto segX = [](glm::vec2 p1, glm::vec2 p2, glm::vec2 q1, glm::vec2 q2, f32& tOut) {
-                const glm::vec2 r = p2 - p1, sv = q2 - q1;
-                const f32 den = r.x * sv.y - r.y * sv.x;
-                if (std::abs(den) < 1e-6f) return false;
-                const glm::vec2 qp = q1 - p1;
-                const f32 t = (qp.x * sv.y - qp.y * sv.x) / den, u = (qp.x * r.y - qp.y * r.x) / den;
-                if (t < 0.f || t > 1.f || u < 0.f || u > 1.f) return false;
-                tOut = t; return true;
-            };
-            std::vector<f32> crossAt;   // Strecke entlang dieser Linie
-            // eigene Stücke in ein 64-m-Raster (Nachbarzellen mit, damit lange Stücke gefunden werden)
-            std::unordered_map<u64, std::vector<u32>> segGrid;
-            for (u32 i = 1; i < (u32)n; ++i) {
-                const glm::vec2 mnp = glm::min(dp[i - 1], dp[i]) - glm::vec2(70.f), mxp = glm::max(dp[i - 1], dp[i]) + glm::vec2(70.f);
-                for (i32 z = (i32)std::floor(mnp.y / 64.f); z <= (i32)std::floor(mxp.y / 64.f); ++z)
-                    for (i32 x = (i32)std::floor(mnp.x / 64.f); x <= (i32)std::floor(mxp.x / 64.f); ++x)
-                        segGrid[((u64)(u32)x << 32) | (u32)z].push_back(i);
+        auto railBridgeOf = [](const Line& m) {
+            const u8 c = roadClass(m.type);
+            return isRail(m.type) && (m.type & kRoadBridge) && c != RTram && c != RSubway;
+        };
+        auto canBridgeOf = [&](const Line& m) { return (!isRail(m.type) || railBridgeOf(m)) && !(m.type & kRoadTunnel); };
+        auto underOf = [&](const Line& m, const Line& o) {
+            if (o.type & kRoadTunnel) return false;
+            const u8 mc = roadClass(m.type), oc = roadClass(o.type);
+            const bool oBridge = (o.type & kRoadBridge) != 0, mBridge = (m.type & kRoadBridge) != 0;
+            if (railBridgeOf(m)) return !isRail(o.type) && !oBridge;
+            if (isRail(o.type)) return oc != RTram && oc != RSubway && !(oBridge && !mBridge);
+            return mc != RMotorway && oc == RMotorway && !(o.type & kRoadLink) && !(oBridge && !mBridge);
+        };
+        auto segX = [](glm::vec2 p1, glm::vec2 p2, glm::vec2 q1, glm::vec2 q2, glm::vec2& at) {
+            const glm::vec2 r = p2 - p1, sv = q2 - q1;
+            const f32 den = r.x * sv.y - r.y * sv.x;
+            if (std::abs(den) < 1e-6f) return false;
+            const glm::vec2 qp = q1 - p1;
+            const f32 t = (qp.x * sv.y - qp.y * sv.x) / den, u = (qp.x * r.y - qp.y * r.x) / den;
+            if (t < 0.f || t > 1.f || u < 0.f || u > 1.f) return false;
+            at = p1 + r * t; return true;
+        };
+        auto linesNear = [&](glm::vec2 mn, glm::vec2 mx, std::vector<u32>& out) {
+            out.clear();
+            for (i32 cz = (i32)std::floor(mn.y / kCell); cz <= (i32)std::floor(mx.y / kCell); ++cz)
+                for (i32 cx = (i32)std::floor(mn.x / kCell); cx <= (i32)std::floor(mx.x / kCell); ++cx) {
+                    auto it = tile.cells.find(((u64)(u32)cx << 32) | (u32)cz);
+                    if (it != tile.cells.end()) out.insert(out.end(), it->second.begin(), it->second.end());
+                }
+            std::sort(out.begin(), out.end());
+            out.erase(std::unique(out.begin(), out.end()), out.end());
+        };
+        // Kreuzungspunkte einer Linie m mit allen Strecken, die unter ihr durchgehen
+        auto crossingsOf = [&](const Line& m, std::vector<glm::vec2>& outP) {
+            if (!canBridgeOf(m) || m.pts.size() < 2) return;
+            std::unordered_map<u64, std::vector<u32>> grid;   // eigene Stücke in ein 64-m-Raster
+            for (u32 i = 1; i < (u32)m.pts.size(); ++i) {
+                const glm::vec2 a = glm::min(m.pts[i - 1], m.pts[i]), b = glm::max(m.pts[i - 1], m.pts[i]);
+                for (i32 z = (i32)std::floor(a.y / 64.f); z <= (i32)std::floor(b.y / 64.f); ++z)
+                    for (i32 x = (i32)std::floor(a.x / 64.f); x <= (i32)std::floor(b.x / 64.f); ++x)
+                        grid[((u64)(u32)x << 32) | (u32)z].push_back(i);
             }
             std::vector<u32> cand;
-            const i32 cx0 = (i32)std::floor(l.mn.x / kCell), cx1 = (i32)std::floor(l.mx.x / kCell);
-            const i32 cz0 = (i32)std::floor(l.mn.y / kCell), cz1 = (i32)std::floor(l.mx.y / kCell);
-            for (i32 cz = cz0; cz <= cz1; ++cz)
-                for (i32 cx = cx0; cx <= cx1; ++cx) {
-                    auto it = tile.cells.find(((u64)(u32)cx << 32) | (u32)cz);
-                    if (it != tile.cells.end()) cand.insert(cand.end(), it->second.begin(), it->second.end());
-                }
-            std::sort(cand.begin(), cand.end());
-            cand.erase(std::unique(cand.begin(), cand.end()), cand.end());
+            linesNear(m.mn, m.mx, cand);
+            std::vector<u32> seen;
             for (u32 id : cand) {
                 const Line& o = *tile.lines[id];
-                if (&o == &l) continue;
-                const u8 oc = roadClass(o.type);
-                const bool under = isRail(o.type) ? (oc != RTram && oc != RSubway)
-                                                  : (cls != RMotorway && oc == RMotorway && !(o.type & kRoadLink));
-                if (!under) continue;
-                if (o.mx.x < l.mn.x || o.mn.x > l.mx.x || o.mx.y < l.mn.y || o.mn.y > l.mx.y) continue;
+                if (&o == &m || !underOf(m, o)) continue;
+                if (o.mx.x < m.mn.x || o.mn.x > m.mx.x || o.mx.y < m.mn.y || o.mn.y > m.mx.y) continue;
                 for (size_t j = 1; j < o.pts.size(); ++j) {
                     const glm::vec2 q1 = o.pts[j - 1], q2 = o.pts[j];
-                    const glm::vec2 qmn = glm::min(q1, q2), qmx = glm::max(q1, q2);
-                    if (qmx.x < l.mn.x - 10.f || qmn.x > l.mx.x + 10.f || qmx.y < l.mn.y - 10.f || qmn.y > l.mx.y + 10.f) continue;
-                    auto itc = segGrid.find(((u64)(u32)(i32)std::floor((q1.x + q2.x) * 0.5f / 64.f) << 32) | (u32)(i32)std::floor((q1.y + q2.y) * 0.5f / 64.f));
-                    if (itc == segGrid.end()) continue;
-                    for (u32 i : itc->second) {
-                        f32 t;
-                        if (segX(dp[i - 1], dp[i], q1, q2, t)) crossAt.push_back(dist[i - 1] + (dist[i] - dist[i - 1]) * t);
-                    }
+                    const glm::vec2 a = glm::min(q1, q2), b = glm::max(q1, q2);
+                    if (b.x < m.mn.x || a.x > m.mx.x || b.y < m.mn.y || a.y > m.mx.y) continue;
+                    seen.clear();
+                    for (i32 z = (i32)std::floor(a.y / 64.f); z <= (i32)std::floor(b.y / 64.f); ++z)
+                        for (i32 x = (i32)std::floor(a.x / 64.f); x <= (i32)std::floor(b.x / 64.f); ++x) {
+                            auto itc = grid.find(((u64)(u32)x << 32) | (u32)z);
+                            if (itc == grid.end()) continue;
+                            for (u32 i : itc->second) {
+                                if (std::find(seen.begin(), seen.end(), i) != seen.end()) continue;
+                                seen.push_back(i);
+                                glm::vec2 at;
+                                if (segX(m.pts[i - 1], m.pts[i], q1, q2, at)) outP.push_back(at);
+                            }
+                        }
                 }
             }
-            if (!crossAt.empty()) {
-                // große Straßen steigen viel sanfter an (lange Rampen, lange Brücken)
-                const f32 kClear = 7.0f;
-                const bool link = (l.type & kRoadLink) != 0;
-                const f32 kRamp = link ? 70.f : cls == RMotorway ? 260.f : cls == RTrunk ? 180.f : cls == RPrimary ? 110.f : 75.f;
-                const f32 kFlat = (cls <= RTrunk && !link) ? 45.f : 18.f;
-                for (size_t i = 0; i < n; ++i) {
-                    f32 add = 0.f;
-                    for (const f32 c : crossAt) {
-                        const f32 d = std::abs(dist[i] - c);
-                        f32 w = d <= kFlat ? 1.f : d >= kFlat + kRamp ? 0.f : 1.f - (d - kFlat) / kRamp;
-                        w = w * w * (3.f - 2.f * w);
-                        add = std::max(add, kClear * w);
-                    }
-                    hs[i] += add;
+        };
+        // eigene Kreuzungen (Strecke entlang dieser Linie) und die der angrenzenden Stücke (über das Ende hinaus)
+        struct Raise { f32 along; glm::vec2 p; bool own; int end; f32 ramp, flat; };
+        std::vector<Raise> raises;
+        auto rampOf = [&](const Line& m, f32& ramp, f32& flat) {
+            const u8 c = roadClass(m.type);
+            const bool link = (m.type & kRoadLink) != 0;
+            ramp = railBridgeOf(m) || isRail(m.type) ? 300.f : link ? 70.f : c == RMotorway ? 260.f : c == RTrunk ? 180.f : c == RPrimary ? 110.f : 75.f;
+            flat = railBridgeOf(m) || isRail(m.type) ? 60.f : (c <= RTrunk && !link) ? 45.f : 18.f;
+        };
+        {
+            std::vector<glm::vec2> ps;
+            crossingsOf(l, ps);
+            f32 ramp, flat; rampOf(l, ramp, flat);
+            for (const glm::vec2& P : ps) {   // auf die (verschobene) Linie projizieren
+                f32 bestD = 1e9f, al = 0.f;
+                for (size_t i = 1; i < n; ++i) {
+                    const glm::vec2 ab = dp[i] - dp[i - 1];
+                    const f32 l2 = glm::dot(ab, ab);
+                    const f32 t = l2 > 1e-6f ? std::clamp(glm::dot(P - dp[i - 1], ab) / l2, 0.f, 1.f) : 0.f;
+                    const f32 dd = glm::length(P - (dp[i - 1] + ab * t));
+                    if (dd < bestD) { bestD = dd; al = dist[i - 1] + (dist[i] - dist[i - 1]) * t; }
                 }
+                raises.push_back({ al, P, true, -1, ramp, flat });
+            }
+        }
+        if (n >= 2 && !(l.type & kRoadTunnel)) {
+            const glm::vec2 ends[2] = { dp[0], dp[n - 1] };
+            std::vector<u32> cand;
+            linesNear(glm::min(ends[0], ends[1]) - glm::vec2(2.f), glm::max(ends[0], ends[1]) + glm::vec2(2.f), cand);
+            for (u32 id : cand) {
+                const Line& m = *tile.lines[id];
+                if (&m == &l || isRail(m.type) != isRail(l.type) || m.pts.size() < 2) continue;
+                if ((m.type & kRoadTunnel) || roadClass(m.type) == RSubway || roadClass(m.type) == RTram) continue;
+                for (int e = 0; e < 2; ++e) {
+                    const glm::vec2 E = ends[e];
+                    if (glm::length(m.pts.front() - E) > 1.5f && glm::length(m.pts.back() - E) > 1.5f) continue;
+                    std::vector<glm::vec2> ps;
+                    crossingsOf(m, ps);
+                    f32 ramp, flat; rampOf(m, ramp, flat);
+                    for (const glm::vec2& P : ps) raises.push_back({ 0.f, P, false, e, ramp, flat });
+                }
+            }
+        }
+        if (std::getenv("WG_BRDBG") && isRail(l.type) && !raises.empty())
+            std::fprintf(stderr, "RAISE type=%d n=%zu at %.0f,%.0f\n", l.type, raises.size(), dp[0].x, dp[0].y);
+        if (!raises.empty()) {
+            const f32 kClear = 7.0f;
+            for (size_t i = 0; i < n; ++i) {
+                f32 add = 0.f;
+                for (const Raise& rz : raises) {
+                    f32 d;
+                    if (rz.own) d = std::abs(dist[i] - rz.along);
+                    else {   // über das Ende hinaus: Strecke bis zum Ende + Luftlinie vom Ende zur Kreuzung
+                        const f32 toEnd = rz.end == 0 ? dist[i] : dist[n - 1] - dist[i];
+                        d = toEnd + glm::length((rz.end == 0 ? dp[0] : dp[n - 1]) - rz.p);
+                    }
+                    f32 w = d <= rz.flat ? 1.f : d >= rz.flat + rz.ramp ? 0.f : 1.f - (d - rz.flat) / rz.ramp;
+                    w = w * w * (3.f - 2.f * w);
+                    add = std::max(add, kClear * w);
+                }
+                hs[i] += add;
             }
         }
     }

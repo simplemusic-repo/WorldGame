@@ -386,6 +386,7 @@ const std::vector<GRow>& gRows() {
         { "Ansicht (F3)",  { "Hinter der Figur", "Ich-Sicht" },                 &GraphicsSettings::firstPerson },
         { "Schatten",      { "Aus", "Niedrig", "Mittel", "Hoch", "Sehr hoch" }, &GraphicsSettings::shadows },
         { "Nebel",         { "Aus", "Leicht", "Mittel", "Dicht" },             &GraphicsSettings::fog },
+        { "Dunst (Ferne)", { "Nah", "Mittel", "Weit", "Sehr weit", "Ganz weg" }, &GraphicsSettings::haze },
         { "Sichtweite",    { "Nah", "Mittel", "Weit", "Sehr weit" },            &GraphicsSettings::view },
         { "Wolken",        { "Aus", "An" },                                     &GraphicsSettings::clouds },
         { "Kantenglättung", { "Aus", "Weich", "Weich + 2x", "Weich + 4x" },     &GraphicsSettings::aa },
