@@ -574,6 +574,7 @@ int main(int /*argc*/, char** /*argv*/) {
         }
         const u64 now2 = SDL_GetPerformanceCounter();
         f32 dt = std::min((f32)(now2 - lastTime) / (f32)freq, 0.1f);
+        if (const char* fd = std::getenv("WG_FIXDT")) dt = (f32)std::atof(fd);   // Test: feste Bildzeit (z. B. 120 Hz nachstellen)
         lastTime = now2;
         fpsSmooth = fpsSmooth * 0.95f + (dt > 0.f ? 1.f / dt : 60.f) * 0.05f;
         {   // Test (WG_FPSLOG=1): Bildrate alle 3 s ins Log
@@ -832,8 +833,8 @@ int main(int /*argc*/, char** /*argv*/) {
             if (std::getenv("WG_JITLOG")) {   // Test: Höhe, Boden, Tempo je Bild
                 static int jn = 0;
                 if (jn++ < 300 && jn > 60)
-                    std::printf("JIT y=%.5f air=%d fwd=%.4f side=%.4f camY=%.5f dt=%.4f\n", player.position().y, (int)player.airborne(),
-                                player.fwdSpeed(), player.sideSpeed(), camera.position().y, (f32)dt), std::fflush(stdout);
+                    std::printf("JIT y=%.5f vis=%.5f air=%d fwd=%.4f camY=%.5f camX=%.5f dt=%.4f\n", player.position().y, player.visualPos().y, (int)player.airborne(),
+                                player.fwdSpeed(), camera.position().y, camera.position().x, (f32)dt), std::fflush(stdout);
             }
             if (fe) {
                 const glm::vec3 base = player.visualPos();

@@ -309,8 +309,10 @@ void PlayerController::moveVoxel(Window& win, f32 dt, const glm::vec3& move, f32
     } else {
         m_grounded = hitsBlocks(np - glm::vec3(0.f, 0.06f, 0.f)) && m_vy <= 0.f;
         if (m_grounded) {   // fest auf der Oberkante stehen (sonst sinkt die Figur jedes Bild ein Stück ein und zittert)
-            const f32 t = topUnder(np - glm::vec3(0.f, 0.06f, 0.f), 0.07f);
-            if (t > -1e8f && t <= np.y + 0.001f && np.y - t < 0.07f) { np.y = t; m_vy = 0.f; }
+            // auch wenn sie schon minimal eingesunken ist: bei hoher Bildrate sank sie sonst einige Bilder lang
+            // um ~1 cm ein, bis die Kollision griff, und schnappte dann zurück (Zittern im Stand)
+            const f32 t = topUnder(np - glm::vec3(0.f, 0.06f, 0.f), 0.14f);
+            if (t > -1e8f && std::abs(np.y - t) < 0.07f) { np.y = t; m_vy = 0.f; }
         }
     }
     m_pos = np;
