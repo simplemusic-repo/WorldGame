@@ -66,6 +66,7 @@ inline glm::mat4 Ry(f32 a) { return glm::rotate(glm::mat4(1.f), a, glm::vec3(0, 
 inline f32 angDiff(f32 a, f32 b) { f32 d = std::fmod(a - b + kPi, 2.f * kPi); if (d < 0) d += 2.f * kPi; return d - kPi; }
 
 constexpr f32 kHerdCell = 192.f, kPetCell = 150.f;
+constexpr f32 kRadius[4] = { 0.5f, 0.75f, 0.2f, 0.3f };   // Platzbedarf je Art (Schaf, Pferd, Katze, Hund)
 constexpr f32 kSpawnR = 230.f, kDespawnR = 330.f;
 
 } // namespace
@@ -318,6 +319,7 @@ void Animals::update(f32 dt, const glm::vec3& player, const VoxelWorld& vox, f64
     for (Animal& a : m_list) {
         const Model& M = m_model[a.sp];
         a.t += dt;
+        a.sidestepT = std::max(0.f, a.sidestepT - dt);
         const glm::vec3 toP = player - a.pos;
         const f32 dP = std::sqrt(toP.x * toP.x + toP.z * toP.z);
         // Hunde sind neugierig: kommen näher und wedeln; Katzen weichen aus, wenn man zu nah kommt
@@ -356,14 +358,13 @@ void Animals::update(f32 dt, const glm::vec3& player, const VoxelWorld& vox, f64
         if (a.speed > 0.02f) {
             const glm::vec3 fwd(std::sin(a.yaw), 0.f, std::cos(a.yaw));
             glm::vec3 np = a.pos + fwd * a.speed * dt;
-            // Abstand zu Herdengenossen
-            if (a.herd >= 0)
-                for (const Animal& o : m_list) {
-                    if (&o == &a || o.herd != a.herd) continue;
-                    glm::vec3 dd = np - o.pos; dd.y = 0.f;
-                    const f32 l2 = dd.x * dd.x + dd.z * dd.z;
-                    if (l2 < 1.0f && l2 > 1e-4f) np += dd / std::sqrt(l2) * (1.f - std::sqrt(l2)) * 0.5f;
-                }
+            // nicht durch andere Tiere laufen: Abstand nach Körpergröße
+            for (const Animal& o : m_list) {
+                if (&o == &a || std::abs(o.pos.y - a.pos.y) > 1.5f) continue;
+                glm::vec3 dd = np - o.pos; dd.y = 0.f;
+                const f32 l2 = dd.x * dd.x + dd.z * dd.z, rr = kRadius[a.sp] + kRadius[o.sp];
+                if (l2 < rr * rr && l2 > 1e-6f) np += dd / std::sqrt(l2) * (rr - std::sqrt(l2));
+            }
             // vorn prüfen: kein Wasser, keine Stufe höher als 1 Block, kein Stamm
             const glm::vec3 ahead = np + fwd * 0.4f;
             const VoxelWorld::Surface s = vox.surfaceAt((i32)std::floor(ahead.x), (i32)std::floor(ahead.z));
@@ -373,9 +374,24 @@ void Animals::update(f32 dt, const glm::vec3& player, const VoxelWorld& vox, f64
             if (blocked) { a.state = Idle; a.timer = 0.5f + rnd(m_rng); a.speed = 0.f; }
             else { a.pos.x = np.x; a.pos.z = np.z; }
         }
-        {   // Höhe sanft dem Boden nachführen
+        {   // Höhe: Stufen zügig nehmen (kein Schweben zwischen zwei Höhen)
             const VoxelWorld::Surface s = vox.surfaceAt((i32)std::floor(a.pos.x), (i32)std::floor(a.pos.z));
-            a.pos.y += ((f32)s.top + 1.f - a.pos.y) * std::min(1.f, dt * 8.f);
+            const f32 gy = (f32)s.top + 1.f;
+            const f32 dy = gy - a.pos.y;
+            a.pos.y = std::abs(dy) < 0.02f ? gy : a.pos.y + dy * std::min(1.f, dt * 22.f);
+            // nie halb über einer Kante stehen bleiben: Vorder- und Hinterende auf derselben Höhe wie die Mitte?
+            if ((a.state == Idle || a.state == Graze) && a.speed < 0.05f && a.sidestepT <= 0.f) {
+                static const f32 kReach[SpeciesCount] = { 0.55f, 0.95f, 0.25f, 0.38f };
+                const glm::vec3 fwd(std::sin(a.yaw), 0.f, std::cos(a.yaw));
+                const glm::vec3 fp = a.pos + fwd * kReach[a.sp], bp = a.pos - fwd * kReach[a.sp];
+                const VoxelWorld::Surface sf = vox.surfaceAt((i32)std::floor(fp.x), (i32)std::floor(fp.z));
+                const VoxelWorld::Surface sb = vox.surfaceAt((i32)std::floor(bp.x), (i32)std::floor(bp.z));
+                if (!sf.water && sf.top != s.top && std::abs(sf.top - s.top) <= 1) {   // ganz hinauf bzw. hinunter
+                    a.target = a.pos + fwd * (kReach[a.sp] * 2.f + 0.3f); a.state = Walk; a.timer = 3.f;
+                } else if (!sb.water && sb.top != s.top) {                              // ein Stück vor, ganz auf diese Stufe
+                    a.target = a.pos + fwd * (kReach[a.sp] + 0.3f); a.state = Walk; a.timer = 3.f;
+                }
+            }
         }
         // Gangbild
         a.phase += dt * a.speed / std::max(M.stride, 0.05f) * kPi * 0.5f;
@@ -387,6 +403,50 @@ void Animals::update(f32 dt, const glm::vec3& player, const VoxelWorld& vox, f64
         const f32 wagT = a.sp == Dog ? (dP < 6.f ? 1.f : 0.35f) : a.sp == Cat ? 0.5f : 0.25f;
         a.wag += (wagT - a.wag) * (1.f - std::exp(-dt * 3.f));
     }
+    // überlappende Tiere (auch stehende) sanft auseinanderschieben
+    for (size_t i = 0; i < m_list.size(); ++i)
+        for (size_t j = i + 1; j < m_list.size(); ++j) {
+            Animal& a = m_list[i]; Animal& b = m_list[j];
+            if (std::abs(a.pos.y - b.pos.y) > 1.5f) continue;
+            glm::vec2 dd(a.pos.x - b.pos.x, a.pos.z - b.pos.z);
+            const f32 l2 = glm::dot(dd, dd), rr = kRadius[a.sp] + kRadius[b.sp];
+            if (l2 >= rr * rr) continue;
+            const f32 l = std::sqrt(std::max(l2, 1e-6f));
+            const glm::vec2 n = l > 1e-3f ? dd / l : glm::vec2(1.f, 0.f);
+            const glm::vec2 push = n * (rr - l) * std::min(1.f, dt * 6.f) * 0.5f;
+            a.pos.x += push.x; a.pos.z += push.y; b.pos.x -= push.x; b.pos.z -= push.y;
+        }
+}
+
+glm::vec2 Animals::collide(const glm::vec3& p, f32 r) {
+    // halbe Länge und Breite des Körpers je Art (Ellipse um den Rumpf, Kopf eingeschlossen)
+    static const f32 kHalfLen[SpeciesCount] = { 0.62f, 1.05f, 0.30f, 0.45f };
+    static const f32 kHalfWid[SpeciesCount] = { 0.34f, 0.34f, 0.12f, 0.17f };
+    glm::vec2 total(0.f);
+    for (Animal& a : m_list) {
+        if (std::abs(p.y - a.pos.y) > 1.6f) continue;
+        const glm::vec2 d(p.x - a.pos.x, p.z - a.pos.z);
+        if (d.x * d.x + d.y * d.y > 4.f) continue;
+        const f32 fs = std::sin(a.yaw), fc = std::cos(a.yaw);
+        const f32 lz = d.x * fs + d.y * fc, lx = d.x * fc - d.y * fs;   // längs / quer zum Tier
+        const f32 ex = kHalfWid[a.sp] + r, ez = kHalfLen[a.sp] + r;
+        const f32 q = (lx / ex) * (lx / ex) + (lz / ez) * (lz / ez);
+        if (q >= 1.f) continue;
+        // auf den Rand der Ellipse hinausschieben
+        f32 nx = lx, nz = lz;
+        if (q < 1e-4f) { nx = ex; nz = 0.f; }
+        else { const f32 k = 1.f / std::sqrt(q); nx = lx * k; nz = lz * k; }
+        const f32 dlx = nx - lx, dlz = nz - lz;
+        total += glm::vec2(dlx * fc + dlz * fs, -dlx * fs + dlz * fc);
+        // das Tier weicht aus: 1–2 Schritte zur Seite, weg von der Figur
+        if (a.sidestepT <= 0.f && a.state != Run) {
+            const f32 side = lx > 0.f ? -1.f : 1.f;
+            const glm::vec3 right(fc, 0.f, -fs), fwd(fs, 0.f, fc);
+            a.target = a.pos + right * side * (1.2f + 0.6f * rnd(m_rng)) + fwd * 0.3f;
+            a.state = Walk; a.timer = 3.f; a.sidestepT = 2.5f;
+        }
+    }
+    return total;
 }
 
 glm::mat4 Animals::partMatrix(const Animal& a, int p) const {

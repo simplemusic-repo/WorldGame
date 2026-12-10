@@ -243,6 +243,11 @@ void FrontEnd::update(f32 dt) {
     m_screenFade = std::min(1.f, m_screenFade + dt * 3.5f);
     turn += m_turnVel * dt;
     for (auto& [id, h] : m_hover) h += ((id == m_hot ? 1.f : 0.f) - h) * (1.f - std::exp(-dt * 14.f));
+    {   // Kulisse folgt dem Volk der gezeigten Figur
+        const Look pl = previewLook();
+        const f32 want = pl.skin >= 2 ? 1.f : pl.skin >= 0 ? 0.f : m_bdMix;
+        m_bdMix += (want - m_bdMix) * (1.f - std::exp(-dt * 5.f));
+    }
     if (m_hot >= 0 && !m_hover.count(m_hot)) m_hover[m_hot] = 0.f;
 }
 
@@ -284,9 +289,16 @@ void FrontEnd::draw(UiRenderer& ui, u32 sw, u32 sh, bool worldReady, f32 loadPro
     small.color = kMuted; small.color.a = ca;
     small.outlineWidth = 0.12f;
 
-    // ohne Welt: dunkler Hintergrund; mit Welt: Vignette darüber
-    if (!worldReady) ui.rect(0, 0, W, H, { 0.05f, 0.08f, 0.12f, a });
-    ui.rect(0, 0, W, H, { 1, 1, 1, a * (screen == Screen::Login ? 1.f : 0.55f) }, m_menu->vignetteTex());
+    // Auswahl und Erstellung: eigene, gut beleuchtete Kulisse je Volk (Werkstatt der Gnome, Bergfeste der Zwerge);
+    // Einloggen: die Welt dahinter mit Vignette
+    if (showFigure() && bgfx::isValid(m_bdGnome)) {
+        ui.rect(0, 0, W, H, { 1, 1, 1, a }, m_bdGnome);
+        if (bgfx::isValid(m_bdDwarf) && m_bdMix > 0.003f) ui.rect(0, 0, W, H, { 1, 1, 1, a * m_bdMix }, m_bdDwarf);
+        ui.rect(0, 0, W, H, { 1, 1, 1, a * 0.30f }, m_menu->vignetteTex());
+    } else {
+        if (!worldReady) ui.rect(0, 0, W, H, { 0.05f, 0.08f, 0.12f, a });
+        ui.rect(0, 0, W, H, { 1, 1, 1, a * (screen == Screen::Login ? 1.f : 0.55f) }, m_menu->vignetteTex());
+    }
 
     const glm::vec4 rBack(28.f * s, H - 84.f * s, 230.f * s, 58.f * s);
     const glm::vec4 rQuit(W - 258.f * s, H - 84.f * s, 230.f * s, 58.f * s);

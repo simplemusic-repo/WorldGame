@@ -3,6 +3,7 @@
 #include "character/Look.h"
 
 #include <glm/glm.hpp>
+#include <bgfx/bgfx.h>
 #include <string>
 #include <unordered_map>
 
@@ -35,6 +36,8 @@ public:
     [[nodiscard]] bool active() const { return screen != Screen::InGame; }
     void backToSelect();
     void setNewLook(const Look& l, const std::string& name) { m_newLook = l; m_name = name; }   // Tests
+    // eigene Kulissen für Auswahl und Erstellung (je Volk), statt der Spielwelt
+    void setBackdrops(bgfx::TextureHandle gnome, bgfx::TextureHandle dwarf) { m_bdGnome = gnome; m_bdDwarf = dwarf; }
 
     Action handleInput(Window& win, u32 sw, u32 sh, bool worldReady);
     void update(f32 dt);
@@ -76,6 +79,8 @@ private:
     // Löschen bestätigen
     bool m_confirmDelete = false;
     f32  m_turnVel = 0.f;
+    bgfx::TextureHandle m_bdGnome = BGFX_INVALID_HANDLE, m_bdDwarf = BGFX_INVALID_HANDLE;
+    f32  m_bdMix = 0.f;   // 0 = Gnomen-Werkstatt, 1 = Zwergen-Bergfeste (weich überblendet)
 };
 
 } // namespace wg

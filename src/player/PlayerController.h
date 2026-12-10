@@ -41,6 +41,11 @@ public:
     void applyCamera(Camera& cam, WorldData& world, const WorldOrigin& origin) const;
 
     [[nodiscard]] glm::mat4 worldMatrix() const;
+    // seitlich wegschieben (Tiere sind fest): nur, wenn dort keine Blöcke im Weg sind
+    void nudge(const glm::vec2& d) {
+        const glm::vec3 p = m_pos + glm::vec3(d.x, 0.f, d.y);
+        if (!voxels || !hitsBlocks(p)) m_pos = p;
+    }
     [[nodiscard]] glm::vec3 position() const { return m_pos; }
     [[nodiscard]] f32  speed()    const { return m_speed; }
     [[nodiscard]] f32  fwdSpeed() const { return m_fwdSpeed; }    // in Blickrichtung (m/s, − = rückwärts)

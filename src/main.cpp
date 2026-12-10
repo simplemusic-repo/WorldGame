@@ -311,6 +311,7 @@ int main(int /*argc*/, char** /*argv*/) {
     struct Hero { int skin; const char* name; };
     const Hero heroes[] = { { 0, "Gnom Tüftler" }, { 1, "Gnomin Funke" } };
     wg::BlockFigure figure;
+    std::pair<bgfx::TextureHandle, bgfx::TextureHandle> frontBackdrops{ BGFX_INVALID_HANDLE, BGFX_INVALID_HANDLE };
     wg::Animals animals;   // Schafe, Pferde, Katzen, Hunde
     wg::Look heroLook = wg::Look::defaults(std::getenv("WG_SKIN") ? std::clamp(std::atoi(std::getenv("WG_SKIN")), 0, 3) : 0);   // Test: WG_SKIN=1 Gnomin
     if (const char* lv = std::getenv("WG_LOOK"))   // Test: WG_LOOK=Frisur,Haarfarbe,Bart,Bartfarbe
@@ -342,6 +343,14 @@ int main(int /*argc*/, char** /*argv*/) {
         figure.load(wg::Theme::file(wg::looks::skinFile(heroLook.skin)), heroLook, true);
         for (size_t i = 0; i < previews.size(); ++i) previews[i]->load(skins, heroes[i].skin, true);
         animals.init(wg::Theme::file("skins/animal_skins.jpg"));
+        {   // Kulissen der Charakterauswahl
+            static bgfx::TextureHandle bdG = BGFX_INVALID_HANDLE, bdD = BGFX_INVALID_HANDLE;
+            if (bgfx::isValid(bdG)) bgfx::destroy(bdG);
+            if (bgfx::isValid(bdD)) bgfx::destroy(bdD);
+            bdG = wg::loadTextureMipmapped(wg::Theme::file("textures/backdrop_gnome.jpg"), BGFX_SAMPLER_U_CLAMP | BGFX_SAMPLER_V_CLAMP);
+            bdD = wg::loadTextureMipmapped(wg::Theme::file("textures/backdrop_dwarf.jpg"), BGFX_SAMPLER_U_CLAMP | BGFX_SAMPLER_V_CLAMP);
+            frontBackdrops = { bdG, bdD };
+        }
         if (bgfx::isValid(moonTex)) bgfx::destroy(moonTex);
         if (bgfx::isValid(starTex)) bgfx::destroy(starTex);
         moonTex = wg::loadTextureMipmapped(wg::Theme::file("textures/moon.jpg"), BGFX_SAMPLER_U_CLAMP | BGFX_SAMPLER_V_CLAMP);
@@ -372,6 +381,7 @@ int main(int /*argc*/, char** /*argv*/) {
     chars.load();
     wg::FrontEnd front;
     front.init(&menu, &chars);
+    front.setBackdrops(frontBackdrops.first, frontBackdrops.second);
     for (const char* tv : { "WG_POS", "WG_START", "WG_CAMHIGH", "WG_CAMSIDE", "WG_MENUTEST", "WG_UITEST", "WG_TIME", "WG_NOLOGIN" })
         if (std::getenv(tv)) front.screen = wg::FrontEnd::Screen::InGame;   // Tests: direkt ins Spiel
     if (const char* fs = std::getenv("WG_FRONT"))   // Test: Seite des Vorbaus zeigen (login/select/create)
@@ -664,6 +674,7 @@ int main(int /*argc*/, char** /*argv*/) {
                     gfx.themeName = tn[(size_t)std::clamp(gfx.theme, 0, (int)tn.size() - 1)];
                     wg::Theme::select(gfx.themeName);
                     loadThemeTextures();
+                    front.setBackdrops(frontBackdrops.first, frontBackdrops.second);
                 }
                 gfx.save();
                 break;
@@ -809,6 +820,10 @@ int main(int /*argc*/, char** /*argv*/) {
                     startTeleport([&, tLat, tLon] { travelTo(tLat, tLon); });
             }
             if (control) player.update(window, dt, world, origin);
+            if (!fe) {   // Tiere sind fest: nicht hindurchlaufen, sie weichen zur Seite aus
+                const glm::vec2 push = animals.collide(player.position(), 0.3f);
+                if (push.x != 0.f || push.y != 0.f) player.nudge(push);
+            }
             // kein Bauspiel: Blöcke werden weder abgebaut noch gesetzt
             (void)mapTraveled; (void)dropOf; (void)pick; (void)clk;
             // Reisen nur über Karte und Minikarte (kein Doppelklick in die Welt)
@@ -1105,7 +1120,7 @@ int main(int /*argc*/, char** /*argv*/) {
             if (!skipped("water")) voxels.drawWater(VIEW_FAR, waterProgram, frFar, cp, kSplit * 0.98f, farEnd);
             // (die flache Wolkenfläche ist ersetzt durch Wolken mit Volumen in Himmel, Blöcken und Wasser)
             if (!skipped("vox")) voxels.draw(VIEW_NEAR, blockProgram, frNear, cp, 0.f, kSplit);
-            if (!skipped("fig") && ((!player.firstPerson && !fe) || front.showFigure())) figure.draw(VIEW_NEAR, figureProgram, figMat);   // Ich-Sicht: Figur unsichtbar (Schatten bleibt)
+            if (!skipped("fig") && !player.firstPerson && !fe) figure.draw(VIEW_NEAR, figureProgram, figMat);   // Ich-Sicht: Figur unsichtbar (Schatten bleibt)
             if (!skipped("fig") && !fe) animals.draw(VIEW_NEAR, figureProgram, cp, 160.f);
             if (!skipped("water")) voxels.drawWater(VIEW_NEAR, waterProgram, frNear, cp, 0.f, kSplit);   // durchsichtig: zuletzt
         }
@@ -1455,12 +1470,14 @@ int main(int /*argc*/, char** /*argv*/) {
                 bgfx::setUniform(u_lightColor, lc);
                 bgfx::setUniform(u_camPos, cpv);
                 bgfx::setUniform(u_shadowParams, noShadow);
+            { const float noCloud[4] = { 0.f, 0.f, 0.f, 0.f }; bgfx::setUniform(u_cloudSh, noCloud); }   // keine Wolkenschatten auf der Bühne
                 for (size_t i = 0; i < cards.size() && i < previews.size(); ++i) {
                     if (!previews[i]->valid()) continue;
                     const bgfx::ViewId pvView = (bgfx::ViewId)(10 + i);
                     const glm::vec4 r = cards[i];
                     bgfx::setViewRect(pvView, (u16)r.x, (u16)r.y, (u16)std::max(r.z, 1.f), (u16)std::max(r.w, 1.f));
                     bgfx::setViewClear(pvView, BGFX_CLEAR_DEPTH, 0, 1.f, 0);
+                    bgfx::setViewMode(pvView, bgfx::ViewMode::Sequential);
                     const glm::mat4 pv = glm::lookAt(glm::vec3(0.f, 0.80f, 3.2f), glm::vec3(0.f, 0.65f, 0.f), glm::vec3(0, 1, 0));
                     const bool hd = bgfx::getCaps()->homogeneousDepth;
                     const glm::mat4 pp = hd ? glm::perspectiveRH_NO(glm::radians(30.f), r.z / std::max(r.w, 1.f), 0.1f, 20.f)
@@ -1472,6 +1489,42 @@ int main(int /*argc*/, char** /*argv*/) {
                     previews[i]->draw(pvView, figureProgram, w);
                 }
             }
+        }
+
+        // Charakterauswahl und -erstellung: die Figur auf dem Podest der Kulisse, immer gut beleuchtet
+        if (fe && front.showFigure() && figure.valid() && bgfx::isValid(figureProgram) && front.previewLook().skin >= 0) {
+            const bgfx::ViewId fv = 15;
+            const float ld[4] = { -0.42f, -0.62f, -0.66f, 0.f };   // Licht von vorn oben links
+            float lc[4] = { 1.02f, 0.97f, 0.88f, 0.72f };   // hell und warm, gutes Umgebungslicht
+            if (std::getenv("WG_DBGRED")) { lc[0] = 3.f; lc[1] = 0.f; lc[2] = 0.f; }
+            const float cpv[4] = { 0.f, 1.05f, 5.6f, 0.f };
+            const float noShadow[4] = { 0.f, 1.f / kShadowSize, 0.f, 0.f };
+            bgfx::setUniform(u_lightDir, ld);
+            bgfx::setUniform(u_lightColor, lc);
+            bgfx::setUniform(u_camPos, cpv);
+            bgfx::setUniform(u_shadowParams, noShadow);
+            { const float noCloud[4] = { 0.f, 0.f, 0.f, 0.f }; bgfx::setUniform(u_cloudSh, noCloud); }   // keine Wolkenschatten auf der Bühne
+            bgfx::setViewRect(fv, 0, 0, (u16)sw, (u16)sh);
+            bgfx::setViewClear(fv, BGFX_CLEAR_DEPTH, 0, 1.f, 0);
+            bgfx::setViewMode(fv, bgfx::ViewMode::Sequential);   // in Aufrufreihenfolge (Licht gilt für alle Teile)
+            // Podest der Kulisse: Mitte unten (Füße bei ~79 % der Bildhöhe)
+            // Zwerge stehen auf demselben Podest und wirken entsprechend größer
+            const glm::mat4 pv = glm::lookAt(glm::vec3(0.f, 1.05f, 5.6f), glm::vec3(0.f, 0.90f, 0.f), glm::vec3(0, 1, 0));
+            const bool hd = bgfx::getCaps()->homogeneousDepth;
+            const f32 asp = (f32)sw / std::max((f32)sh, 1.f);
+            const glm::mat4 pp = hd ? glm::perspectiveRH_NO(glm::radians(30.f), asp, 0.1f, 30.f)
+                                    : glm::perspectiveRH_ZO(glm::radians(30.f), asp, 0.1f, 30.f);
+            bgfx::setViewTransform(fv, &pv[0][0], &pp[0][0]);
+            const glm::mat4 w = glm::rotate(glm::mat4(1.f), front.turn, glm::vec3(0, 1, 0));
+            bgfx::touch(fv);
+            // Licht erst jetzt setzen: Werte gelten für den nächsten Aufruf (sonst hängen sie am touch und
+            // die Figur bekäme das Licht der Spielwelt – abends dunkel und grau)
+            bgfx::setUniform(u_lightDir, ld);
+            bgfx::setUniform(u_lightColor, lc);
+            bgfx::setUniform(u_camPos, cpv);
+            bgfx::setUniform(u_shadowParams, noShadow);
+            { const float noCloud[4] = { 0.f, 0.f, 0.f, 0.f }; bgfx::setUniform(u_cloudSh, noCloud); }
+            figure.draw(fv, figureProgram, w);
         }
 
         // Charakterfenster: die eigene Figur auf ihrer Bühne (dreht sich langsam)
@@ -1486,8 +1539,10 @@ int main(int /*argc*/, char** /*argv*/) {
             bgfx::setUniform(u_lightColor, lc);
             bgfx::setUniform(u_camPos, cpv);
             bgfx::setUniform(u_shadowParams, noShadow);
+            { const float noCloud[4] = { 0.f, 0.f, 0.f, 0.f }; bgfx::setUniform(u_cloudSh, noCloud); }   // keine Wolkenschatten auf der Bühne
             bgfx::setViewRect(cv, (u16)r.x, (u16)r.y, (u16)std::max(r.z, 1.f), (u16)std::max(r.w, 1.f));
             bgfx::setViewClear(cv, BGFX_CLEAR_DEPTH, 0, 1.f, 0);
+            bgfx::setViewMode(cv, bgfx::ViewMode::Sequential);
             const f32 big = heroLook.dwarf() ? 1.12f : 1.f;   // Zwerge sind größer: etwas weiter weg
             const glm::mat4 pv = glm::lookAt(glm::vec3(0.f, 0.78f * big, 3.4f * big), glm::vec3(0.f, 0.68f * big, 0.f), glm::vec3(0, 1, 0));
             const bool hd = bgfx::getCaps()->homogeneousDepth;
@@ -1495,8 +1550,15 @@ int main(int /*argc*/, char** /*argv*/) {
             const glm::mat4 pp = hd ? glm::perspectiveRH_NO(glm::radians(30.f), asp, 0.1f, 20.f)
                                     : glm::perspectiveRH_ZO(glm::radians(30.f), asp, 0.1f, 20.f);
             bgfx::setViewTransform(cv, &pv[0][0], &pp[0][0]);
-            bgfx::touch(cv);
             const glm::mat4 w = glm::rotate(glm::mat4(1.f), 0.5f * std::sin(timeSec * 0.35f), glm::vec3(0, 1, 0));
+            bgfx::touch(cv);
+            // Licht erst jetzt setzen: Werte gelten für den nächsten Aufruf (sonst hängen sie am touch und
+            // die Figur bekäme das Licht der Spielwelt – abends dunkel und grau)
+            bgfx::setUniform(u_lightDir, ld);
+            bgfx::setUniform(u_lightColor, lc);
+            bgfx::setUniform(u_camPos, cpv);
+            bgfx::setUniform(u_shadowParams, noShadow);
+            { const float noCloud[4] = { 0.f, 0.f, 0.f, 0.f }; bgfx::setUniform(u_cloudSh, noCloud); }
             figure.draw(cv, figureProgram, w);
         }
 

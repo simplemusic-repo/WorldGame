@@ -38,6 +38,9 @@ public:
 
     // originKey: wechselt der Ursprung der Welt (Teleport), fängt alles neu an
     void update(f32 dt, const glm::vec3& player, const VoxelWorld& vox, f64 originKey);
+    // Figur (Radius r) gegen die Tiere: Verschiebung, die die Figur aus den Tieren herausschiebt;
+    // berührte Tiere machen 1–2 Schritte zur Seite
+    glm::vec2 collide(const glm::vec3& p, f32 r);
     void draw(bgfx::ViewId view, bgfx::ProgramHandle prog, const glm::vec3& cam, f32 maxDist) const;
     void drawDepth(bgfx::ViewId view, bgfx::ProgramHandle prog, const glm::vec3& center, f32 radius) const;
     [[nodiscard]] size_t count() const { return m_list.size(); }
@@ -60,6 +63,7 @@ private:
         f32 headDown = 0.f, headYaw = 0.f, wag = 0.f;
         i64 cell = 0;
         int herd = -1;
+        f32 sidestepT = 0.f;   // gerade ausgewichen (nicht sofort wieder)
     };
 
     void spawnCell(i64 key, int kind, i32 cx, i32 cz, const VoxelWorld& vox);
