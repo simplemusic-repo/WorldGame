@@ -1580,6 +1580,35 @@ VoxelWorld::Built VoxelWorld::build(const Job& job) const {
             }
         }
     }
+    // ferne Stufen: Häuser als einfache Baukörper (Dach obenauf) – Städte sind auch aus der Ferne zu sehen
+    if (L >= 1 && L <= 4) {
+        static const u8 kRoofB[6] = { BRoofRed, BRoofSlate, BRoofTileOrange, BShingleBlue, BShingleGreen, BCopperPatina };
+        const i32 wx0 = bx0 * S, wz0 = bz0 * S, wx1 = (bx0 + C) * S, wz1 = (bz0 + C) * S;
+        for (const Village& vg : vills) {
+            if (vg.x1 < wx0 - S || vg.x0 > wx1 + S || vg.z1 < wz0 - S || vg.z0 > wz1 + S) continue;
+            for (const House& hs : vg.houses) {
+                const i32 dx = (hs.rot == 1 || hs.rot == 3) ? hs.D : hs.W, dz = (hs.rot == 1 || hs.rot == 3) ? hs.W : hs.D;
+                if (hs.x0 + dx < wx0 - S || hs.x0 > wx1 + S || hs.z0 + dz < wz0 - S || hs.z0 > wz1 + S) continue;
+                const i32 topB = hs.base + 1 + 3 * std::max<i32>(hs.floors, 1) + hs.D / 4;   // Mitte der Dachschräge
+                for (i32 lz = -1; lz <= C; ++lz)
+                    for (i32 lx = -1; lx <= C; ++lx) {
+                        const f32 cx = ((f32)(bx0 + lx) + 0.5f) * (f32)S, cz = ((f32)(bz0 + lz) + 0.5f) * (f32)S;
+                        // Mitte der Säule im Haus (grob: bei großen Stufen auch, wenn das Haus die halbe Säule deckt)
+                        const f32 m = std::max(0.f, (f32)S * 0.5f - std::min(dx, dz) * 0.5f);
+                        if (cx < (f32)hs.x0 - m || cx > (f32)(hs.x0 + dx) + m || cz < (f32)hs.z0 - m || cz > (f32)(hs.z0 + dz) + m) continue;
+                        Col& c = cols[(size_t)(lz + 1) * CP + (lx + 1)];
+                        const i32 t = (i32)std::floor((f32)topB / (f32)S);
+                        if (t <= c.top || c.wtop > c.top + 1 || c.paved) continue;
+                        c.top = t;
+                        c.surf = kRoofB[std::min<u8>(hs.roof, 5)];
+                        c.sub = hs.style == 1 ? BStoneBrick : hs.style == 4 ? BCopper : hs.style == 5 ? BBrickCracked : hs.style == 2 ? BLogOak : BPlaster;
+                        c.subN = 64;
+                        c.canopyH = 0; c.noTree = true;
+                        ymax = std::max(ymax, t + 2);
+                    }
+            }
+        }
+    }
     std::vector<TreeSpec> trees;
     if (L == 0) {
         collectTrees(g, bx0, bz0, trees, vills);
