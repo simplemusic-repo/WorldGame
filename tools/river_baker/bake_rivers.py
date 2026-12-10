@@ -7,8 +7,11 @@ Nur Flüsse ab MIN_UPLAND km² Einzugsgebiet (keine Bäche). Jede Linie läuft f
 Ausgabe: "WGRV", u32 Version, u32 Anzahl Kacheln, f32 Kachelgröße (1°), dann je Kachel
 (i32 tx, i32 ty, u64 Versatz, u32 Größe) und die zstd-gepackten Kacheln. Eine Kachel:
   u32 Linien; je Linie: u32 id, u32 nachId (0 = Mündung), u16 Breite (m), u16 Tiefe (cm),
-  u8 Merkmale (1 = abflusslos), u16 Punkte, dann Punkte als i32-Deltas in 1e-6° (Länge, Breite),
-  der erste relativ zur Kachelecke (Süd-West).
+  u8 Merkmale (1 = abflusslos), u16 Punkte, dann je Punkt i32-Deltas in 1e-6° (Länge, Breite) –
+  der erste relativ zur Kachelecke (Süd-West) – und i16 Wasserspiegel (echte Meter über NN).
+
+Wasserspiegel: aus der tiefsten Höhe jedes Einzugsgebiets (RiverATLAS ele_mt_cmn) über das ganze
+Netz von der Quelle zur Mündung so berechnet, dass er nie flussabwärts steigt.
 """
 import argparse, glob, json, math, os, struct, sys
 from collections import defaultdict
@@ -44,6 +47,9 @@ def read_reaches(paths):
             d = lay.GetLayerDefn()
             f_id, f_next, f_up = find_field(d, "HYRIV_ID"), find_field(d, "NEXT_DOWN"), find_field(d, "UPLAND_SKM")
             f_q, f_endo = find_field(d, "DIS_AV_CMS"), find_field(d, "ENDORHEIC")
+            f_emin, f_eavg = find_field(d, "ELE_MT_CMN"), find_field(d, "ELE_MT_CAV")
+            if li == 0 and p == paths[0]:
+                print("Felder:", ", ".join(d.GetFieldDefn(i).GetName() for i in range(min(d.GetFieldCount(), 40))), "…")
             if not (f_id and f_next and f_up):
                 print("Ebene ohne Flussfelder:", p, lay.GetName()); continue
             if f_q is None:
@@ -69,6 +75,8 @@ def read_reaches(paths):
                     "q": float(ft.GetField(f_q) or 0.0) if f_q else 0.0,
                     "up": float(ft.GetField(f_up) or 0.0),
                     "endo": int(ft.GetField(f_endo) or 0) if f_endo else 0,
+                    "emin": float(ft.GetField(f_emin)) if f_emin and ft.GetField(f_emin) is not None else None,
+                    "eavg": float(ft.GetField(f_eavg)) if f_eavg and ft.GetField(f_eavg) is not None else None,
                     "pts": pts,
                 }
                 n += 1
@@ -102,6 +110,53 @@ def orient(reaches):
                 r["pts"].reverse()
 
 
+def levels(reaches):
+    """Wasserspiegel je Punkt: nie flussabwärts steigend, über das ganze Netz (Quelle → Mündung)."""
+    ups = defaultdict(list)
+    for rid, r in reaches.items():
+        if r["next"] in reaches:
+            ups[r["next"]].append(rid)
+    end = {}
+    order, seen = [], set()
+    # Reihenfolge: erst alle Zuflüsse, dann der Abschnitt (ohne Rekursion)
+    for root in [rid for rid, r in reaches.items() if r["next"] not in reaches]:
+        stack = [(root, False)]
+        while stack:
+            rid, done = stack.pop()
+            if done:
+                order.append(rid); continue
+            if rid in seen:
+                continue
+            seen.add(rid)
+            stack.append((rid, True))
+            for u in ups[rid]:
+                stack.append((u, False))
+    missing = 0
+    for rid in order:
+        r = reaches[rid]
+        own = r["emin"]
+        if own is None or own < -500:
+            missing += 1
+            own = min((end[u] for u in ups[rid]), default=0.0)
+        if ups[rid]:
+            start = min(end[u] for u in ups[rid])
+        else:
+            avg = r["eavg"] if r["eavg"] is not None else own
+            start = own + max(0.0, min(avg - own, 60.0)) * 0.5   # Quellabschnitt: etwas höher beginnen
+        stop = min(own, start)
+        end[rid] = stop
+        pts = r["pts"]
+        cum = [0.0]
+        for k in range(1, len(pts)):
+            cum.append(cum[-1] + math.hypot((pts[k][0] - pts[k - 1][0]) * math.cos(math.radians(pts[k][1])), pts[k][1] - pts[k - 1][1]))
+        L = cum[-1] or 1.0
+        r["lv"] = [start + (stop - start) * (c / L) for c in cum]
+    for r in reaches.values():   # nicht erreicht (Zyklen o. ä.): flach
+        if "lv" not in r:
+            r["lv"] = [r["emin"] or 0.0] * len(r["pts"])
+    print(f"Wasserspiegel: {len(order)} Abschnitte geordnet, {missing} ohne Höhenangabe")
+
+
 def bake(a):
     paths = sorted(glob.glob(os.path.join(a.src, "**", "*.shp"), recursive=True))
     paths += sorted(glob.glob(os.path.join(a.src, "**", "*.gdb"), recursive=True))
@@ -111,6 +166,7 @@ def bake(a):
     if not reaches:
         sys.exit("keine Flüsse gefunden")
     orient(reaches)
+    levels(reaches)
     tiles = defaultdict(list)
     total_km = 0.0
     for rid, r in reaches.items():
@@ -126,18 +182,18 @@ def bake(a):
         nxt = r["next"] if r["next"] in reaches else 0
         for ty in range(ty0, ty1 + 1):
             for tx in range(tx0, tx1 + 1):
-                tiles[(tx, ty)].append((rid, nxt, w, d, r["endo"], pts))
+                tiles[(tx, ty)].append((rid, nxt, w, d, r["endo"], pts, r["lv"]))
     import zstandard
     cctx = zstandard.ZstdCompressor(level=19)
     blobs = []
     for (tx, ty), lines in sorted(tiles.items(), key=lambda t: (t[0][1], t[0][0])):
         buf = bytearray(struct.pack("<I", len(lines)))
-        for rid, nxt, w, d, endo, pts in lines:
+        for rid, nxt, w, d, endo, pts, lv in lines:
             buf += struct.pack("<IIHHBH", rid & 0xFFFFFFFF, nxt & 0xFFFFFFFF, int(round(w)), int(round(d * 100)), 1 if endo else 0, min(len(pts), 65535))
             px, py = int(round(tx * 1e6)), int(round(ty * 1e6))
-            for x, y in pts[:65535]:
+            for (x, y), h in zip(pts[:65535], lv[:65535]):
                 ix, iy = int(round(x * 1e6)), int(round(y * 1e6))
-                buf += struct.pack("<ii", ix - px, iy - py)
+                buf += struct.pack("<iih", ix - px, iy - py, max(-32000, min(32000, int(round(h)))))
                 px, py = ix, iy
         blobs.append((tx, ty, cctx.compress(bytes(buf))))
     head = b"WGRV" + struct.pack("<IIf", 1, len(blobs), TILE)
