@@ -3,6 +3,7 @@
 
 #include <bgfx/bgfx.h>
 #include <future>
+#include <string>
 #include <vector>
 
 // ─────────────────────────────────────────────────────────────
@@ -22,6 +23,11 @@ class LoginGlobe {
 public:
     ~LoginGlobe();
     void init();                  // Platzhalter (blaue Kugel)
+    // vorgebackene Erde (assets/textures/globe_blocks.bin): sofort beim Start da
+    bool loadBaked(const std::string& path);
+    // Erde aus den Weltdaten backen und speichern (Werkzeug: WG_BAKEGLOBE=Pfad)
+    static bool bakeTo(WorldData* world, const std::string& path);
+    [[nodiscard]] bool real() const { return m_real; }
     void build(WorldData* world); // echte Erde im Hintergrund bauen
     void update();                // fertigen Bau hochladen
     void release();
@@ -33,6 +39,7 @@ public:
 private:
     struct Mesh { std::vector<u8> verts; std::vector<u32> idx; std::vector<u32> tex; u32 texW = 0, texH = 0; };
     static Mesh makeMesh(const std::vector<u32>& colors, const std::vector<f32>& lift, int N);
+    static void computeCells(WorldData* world, std::vector<u32>& col, std::vector<f32>& lift);
     void upload(Mesh&& m);
     bgfx::VertexBufferHandle m_vb = BGFX_INVALID_HANDLE;
     bgfx::IndexBufferHandle  m_ib = BGFX_INVALID_HANDLE;

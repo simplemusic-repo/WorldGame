@@ -536,7 +536,7 @@ void VoxelWorld::refine(i32 L, i32 cx, i32 cz, const glm::vec3& f, f32 hMin, f32
     for (i32 l = 2; l <= L; ++l) D = std::max(2.5f * (f32)(C << l), D + 1.5f * (f32)(C << l));
     // Hysterese: ein schon verfeinertes Stück bleibt fein, bis es deutlich weiter weg ist
     const u64 k0 = key(L, cx, cz);
-    const f32 thr = m_refined.count(k0) ? D * 1.15f : D;
+    const f32 thr = m_refined.count(k0) ? D * 1.3f : D;
     if (L > 0 && d < thr) {
         m_refinedNext.insert(k0);
         for (i32 k = 0; k < 4; ++k) refine(L - 1, cx * 2 + (k & 1), cz * 2 + (k >> 1), f, hMin, hMax, out);
@@ -548,8 +548,14 @@ void VoxelWorld::refine(i32 L, i32 cx, i32 cz, const glm::vec3& f, f32 hMin, f32
 void VoxelWorld::computeDesired(const glm::vec3& focus) {
     const glm::vec2 f(focus.x, focus.z);
     {
+        // Flughöhe über Grund – nur in groben Stufen und mit Hysterese übernehmen: sonst ändert jeder Hügel
+        // unter einem die Höhe, alle Stücke wechseln gleichzeitig die Detailstufe und die Landschaft
+        // sieht beim Fliegen alle paar Meter anders aus
         const i32 gt = groundTop((i32)std::floor(focus.x), (i32)std::floor(focus.z));
-        m_alt = std::max(0.f, focus.y - (f32)(gt + 1) - 30.f);
+        const f32 alt = std::max(0.f, focus.y - (f32)(gt + 1) - 30.f);
+        const f32 q = 150.f;
+        const f32 stepAlt = std::floor(alt / q) * q;
+        if (stepAlt > m_alt + 0.5f || alt < m_alt - 0.35f * q) m_alt = stepAlt;
     }
     std::vector<u64> want;
     const f32 top = (f32)(C << kMaxLevel);

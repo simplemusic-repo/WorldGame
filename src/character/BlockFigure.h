@@ -38,7 +38,8 @@ public:
 
     // fwd/side: Geschwindigkeit (m/s) relativ zur Körperrichtung
     void update(f32 dt, f32 fwd, f32 side, f32 runSpeed, bool airborne, bool swimming);
-    void swing() { m_swingT = 0.f; }   // Arm schwingen (Abbauen / Setzen)
+    void swing() { m_swingT = 0.f; }
+    void resetPose() { m_phase = m_amp = m_run = m_air = m_swim = 0.f; m_swingT = 10.f; }   // stehend, ohne Nachschwingen   // Arm schwingen (Abbauen / Setzen)
 
     void draw(bgfx::ViewId view, bgfx::ProgramHandle prog, const glm::mat4& world) const;
     void drawDepth(bgfx::ViewId view, bgfx::ProgramHandle prog, const glm::mat4& world) const;

@@ -9,6 +9,7 @@
 #include <glm/gtc/matrix_transform.hpp>
 #include <algorithm>
 #include <cmath>
+#include <cstdlib>
 
 namespace wg {
 
@@ -53,6 +54,90 @@ Faces headFaces(const Rect& face, const Rect& sideL, const Rect& sideR, const Re
     return { { sideR, sideL, top, bottom, face, top } };
 }
 
+inline f32 lumOf(const u8* p) { return 0.30f * p[0] + 0.59f * p[1] + 0.11f * p[2]; }
+inline bool inR(int x, int y, int x0, int y0, int x1, int y1) { return x >= x0 && x < x1 && y >= y0 && y < y1; }
+// Pferdebereich im Tileset (Kopfkreuz, Hals/Mähne, Rumpf, Beine, Schweif)
+inline bool horseArea(int x, int y) { return inR(x, y, 560, 40, 980, 360) || inR(x, y, 560, 355, 985, 530); }
+inline bool horseFace(int x, int y) { return inR(x, y, 702, 184, 833, 345); }
+constexpr int kEyeX = 996, kEyeY = 996;   // eigenes Augenfeld (16 × 16) in einer freien Ecke
+
+// Pferd aufbereiten: helle Reste des Hintergrunds am Rand von Körper und Beinen mit Fell füllen,
+// die gemalten Augen von der Stirn nehmen (sie sitzen jetzt als kleine Quader seitlich am Kopf)
+void prepareHorse(std::vector<u8>& img, int w) {
+    std::vector<u8> bad((size_t)w * w, 0);
+    for (int y = 40; y < 530; ++y)
+        for (int x = 560; x < 985; ++x) {
+            if (!horseArea(x, y)) continue;
+            const u8* p = &img[((size_t)y * w + x) * 4];
+            const int mx = std::max(p[0], std::max(p[1], p[2])), mn = std::min(p[0], std::min(p[1], p[2]));
+            const bool pale = (lumOf(p) > 165.f && mx - mn < 60) || (lumOf(p) > 95.f && mx - mn < 40);   // auch graue Glanzstellen
+            const bool eye = inR(x, y, 712, 224, 740, 250) || inR(x, y, 795, 224, 823, 250);
+            if (horseFace(x, y)) { if (eye && (lumOf(p) < 75.f || pale)) bad[(size_t)y * w + x] = 1; }   // Blesse bleibt
+            else if (pale) bad[(size_t)y * w + x] = 1;
+        }
+    for (int it = 0; it < 24; ++it) {   // von außen nach innen mit dem Mittel der guten Nachbarn füllen
+        bool any = false;
+        std::vector<u8> nb = bad;
+        for (int y = 41; y < 529; ++y)
+            for (int x = 561; x < 984; ++x) {
+                if (!bad[(size_t)y * w + x]) continue;
+                int r = 0, g = 0, b = 0, n = 0;
+                for (int dy = -1; dy <= 1; ++dy)
+                    for (int dx = -1; dx <= 1; ++dx) {
+                        if (bad[(size_t)(y + dy) * w + x + dx]) continue;
+                        const u8* q = &img[((size_t)(y + dy) * w + x + dx) * 4];
+                        r += q[0]; g += q[1]; b += q[2]; ++n;
+                    }
+                if (n < 2) { any = true; continue; }
+                u8* p = &img[((size_t)y * w + x) * 4];
+                p[0] = (u8)(r / n); p[1] = (u8)(g / n); p[2] = (u8)(b / n);
+                nb[(size_t)y * w + x] = 0;
+            }
+        bad.swap(nb);
+        if (!any) break;
+    }
+    // Auge: dunkelbraune Iris mit Glanzpunkt, Lidrand
+    for (int y = 0; y < 16; ++y)
+        for (int x = 0; x < 16; ++x) {
+            u8* p = &img[((size_t)(kEyeY + y) * w + kEyeX + x) * 4];
+            const bool rim = x < 2 || x > 13 || y < 2 || y > 13;
+            const bool glint = x >= 4 && x < 8 && y >= 4 && y < 8;
+            const u8 c[3] = { (u8)(glint ? 236 : rim ? 70 : 34), (u8)(glint ? 232 : rim ? 44 : 22), (u8)(glint ? 226 : rim ? 30 : 18) };
+            p[0] = c[0]; p[1] = c[1]; p[2] = c[2]; p[3] = 255;
+        }
+}
+
+inline f32 vnoise(f32 x, f32 y, u32 salt) {   // weiches Wertrauschen für Scheckflecken
+    const int xi = (int)std::floor(x), yi = (int)std::floor(y);
+    const f32 fx = x - xi, fy = y - yi;
+    auto hv = [&](int a, int b) { u32 h = (u32)a * 374761393u + (u32)b * 668265263u + salt * 2246822519u; h = (h ^ (h >> 13)) * 1274126177u; return (f32)((h ^ (h >> 16)) & 0xFFFF) / 65535.f; };
+    const f32 sx = fx * fx * (3 - 2 * fx), sy = fy * fy * (3 - 2 * fy);
+    return (hv(xi, yi) * (1 - sx) + hv(xi + 1, yi) * sx) * (1 - sy) + (hv(xi, yi + 1) * (1 - sx) + hv(xi + 1, yi + 1) * sx) * sy;
+}
+
+// Fellvarianten: 1 Rappe (schwarz), 2 Schecke (braun mit großen weißen Flecken)
+void horseCoat(std::vector<u8>& img, int w, int coat) {
+    const f32 furL = 118.f;
+    for (int y = 40; y < 530; ++y)
+        for (int x = 560; x < 985; ++x) {
+            if (!horseArea(x, y)) continue;
+            u8* p = &img[((size_t)y * w + x) * 4];
+            const f32 L = lumOf(p);
+            const bool blaze = horseFace(x, y) && L > 180.f;
+            if (blaze) continue;
+            if (coat == 1) {
+                const f32 k = std::clamp(L / furL, 0.25f, 1.6f);
+                p[0] = (u8)std::clamp(58.f * k, 0.f, 255.f); p[1] = (u8)std::clamp(50.f * k, 0.f, 255.f); p[2] = (u8)std::clamp(52.f * k, 0.f, 255.f);
+            } else if (coat == 2) {
+                if (L < 72.f) continue;   // Mähne, Schweif, Hufe bleiben dunkel
+                const f32 n = 0.65f * vnoise(x / 34.f, y / 34.f, 3) + 0.35f * vnoise(x / 13.f, y / 13.f, 5);
+                if (n < 0.56f) continue;
+                const f32 k = std::clamp(L / furL, 0.7f, 1.15f);
+                p[0] = (u8)std::clamp(236.f * k, 0.f, 255.f); p[1] = (u8)std::clamp(230.f * k, 0.f, 255.f); p[2] = (u8)std::clamp(220.f * k, 0.f, 255.f);
+            }
+        }
+}
+
 inline u32 xs(u32& s) { s ^= s << 13; s ^= s >> 17; s ^= s << 5; return s; }
 inline f32 rnd(u32& s) { return (f32)(xs(s) & 0xFFFFFF) / 16777216.f; }
 inline f32 hash01(i32 x, i32 z, u32 salt) {
@@ -78,13 +163,22 @@ void Animals::release() {
         for (Mesh& p : m.part) { if (bgfx::isValid(p.vb)) bgfx::destroy(p.vb); p.vb = BGFX_INVALID_HANDLE; p.quads = 0; }
     if (bgfx::isValid(m_ib)) bgfx::destroy(m_ib);
     if (bgfx::isValid(m_tex)) bgfx::destroy(m_tex);
+    for (auto& t : m_horseTex) { if (bgfx::isValid(t)) bgfx::destroy(t); t = BGFX_INVALID_HANDLE; }
     if (bgfx::isValid(m_sampler)) bgfx::destroy(m_sampler);
     m_ib = BGFX_INVALID_HANDLE; m_tex = BGFX_INVALID_HANDLE; m_sampler = BGFX_INVALID_HANDLE;
 }
 
 bool Animals::init(const std::string& skinFile) {
     release();
-    m_tex = loadTextureFilled(skinFile, 242, 245, 238, 40, BGFX_SAMPLER_U_CLAMP | BGFX_SAMPLER_V_CLAMP);
+    {
+        std::vector<u8> img; int w = 0, h = 0;
+        if (loadImageFilled(skinFile, 242, 245, 238, 40, img, w, h) && w == 1024 && h == 1024) {
+            prepareHorse(img, w);
+            const u64 fl = BGFX_SAMPLER_U_CLAMP | BGFX_SAMPLER_V_CLAMP;
+            for (int c = 1; c <= 2; ++c) { std::vector<u8> v = img; horseCoat(v, w, c); m_horseTex[c - 1] = createTextureRGBA(std::move(v), w, h, fl); }
+            m_tex = createTextureRGBA(std::move(img), w, h, fl);
+        }
+    }
     m_sampler = bgfx::createUniform("s_skin", bgfx::UniformType::Sampler);
     auto mesh = [&](Mesh& m, glm::vec3 pivot, std::initializer_list<std::pair<std::pair<glm::vec3, glm::vec3>, Faces>> boxes, f32 pitch = 0.f) {
         std::vector<FigVertex> v;
@@ -128,7 +222,10 @@ bool Animals::init(const std::string& skinFile) {
         // nach vorn unten zeigt – das Gesicht (Blesse) liegt dann oben vorn wie beim echten Pferd
         mesh(M.part[PHead], { 0.f, 0.72f, 0.04f }, { { { { -0.16f, -0.66f, -0.14f }, { 0.16f, 0.08f, 0.24f } },
                                                      headFaces({ 702, 184, 833, 345 }, { 571, 184, 702, 320 }, { 833, 184, 964, 320 },
-                                                               { 702, 52, 833, 182 }, { 745, 320, 795, 345 }) } }, -1.75f);
+                                                               { 702, 52, 833, 182 }, { 745, 320, 795, 345 }) },
+                                                     // Augen seitlich am Kopf (wie beim echten Pferd)
+                                                     { { { 0.155f, -0.21f, 0.06f }, { 0.178f, -0.13f, 0.15f } }, allFaces({ kEyeX, kEyeY, kEyeX + 16, kEyeY + 16 }) },
+                                                     { { { -0.178f, -0.21f, 0.06f }, { -0.155f, -0.13f, 0.15f } }, allFaces({ kEyeX, kEyeY, kEyeX + 16, kEyeY + 16 }) } }, -1.75f);
         mesh(M.part[PTail], { 0.f, 1.48f, -0.8f }, { { { { -0.08f, -0.75f, -0.14f }, { 0.08f, 0.02f, 0.03f } },
                                                        allFaces({ 920, 364, 968, 488 }) } }, 0.22f);
         legs(M, 0.19f, 0.94f, 0.62f, 0.1f, { 567, 366, 615, 522 });
@@ -230,6 +327,7 @@ void Animals::spawnTest(const glm::vec3& player, f32 heading, const VoxelWorld& 
             a.yaw = i == 0 ? std::atan2(-fwd.x, -fwd.z) + 0.8f : std::atan2(side.x, side.z);   // links schräg zur Kamera
             a.home = a.pos; a.range = 0.f; a.cell = -1;
             a.state = i == 0 ? Idle : Graze; a.timer = 1e9f; a.headDown = i == 0 ? 0.f : 1.f;
+            if (const char* cv = std::getenv("WG_COAT")) a.coat = std::atoi(cv);   // Test: Fellvariante
             m_list.push_back(a);
         }
         return;
@@ -244,7 +342,7 @@ void Animals::spawnTest(const glm::vec3& player, f32 heading, const VoxelWorld& 
             a.sp = sp; a.pos = { p.x, (f32)s.top + 1.f, p.z };
             a.yaw = std::atan2(side.x, side.z) + 0.5f * (f32)i;
             a.home = a.pos; a.range = 3.f; a.cell = -1; a.herd = sp < Cat ? 999 + sp : -1;
-            a.state = sp == Sheep && i == 0 ? Graze : Idle; a.timer = 6.f; a.seed = (f32)i;
+            a.state = sp == Sheep && i == 0 ? Graze : Idle; a.timer = 6.f; a.seed = (f32)i; a.coat = i % 3;
             m_list.push_back(a);
         }
 }
@@ -273,6 +371,7 @@ void Animals::spawnShowcase(const glm::vec3& player, const VoxelWorld& vox) {
                 a.home = { c.x, (f32)s.top + 1.f, c.z }; a.range = w.sp == Horse ? 14.f : w.sp == Sheep ? 9.f : 22.f;
                 a.cell = -2; a.herd = w.n > 1 ? herdId : -1; a.seed = rnd(m_rng) * 10.f; a.timer = rnd(m_rng) * 3.f;
                 a.state = w.sp <= Horse && rnd(m_rng) < 0.5f ? Graze : Idle;
+                if (w.sp == Horse) a.coat = placed % 3;   // zum Ansehen: je ein Brauner, Rappe und Schecke
                 m_list.push_back(a);
                 ++placed;
             }
@@ -529,6 +628,12 @@ glm::mat4 Animals::partMatrix(const Animal& a, int p) const {
 void Animals::submit(bgfx::ViewId view, bgfx::ProgramHandle prog, const Animal& a, u64 state) const {
     const glm::mat4 w = T(a.pos) * Ry(a.yaw);
     const Model& M = m_model[a.sp];
+    bgfx::TextureHandle tex = m_tex;
+    if (a.sp == Horse) {   // etwa jedes vierte Pferd ein Rappe, jedes fünfte ein Schecke
+        const f32 r = std::fmod(a.seed * 7.31f, 1.f);
+        const int coat = a.coat >= 0 ? a.coat : r < 0.55f ? 0 : r < 0.80f ? 1 : 2;
+        if (coat > 0 && bgfx::isValid(m_horseTex[coat - 1])) tex = m_horseTex[coat - 1];
+    }
     for (int p = 0; p < PartCount; ++p) {
         const Mesh& m = M.part[p];
         if (!bgfx::isValid(m.vb) || m.quads == 0) continue;
@@ -536,7 +641,7 @@ void Animals::submit(bgfx::ViewId view, bgfx::ProgramHandle prog, const Animal& 
         bgfx::setTransform(&mm[0][0]);
         bgfx::setVertexBuffer(0, m.vb);
         bgfx::setIndexBuffer(m_ib, 0, m.quads * 6);
-        bgfx::setTexture(0, m_sampler, m_tex);
+        bgfx::setTexture(0, m_sampler, tex);
         bindShadowTexture();
         Clouds::bindOro();
         bgfx::setState(state);

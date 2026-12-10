@@ -65,6 +65,7 @@ private:
         f32 headDown = 0.f, headYaw = 0.f, wag = 0.f;
         i64 cell = 0;
         int herd = -1;
+        int coat = -1;         // Pferd: 0 Brauner, 1 Rappe, 2 Schecke (−1 = nach seed)
         f32 sidestepT = 0.f;   // gerade ausgewichen (nicht sofort wieder)
     };
 
@@ -76,6 +77,7 @@ private:
     Model m_model[SpeciesCount];
     bgfx::IndexBufferHandle m_ib = BGFX_INVALID_HANDLE;
     bgfx::TextureHandle m_tex = BGFX_INVALID_HANDLE;
+    bgfx::TextureHandle m_horseTex[2] = { BGFX_INVALID_HANDLE, BGFX_INVALID_HANDLE };   // Rappe, Schecke (m_tex: Brauner)
     bgfx::UniformHandle m_sampler = BGFX_INVALID_HANDLE;
     std::vector<Animal> m_list;
     std::unordered_set<i64> m_cells;   // Zellen, deren Tiere gerade leben (Art im obersten Bit)

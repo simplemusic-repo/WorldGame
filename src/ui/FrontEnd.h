@@ -58,12 +58,12 @@ private:
     // Seite „Aussehen“: Felder (Auswahl mit Pfeilen, Farbfelder, Knöpfe)
     struct LookLayout {
         glm::vec4 panel, hairL, hairR, hairName, beardL, beardR, beardName, random, finish;
-        glm::vec4 hairSw[looks::kCount], beardSw[looks::kCount];
-        f32 hairLabelY, hairColLabelY, beardLabelY, beardColLabelY;
+        glm::vec4 hairSw[looks::kCount], beardSw[looks::kCount], toneSw[looks::kTones];
+        f32 toneLabelY, hairLabelY, hairColLabelY, beardLabelY, beardColLabelY;
     };
     LookLayout lookLayout(u32 sw, u32 sh) const;
     void turnInput(Window& win, u32 sw, u32 sh);   // Figur drehen (Knöpfe halten oder in der Mitte ziehen)
-    void drawSwatches(UiRenderer& ui, const glm::vec4* r, int sel, int idBase);
+    void drawSwatches(UiRenderer& ui, const glm::vec4* r, int sel, int idBase, int count = looks::kCount, int toneSkin = -1);
 
     GameMenu*   m_menu = nullptr;
     Characters* m_chars = nullptr;

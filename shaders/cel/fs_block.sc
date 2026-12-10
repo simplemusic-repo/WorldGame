@@ -74,22 +74,23 @@ void main()
         // Laub aus einzelnen gemalten Blättern (Alpha = Blatt), dunkle Lücken dazwischen;
         // an freien Kanten franst es blattförmig aus (keine harten Würfel)
         float needle = step(23.5, layer);
-        // Wind: ein durchgehendes Windfeld in Weltkoordinaten – die Blätter UND die ausgefransten Kanten
-        // bewegen sich, und weil benachbarte Blöcke an der gemeinsamen Kante dieselbe Stelle der Welt
-        // haben, bewegen sie sich dort genau gleich (alles bleibt zusammen, keine Risse)
-        float tt = u_cloudSh.z;
-        vec3  wp = p / S;
-        vec2  sway = vec2(sin(tt * 1.7 + dot(wp, vec3(0.83, 0.57, 0.71))) + 0.5 * sin(tt * 2.9 + dot(wp, vec3(1.9, 1.3, -1.7))),
-                          cos(tt * 1.3 + dot(wp, vec3(0.61, 0.93, 0.47))) + 0.5 * cos(tt * 2.3 + dot(wp, vec3(-1.5, 2.1, 1.6))))
-                   * mix(0.032, 0.018, needle);
-        vec4  lt = texture2DArray(s_blocks, vec3(tuv * 1.4 + sway, layer));
-        col = mix(lt.rgb * 0.42, lt.rgb, lt.a) * tint;
+        // freie Kanten dieses Blocks (Ausfransung) und Abstand dazu
         float e  = mod(floor(v_flow.x + 0.5), 16.0);
         vec4  eb4 = vec4(bitOf(e, 1.0), bitOf(e, 2.0), bitOf(e, 4.0), bitOf(e, 8.0));
         vec4  dd = vec4(buv.x, 1.0 - buv.x, buv.y, 1.0 - buv.y);
         vec4  dm = mix(vec4_splat(1.0), dd, eb4);
         float de = min(min(dm.x, dm.y), min(dm.z, dm.w));
         float band = mix(0.24, 0.36, needle) * (1.0 - smoothstep(30.0 * S, 80.0 * S, length(p - u_camPos.xyz)));
+        // Wind: durchgehendes Windfeld in Weltkoordinaten. Die Blätter innen bewegen sich, zu den freien
+        // Kanten hin läuft die Bewegung aus – die ausgefransten Ränder benachbarter Flächen stehen still
+        // und bleiben an den Ecken genau zusammen
+        float tt = u_cloudSh.z;
+        vec3  wp = p / S;
+        vec2  sway = vec2(sin(tt * 1.7 + dot(wp, vec3(0.83, 0.57, 0.71))) + 0.5 * sin(tt * 2.9 + dot(wp, vec3(1.9, 1.3, -1.7))),
+                          cos(tt * 1.3 + dot(wp, vec3(0.61, 0.93, 0.47))) + 0.5 * cos(tt * 2.3 + dot(wp, vec3(-1.5, 2.1, 1.6))))
+                   * mix(0.032, 0.018, needle) * smoothstep(0.36, 0.50, de);
+        vec4  lt = texture2DArray(s_blocks, vec3(tuv * 1.4 + sway, layer));
+        col = mix(lt.rgb * 0.42, lt.rgb, lt.a) * tint;
         if (de < band && lt.a < 0.5) discard;
     }
     if (logTop > 0.5)

@@ -318,7 +318,7 @@ int main(int /*argc*/, char** /*argv*/) {
     bool showcasePending = false;  // nach dem Betreten der Welt: Tiere rund um den Startpunkt setzen
     wg::Look heroLook = wg::Look::defaults(std::getenv("WG_SKIN") ? std::clamp(std::atoi(std::getenv("WG_SKIN")), 0, 3) : 0);   // Test: WG_SKIN=1 Gnomin
     if (const char* lv = std::getenv("WG_LOOK"))   // Test: WG_LOOK=Frisur,Haarfarbe,Bart,Bartfarbe
-        std::sscanf(lv, "%d,%d,%d,%d", &heroLook.hair, &heroLook.hairCol, &heroLook.beard, &heroLook.beardCol);
+        std::sscanf(lv, "%d,%d,%d,%d,%d", &heroLook.hair, &heroLook.hairCol, &heroLook.beard, &heroLook.beardCol, &heroLook.tone);
     std::vector<std::unique_ptr<wg::BlockFigure>> previews;
     for (size_t i = 0; i < sizeof(heroes) / sizeof(heroes[0]); ++i) previews.push_back(std::make_unique<wg::BlockFigure>());
     bgfx::TextureHandle moonTex = BGFX_INVALID_HANDLE, starTex = BGFX_INVALID_HANDLE;
@@ -544,6 +544,7 @@ int main(int /*argc*/, char** /*argv*/) {
             y = (f32)(wy + 1) - 0.10f - 0.95f;   // Spiegel 10 % unter der Blockkante, Brust auf Höhe des Spiegels
         }
         player.place({ x, y, z }, heading);
+        figure.resetPose();
     };
     auto applyView = [&] { f32 a, b; voxelView(gfx, a, b); voxels.setView(a, b); };
 
@@ -1457,8 +1458,15 @@ int main(int /*argc*/, char** /*argv*/) {
             if (front.screen == wg::FrontEnd::Screen::Login) {
                 // Einloggen: keine Spielwelt, sondern Sterne und die Erde aus Blöcken, die sich langsam dreht
                 static bool globeInit = false;
-                if (!globeInit) { loginGlobe.init(); globeInit = true; }
-                if (worldReady) loginGlobe.build(&world);
+                if (!globeInit) {   // vorgebackene Erde – sonst ersatzweise aus den Weltdaten, sobald sie geladen sind
+                    if (!loginGlobe.loadBaked(wg::Theme::file("textures/globe_blocks.bin"))) loginGlobe.init();
+                    globeInit = true;
+                }
+                if (worldReady && !loginGlobe.real()) loginGlobe.build(&world);
+                if (const char* bp = std::getenv("WG_BAKEGLOBE")) {   // Werkzeug: Erde backen
+                    static bool baked = false;
+                    if (worldReady && !baked) { baked = true; std::printf("Erdkugel gebacken: %d\n", (int)wg::LoginGlobe::bakeTo(&world, bp)); std::fflush(stdout); }
+                }
                 loginGlobe.update();
                 const f32 W = (f32)sw, H = (f32)sh;
                 const f32 tt = (f32)SDL_GetTicks64() / 1000.f;
@@ -1466,9 +1474,11 @@ int main(int /*argc*/, char** /*argv*/) {
                     const f32 t0 = (f32)k / 24.f;
                     ui.rect(0, H * t0, W, H / 24.f + 1.f, { 0.025f + 0.03f * (1.f - t0), 0.03f + 0.04f * (1.f - t0), 0.07f + 0.07f * (1.f - t0), 1.f });
                 }
-                for (u32 k = 0; k < 520; ++k) {  // Sterne, manche funkeln
+                for (u32 k = 0; k < 520; ++k) {  // Sterne ziehen ganz langsam vorbei, manche funkeln
                     u32 hsh = k * 2654435761u; hsh ^= hsh >> 15; hsh *= 2246822519u; hsh ^= hsh >> 13;
-                    const f32 x = (f32)(hsh & 0xFFFF) / 65535.f * W, y = (f32)((hsh >> 16) & 0xFFFF) / 65535.f * H;
+                    const f32 depth = 0.5f + (f32)((hsh >> 4) % 100u) / 100.f;   // nähere Sterne etwas schneller
+                    const f32 x = std::fmod((f32)(hsh & 0xFFFF) / 65535.f * W + tt * 2.2f * depth, W);
+                    const f32 y = (f32)((hsh >> 16) & 0xFFFF) / 65535.f * H;
                     const f32 big = (hsh % 23u == 0) ? 3.f : (hsh % 5u == 0 ? 2.f : 1.f);
                     const f32 tw = 0.55f + 0.45f * std::sin(tt * (0.6f + (f32)(k % 7) * 0.35f) + (f32)k);
                     const f32 warm = (f32)((hsh >> 8) % 3) * 0.06f;

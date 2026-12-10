@@ -35,6 +35,8 @@ public:
     void place(const glm::vec3& pos, f32 heading) {
         m_pos = pos; m_heading = heading; m_camYaw = heading; m_bodyYaw = heading;
         m_vy = 0.f; m_grounded = true; m_groundY = pos.y; m_stepOff = 0.f;
+        // nach Einloggen und Teleport immer stehend ankommen, egal was vorher war
+        m_speed = m_fwdSpeed = m_sideSpeed = 0.f; m_autoRun = false; m_waitRelease = true;
     }
 
     void update(Window& win, f32 dt, WorldData& world, const WorldOrigin& origin);
@@ -80,6 +82,7 @@ private:
     f32  m_speed    = 0.f;
     f32  m_fwdSpeed = 0.f, m_sideSpeed = 0.f;
     f32  m_groundY  = 0.f;
+    bool m_waitRelease = false;   // nach dem Ankommen: Lauftasten erst wieder, wenn losgelassen
     bool m_autoRun  = false;   // Daumentaste: läuft von allein
 
     f32 m_camYaw   = 0.f;    // gleiche Konvention wie m_heading

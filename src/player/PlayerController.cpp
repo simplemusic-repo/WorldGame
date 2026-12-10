@@ -72,11 +72,19 @@ void PlayerController::update(Window& win, f32 dt, WorldData& world, const World
     if (win.keyPressed(SDL_SCANCODE_W) || win.keyPressed(SDL_SCANCODE_S) || win.keyPressed(SDL_SCANCODE_UP)
         || win.keyPressed(SDL_SCANCODE_DOWN) || (lmb && rmb))
         m_autoRun = false;
+    if (m_waitRelease) {   // gerade angekommen: noch gehaltene Tasten zählen nicht
+        const bool held = win.keyDown(SDL_SCANCODE_W) || win.keyDown(SDL_SCANCODE_UP) || win.keyDown(SDL_SCANCODE_S)
+                       || win.keyDown(SDL_SCANCODE_DOWN) || win.keyDown(SDL_SCANCODE_A) || win.keyDown(SDL_SCANCODE_D)
+                       || win.keyDown(SDL_SCANCODE_LEFT) || win.keyDown(SDL_SCANCODE_RIGHT) || (lmb && rmb);
+        if (held) { m_autoRun = false; }
+        else m_waitRelease = false;
+    }
+    const bool hold = !m_waitRelease;
     // beide Maustasten zusammen: vorwärts laufen (wie in WoW)
-    const bool w = win.keyDown(SDL_SCANCODE_W) || win.keyDown(SDL_SCANCODE_UP) || (lmb && rmb) || m_autoRun;
-    const bool s = win.keyDown(SDL_SCANCODE_S) || win.keyDown(SDL_SCANCODE_DOWN);
-    const bool a = win.keyDown(SDL_SCANCODE_A) || win.keyDown(SDL_SCANCODE_LEFT);
-    const bool d = win.keyDown(SDL_SCANCODE_D) || win.keyDown(SDL_SCANCODE_RIGHT);
+    const bool w = hold && (win.keyDown(SDL_SCANCODE_W) || win.keyDown(SDL_SCANCODE_UP) || (lmb && rmb) || m_autoRun);
+    const bool s = hold && (win.keyDown(SDL_SCANCODE_S) || win.keyDown(SDL_SCANCODE_DOWN));
+    const bool a = hold && (win.keyDown(SDL_SCANCODE_A) || win.keyDown(SDL_SCANCODE_LEFT));
+    const bool d = hold && (win.keyDown(SDL_SCANCODE_D) || win.keyDown(SDL_SCANCODE_RIGHT));
     const bool q = false, e = false;   // E öffnet jetzt die Tasche (seitwärts: rechte Maustaste + A/D)
 
     f32 strafe = 0.f;   // + = links

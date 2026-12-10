@@ -22,11 +22,11 @@ struct CharInfo {
     f64  lat = 0.0, lon = 0.0;
     f32  heading = 0.f;
     bool hasPos = false;    // noch nie in der Welt: Startort
-    int  hair = 0, hairCol = 0, beard = 0, beardCol = 0;   // Aussehen (Look)
+    int  hair = 0, hairCol = 0, beard = 0, beardCol = 0, tone = 0;   // Aussehen (Look)
     std::array<u8, GearSlots> gear{};                      // angelegte Ausrüstung
 
-    [[nodiscard]] Look look() const { Look l{ skin, hair, hairCol, beard, beardCol }; l.gear = gear; return l; }
-    void setLook(const Look& l) { skin = l.skin; hair = l.hair; hairCol = l.hairCol; beard = l.beard; beardCol = l.beardCol; gear = l.gear; }
+    [[nodiscard]] Look look() const { Look l{ skin, hair, hairCol, beard, beardCol, tone }; l.gear = gear; return l; }
+    void setLook(const Look& l) { skin = l.skin; hair = l.hair; hairCol = l.hairCol; beard = l.beard; beardCol = l.beardCol; tone = l.tone; gear = l.gear; }
 };
 
 class Characters {

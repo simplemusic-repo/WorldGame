@@ -29,6 +29,7 @@ struct Look {
     int hairCol = 0;    // Haarfarbe 0–9
     int beard = 0;      // Bart 0–9 (nur Gnom und Zwerg)
     int beardCol = 0;   // Bartfarbe 0–9
+    int tone = 0;       // Hautfarbe 0–5 (0 = wie gemalt)
     std::array<u8, GearSlots> gear{};   // angelegte Ausrüstung (Gegenstands-Nr., 0 = leer)
 
     static Look defaults(int skin) {
@@ -43,7 +44,7 @@ struct Look {
     [[nodiscard]] bool dwarf() const { return skin >= 2; }
     [[nodiscard]] bool hasBeard() const { return skin == 0 || skin == 2; }
     bool operator==(const Look& o) const {
-        return skin == o.skin && hair == o.hair && hairCol == o.hairCol && beard == o.beard && beardCol == o.beardCol && gear == o.gear;
+        return skin == o.skin && hair == o.hair && hairCol == o.hairCol && beard == o.beard && beardCol == o.beardCol && tone == o.tone && gear == o.gear;
     }
     bool operator!=(const Look& o) const { return !(*this == o); }
 };
@@ -60,6 +61,9 @@ const char* hairName(int skin, int i);
 const char* beardName(int skin, int i);
 const char* colorName(int i);
 glm::vec3 color(int i);      // 0..1
+constexpr int kTones = 6;    // Hautfarben
+glm::vec3 toneColor(int skin, int i);   // 0..1 (für die Farbfelder)
+const char* toneName(int i);
 
 // Farbfelder im Tileset (Pixel bei 1024 × 1024)
 struct Patch { f32 x0, y0, x1, y1; };

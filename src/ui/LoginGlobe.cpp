@@ -120,33 +120,70 @@ void LoginGlobe::init() {
     upload(makeMesh(col, std::vector<f32>((size_t)cells, 0.f), kN));
 }
 
+void LoginGlobe::computeCells(WorldData* world, std::vector<u32>& col, std::vector<f32>& lift) {
+    const u32 W = 512, H = 256;   // reicht für 64 Säulen je Würfelseite
+    const std::vector<u32> img = WorldMap::paintWorld(world, W, H);
+    const int cells = 6 * kN * kN;
+    col.assign((size_t)cells, 0xFF808080u);
+    lift.assign((size_t)cells, 0.f);
+    const f64 cd = world->info().cellDeg;
+    for (int f = 0; f < 6; ++f)
+        for (int j = 0; j < kN; ++j)
+            for (int i = 0; i < kN; ++i) {
+                const int k = (f * kN + j) * kN + i;
+                const f32 a = -1.f + 2.f * ((f32)i + 0.5f) / (f32)kN, b = -1.f + 2.f * ((f32)j + 0.5f) / (f32)kN;
+                f64 lat, lon;
+                dirLatLon(cubeDir(f, a, b), lat, lon);
+                const u32 px = std::min<u32>(W - 1, (u32)((lon + 180.0) / 360.0 * W));
+                const u32 py = std::min<u32>(H - 1, (u32)((90.0 - lat) / 180.0 * H));
+                if (!img.empty()) col[(size_t)k] = img[(size_t)py * W + px] | 0xFF000000u;
+                f32 h = 0.f; bool water = false;
+                world->sample((i64)((90.0 - lat) / cd), (i64)((lon + 180.0) / cd), h, water);
+                if (!water && h > 0.f) {   // Land erhaben, Berge in Stufen höher
+                    const f32 e = kStep + std::min(h, 7000.f) / 7000.f * 0.055f;
+                    lift[(size_t)k] = std::round(e / kStep) * kStep;
+                }
+            }
+}
+
+bool LoginGlobe::bakeTo(WorldData* world, const std::string& path) {
+    if (!world) return false;
+    std::vector<u32> col; std::vector<f32> lift;
+    computeCells(world, col, lift);
+    FILE* f = std::fopen(path.c_str(), "wb");
+    if (!f) return false;
+    const u32 n = kN;
+    std::fwrite("WGGL", 1, 4, f);
+    std::fwrite(&n, 4, 1, f);
+    std::fwrite(col.data(), 4, col.size(), f);
+    for (f32 l : lift) { const u8 st = (u8)std::lround(l / kStep); std::fwrite(&st, 1, 1, f); }
+    std::fclose(f);
+    return true;
+}
+
+bool LoginGlobe::loadBaked(const std::string& path) {
+    FILE* f = std::fopen(path.c_str(), "rb");
+    if (!f) return false;
+    char magic[4] = {}; u32 n = 0;
+    bool ok = std::fread(magic, 1, 4, f) == 4 && std::memcmp(magic, "WGGL", 4) == 0 && std::fread(&n, 4, 1, f) == 1 && n == (u32)kN;
+    const int cells = 6 * kN * kN;
+    std::vector<u32> col((size_t)cells);
+    std::vector<u8> st((size_t)cells);
+    ok = ok && std::fread(col.data(), 4, col.size(), f) == col.size() && std::fread(st.data(), 1, st.size(), f) == st.size();
+    std::fclose(f);
+    if (!ok) return false;
+    std::vector<f32> lift((size_t)cells);
+    for (int k = 0; k < cells; ++k) lift[(size_t)k] = (f32)st[(size_t)k] * kStep;
+    upload(makeMesh(col, lift, kN));
+    m_real = true;
+    return true;
+}
+
 void LoginGlobe::build(WorldData* world) {
     if (!world || m_real || m_job.valid()) return;
-    std::fprintf(stderr, "Erdkugel: Bau beginnt\n");
     m_job = std::async(std::launch::async, [world] {
-        const u32 W = 512, H = 256;   // reicht für 64 Säulen je Würfelseite
-        const std::vector<u32> img = WorldMap::paintWorld(world, W, H);
-        const int cells = 6 * kN * kN;
-        std::vector<u32> col((size_t)cells);
-        std::vector<f32> lift((size_t)cells, 0.f);
-        const f64 cd = world->info().cellDeg;
-        for (int f = 0; f < 6; ++f)
-            for (int j = 0; j < kN; ++j)
-                for (int i = 0; i < kN; ++i) {
-                    const int k = (f * kN + j) * kN + i;
-                    const f32 a = -1.f + 2.f * ((f32)i + 0.5f) / (f32)kN, b = -1.f + 2.f * ((f32)j + 0.5f) / (f32)kN;
-                    f64 lat, lon;
-                    dirLatLon(cubeDir(f, a, b), lat, lon);
-                    const u32 px = std::min<u32>(W - 1, (u32)((lon + 180.0) / 360.0 * W));
-                    const u32 py = std::min<u32>(H - 1, (u32)((90.0 - lat) / 180.0 * H));
-                    col[(size_t)k] = img.empty() ? 0xFF808080u : (img[(size_t)py * W + px] | 0xFF000000u);
-                    f32 h = 0.f; bool water = false;
-                    world->sample((i64)((90.0 - lat) / cd), (i64)((lon + 180.0) / cd), h, water);
-                    if (!water && h > 0.f) {   // Land erhaben, Berge in Stufen höher
-                        const f32 e = kStep + std::min(h, 7000.f) / 7000.f * 0.055f;
-                        lift[(size_t)k] = std::round(e / kStep) * kStep;
-                    }
-                }
+        std::vector<u32> col; std::vector<f32> lift;
+        computeCells(world, col, lift);
         return makeMesh(col, lift, kN);
     });
 }
@@ -155,7 +192,7 @@ void LoginGlobe::update() {
     if (m_job.valid() && m_job.wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
         upload(m_job.get());
         m_real = true;
-        std::fprintf(stderr, "Erdkugel: fertig\n");
+
     }
 }
 

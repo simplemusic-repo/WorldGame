@@ -16,7 +16,7 @@ namespace {
 // Knopf-Kennungen
 enum : int { BLogin = 1, BQuit, BBack, BEnter, BCreate, BDelete, BLeft, BRight, BYes, BNo,
              BGnom, BGnomin, BZwerg, BZwergin, BMake, BCancel, BHairL, BHairR, BBeardL, BBeardR, BRandom, BFinish, BLookBack,
-             BSlot0 = 100, BHairSw0 = 200, BBeardSw0 = 220 };
+             BSlot0 = 100, BHairSw0 = 200, BBeardSw0 = 220, BToneSw0 = 240 };
 
 const glm::vec4 kTextLight(0.94f, 0.98f, 1.f, 1.f);
 const glm::vec4 kTeal(0.48f, 0.70f, 1.f, 1.f);   // Akzent: leuchtendes Himmelblau
@@ -74,7 +74,7 @@ FrontEnd::LookLayout FrontEnd::lookLayout(u32 sw, u32 sh) const {
     LookLayout L{};
     const bool gnom = m_newLook.hasBeard();
     const f32 pw = 520.f * s, px = 80.f * s;
-    const f32 ph = (gnom ? 560.f : 460.f) * s;
+    const f32 ph = (gnom ? 660.f : 560.f) * s;
     const f32 py = std::max(70.f * s, H * 0.5f - ph * 0.5f - 30.f * s);
     L.panel = { px, py, pw, ph };
     const f32 x0 = px + 44.f * s, iw = pw - 88.f * s;
@@ -83,11 +83,13 @@ FrontEnd::LookLayout FrontEnd::lookLayout(u32 sw, u32 sh) const {
         r = { x0 + iw - 58.f * s, y, 58.f * s, 54.f * s };
         name = { x0 + 66.f * s, y, iw - 132.f * s, 54.f * s };
     };
-    auto swatches = [&](f32 y, glm::vec4* out) {
-        const f32 gap = 8.f * s, sz = (iw - gap * (looks::kCount - 1)) / looks::kCount;
-        for (int i = 0; i < looks::kCount; ++i) out[i] = { x0 + (f32)i * (sz + gap), y, sz, sz };
+    auto swatches = [&](f32 y, glm::vec4* out, int n = looks::kCount) {
+        const f32 gap = 8.f * s, sz = (iw - gap * (looks::kCount - 1)) / looks::kCount;   // gleiche Feldgröße für alle Reihen
+        for (int i = 0; i < n; ++i) out[i] = { x0 + (f32)i * (sz + gap), y, sz, sz };
     };
     f32 y = py + 62.f * s;
+    L.toneLabelY = y;            swatches(y + 34.f * s, L.toneSw, looks::kTones);
+    y += 100.f * s;
     L.hairLabelY = y;            selector(y + 34.f * s, L.hairL, L.hairR, L.hairName);
     y += 108.f * s;
     L.hairColLabelY = y;         swatches(y + 34.f * s, L.hairSw);
@@ -213,6 +215,7 @@ FrontEnd::Action FrontEnd::handleInput(Window& win, u32 sw, u32 sh, bool worldRe
         if (button(BHairL, L.hairL)) lk.hair = (lk.hair + KH - 1) % KH;
         if (button(BHairR, L.hairR) || button(BHairL + 1000, L.hairName)) lk.hair = (lk.hair + 1) % KH;
         for (int i = 0; i < K; ++i) if (button(BHairSw0 + i, L.hairSw[i])) lk.hairCol = i;
+        for (int i = 0; i < looks::kTones; ++i) if (button(BToneSw0 + i, L.toneSw[i])) lk.tone = i;
         if (lk.hasBeard()) {
             if (button(BBeardL, L.beardL)) lk.beard = (lk.beard + K - 1) % K;
             if (button(BBeardR, L.beardR) || button(BBeardL + 1000, L.beardName)) lk.beard = (lk.beard + 1) % K;
@@ -220,6 +223,7 @@ FrontEnd::Action FrontEnd::handleInput(Window& win, u32 sw, u32 sh, bool worldRe
         if (button(BRandom, L.random)) {
             lk.hair = std::rand() % KH; lk.hairCol = std::rand() % K;
             lk.beard = std::rand() % K;
+            lk.tone = std::rand() % looks::kTones;
         }
         lk.beardCol = lk.hairCol;   // eine Farbe für Haar und Bart
         if (button(BFinish, L.finish) || enter) {
@@ -402,6 +406,7 @@ void FrontEnd::draw(UiRenderer& ui, u32 sw, u32 sh, bool worldReady, f32 loadPro
         drawButton(ui, BBack, rBack, "Zurück", 26.f * s);
 
         if (m_confirmDelete && n > 0) {
+            ui.begin(16, sw, sh);   // eigene Ebene nach der Figur (View 15): Rückfrage immer im Vordergrund
             ui.rect(0, 0, W, H, { 0.f, 0.02f, 0.05f, 0.55f * ca });
             const f32 dw = 560.f * s, dh = 220.f * s, dx = W * 0.5f - dw * 0.5f, dy = H * 0.5f - 130.f * s;
             ui.nineSlice(dx, dy, dw, dh, m_menu->panelTex(), { 256, 256 }, 72.f, 72.f * s, { 1, 1, 1, ca });
@@ -470,6 +475,9 @@ void FrontEnd::draw(UiRenderer& ui, u32 sw, u32 sh, bool worldReady, f32 loadPro
             xf.drawCentered(ui, nm.x + nm.z * 0.5f, nm.y + nm.w * 0.5f, 25.f * s, text, t);
         };
         char b[96];
+        std::snprintf(b, sizeof b, "Hautfarbe: %s", looks::toneName(lk.tone));
+        xf.draw(ui, lx, L.toneLabelY, 24.f * s, b, label);
+        drawSwatches(ui, L.toneSw, lk.tone, BToneSw0, looks::kTones, lk.skin);
         std::snprintf(b, sizeof b, "Frisur  (%d/%d)", lk.hair + 1, looks::hairCount(lk.skin));
         xf.draw(ui, lx, L.hairLabelY, 24.f * s, b, label);
         selector(BHairL, BHairR, L.hairL, L.hairR, L.hairName, looks::hairName(lk.skin, lk.hair));
@@ -492,9 +500,9 @@ void FrontEnd::draw(UiRenderer& ui, u32 sw, u32 sh, bool worldReady, f32 loadPro
     }
 }
 
-void FrontEnd::drawSwatches(UiRenderer& ui, const glm::vec4* r, int sel, int idBase) {
+void FrontEnd::drawSwatches(UiRenderer& ui, const glm::vec4* r, int sel, int idBase, int count, int toneSkin) {
     const f32 a = m_fade * m_screenFade;
-    for (int i = 0; i < looks::kCount; ++i) {
+    for (int i = 0; i < count; ++i) {
         const glm::vec4& q = r[i];
         const f32 h = m_hover.count(idBase + i) ? m_hover[idBase + i] : 0.f;
         const f32 g = (q.w * 0.06f) * h;   // beim Überfahren leicht größer
@@ -504,7 +512,7 @@ void FrontEnd::drawSwatches(UiRenderer& ui, const glm::vec4* r, int sel, int idB
             ui.nineSlice(b.x - 10 * e, b.y - 10 * e, b.z + 20 * e, b.w + 20 * e, m_menu->glowTex(), { 128, 64 }, 30.f, 8.f * e,
                          { 0.95f, 0.22f, 0.26f, 0.8f * a });
         ui.rect(b.x, b.y, b.z, b.w, i == sel ? glm::vec4(0.98f, 0.92f, 0.80f, a) : glm::vec4(0.04f, 0.05f, 0.07f, 0.95f * a));
-        const glm::vec3 c = looks::color(i);
+        const glm::vec3 c = toneSkin >= 0 ? looks::toneColor(toneSkin, i) : looks::color(i);
         ui.rect(b.x + e, b.y + e, b.z - 2 * e, b.w - 2 * e, { c, a });
         ui.rect(b.x + e, b.y + e, b.z - 2 * e, (b.w - 2 * e) * 0.35f, { 1.f, 1.f, 1.f, 0.18f * a });   // Glanz oben
     }

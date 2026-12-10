@@ -53,6 +53,7 @@ void Characters::load() {
             if (p.size() >= 12)   // Ausrüstung: je Platz zwei Hex-Ziffern
                 for (int g = 0; g < GearSlots && (size_t)(g * 2 + 1) < p[11].size(); ++g)
                     c.gear[(size_t)g] = (u8)std::strtoul(p[11].substr((size_t)g * 2, 2).c_str(), nullptr, 16);
+            if (p.size() >= 13) c.tone = std::clamp(std::atoi(p[12].c_str()), 0, looks::kTones - 1);   // Hautfarbe
         } else {
             const Look d = Look::defaults(c.skin);
             c.hairCol = d.hairCol; c.beardCol = d.beardCol;
@@ -71,8 +72,8 @@ void Characters::save() const {
     for (const CharInfo& c : list) {
         char gear[GearSlots * 2 + 1] = {};
         for (int g = 0; g < GearSlots; ++g) std::snprintf(gear + g * 2, 3, "%02x", c.gear[(size_t)g]);
-        std::fprintf(f, "%s|%d|%d|%.7f|%.7f|%.4f|%d|%d|%d|%d|%d|%s\n", c.name.c_str(), c.skin, c.level, c.lat, c.lon, c.heading,
-                     c.hasPos ? 1 : 0, c.hair, c.hairCol, c.beard, c.beardCol, gear);
+        std::fprintf(f, "%s|%d|%d|%.7f|%.7f|%.4f|%d|%d|%d|%d|%d|%s|%d\n", c.name.c_str(), c.skin, c.level, c.lat, c.lon, c.heading,
+                     c.hasPos ? 1 : 0, c.hair, c.hairCol, c.beard, c.beardCol, gear, c.tone);
     }
     std::fclose(f);
     std::remove(p.c_str());

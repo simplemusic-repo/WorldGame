@@ -32,6 +32,12 @@ const glm::vec3 kRGB[kCount] = {
     { 70, 178, 222 }, { 234, 96, 150 }, { 52, 48, 58 }, { 98, 62, 40 }, { 152, 78, 42 },
     { 214, 92, 44 }, { 238, 198, 98 }, { 210, 214, 222 }, { 76, 164, 86 }, { 146, 88, 206 } };
 
+const char* kToneName[kTones] = { "Wie gemalt", "Rosig", "Gebräunt", "Oliv", "Braun", "Dunkelbraun" };
+// Zielhaut (Stirn) – Eintrag 0 ist die gemalte Haut des Tilesets
+const glm::vec3 kToneRGB[kTones] = {
+    { 0, 0, 0 }, { 246, 186, 170 }, { 214, 160, 112 }, { 196, 160, 108 }, { 150, 98, 64 }, { 98, 62, 42 } };
+const glm::vec3 kNativeSkin[2] = { { 247, 214, 170 }, { 232, 180, 140 } };   // Gnome, Zwerge (Anzeige)
+
 inline f32 lum(const u8* p) { return 0.30f * p[0] + 0.59f * p[1] + 0.11f * p[2]; }
 
 inline f32 hash(int x, int y) {
@@ -70,6 +76,9 @@ const char* hairName(int skin, int i) {
 const char* beardName(int skin, int i) { return skin >= 2 ? kBeardZwerg[idx(i)] : kBeard[idx(i)]; }
 const char* colorName(int i) { return kColor[idx(i)]; }
 glm::vec3 color(int i) { return kRGB[idx(i)] / 255.f; }
+namespace { inline int tidx(int i) { return i < 0 ? 0 : i >= kTones ? kTones - 1 : i; } }
+glm::vec3 toneColor(int skin, int i) { return (tidx(i) == 0 ? kNativeSkin[skin >= 2 ? 1 : 0] : kToneRGB[tidx(i)]) / 255.f; }
+const char* toneName(int i) { return kToneName[tidx(i)]; }
 
 void paint(std::vector<u8>& img, int w, int h, const Look& lk) {
     if (w <= 0 || h <= 0 || img.size() < (size_t)w * h * 4) return;
@@ -135,6 +144,29 @@ void paint(std::vector<u8>& img, int w, int h, const Look& lk) {
         }
     const f32 Lb = lcnt ? lsum / (f32)lcnt : 128.f;
     skin = scnt ? skin / (f32)scnt : glm::vec3(240, 196, 160);
+
+    // Hautfarbe: alle hautfarbenen Pixel (Kopf, Körper, Arme, Beine) mit Schattierung umfärben
+    if (tidx(lk.tone) != 0) {
+        const glm::vec3 target = kToneRGB[tidx(lk.tone)];
+        const glm::vec3 k = target / glm::max(skin, glm::vec3(1.f));
+        const f32 ss = skin.r + skin.g + skin.b, Ls = 0.30f * skin.r + 0.59f * skin.g + 0.11f * skin.b;
+        const glm::vec2 sch(skin.r / ss, skin.g / ss);
+        for (int py = 0; py < h; ++py)
+            for (int px = 0; px < w; ++px) {
+                const int x = (int)((f32)px / sc), y = (int)((f32)py / sc);
+                if (isHairAt(x, y) || isEye(x, y)) continue;
+                u8* p = &img[((size_t)py * w + px) * 4];
+                const f32 sum = (f32)p[0] + p[1] + p[2], L = lum(p);
+                if (sum < 30.f || L < 0.30f * Ls || L > 1.25f * Ls) continue;
+                const glm::vec2 ch((f32)p[0] / sum, (f32)p[1] / sum);
+                const f32 d = glm::length(ch - sch);
+                if (d > 0.06f) continue;
+                const f32 wgt = std::clamp((0.06f - d) / 0.025f, 0.f, 1.f);   // weicher Übergang am Rand
+                const glm::vec3 c(p[0], p[1], p[2]);
+                put(p, glm::mix(c, c * k, wgt));
+            }
+        skin = target;
+    }
 
     const int native = Look::nativeColor(lk.skin);
     const glm::vec3 hairC = kRGB[idx(lk.hairCol)];
