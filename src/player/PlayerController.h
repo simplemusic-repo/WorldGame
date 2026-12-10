@@ -60,6 +60,7 @@ public:
     const DetailPatch* ground = nullptr;   // feiner Boden (falls vorhanden)
     const RockField*   rocks  = nullptr;
     const TreeField*   trees  = nullptr;
+    bool mouseBlocked = false;   // Maustasten gehören gerade der Oberfläche (Klick auf eine Leiste)
     const VoxelWorld*  voxels = nullptr;   // Blockwelt: Kollision mit Blöcken   // Stämme und Tafelberge sind fest   // Steine: fest, man kann draufspringen
 
     f32 runSpeed    = 6.0f;    // m/s (normales Laufen)

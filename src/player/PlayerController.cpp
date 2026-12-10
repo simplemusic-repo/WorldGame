@@ -38,8 +38,9 @@ f32 groundY(WorldData& world, const WorldOrigin& o, const glm::vec3& p, const De
 
 void PlayerController::update(Window& win, f32 dt, WorldData& world, const WorldOrigin& origin) {
     // ── Maus ──────────────────────────────────────────────────
-    const bool lmb = win.mouseButtonDown(SDL_BUTTON_LEFT);
-    const bool rmb = win.mouseButtonDown(SDL_BUTTON_RIGHT);
+    // Klicks auf Leisten und Fenster drehen nie die Kamera (der Zeiger bleibt sichtbar)
+    const bool lmb = !mouseBlocked && win.mouseButtonDown(SDL_BUTTON_LEFT);
+    const bool rmb = !mouseBlocked && win.mouseButtonDown(SDL_BUTTON_RIGHT);
     SDL_SetRelativeMouseMode((lmb || rmb) ? SDL_TRUE : SDL_FALSE);
     i32 mdx = 0, mdy = 0;
     win.mouseRelMotion(mdx, mdy);
@@ -225,7 +226,7 @@ void PlayerController::moveVoxel(Window& win, f32 dt, const glm::vec3& move, f32
         m_vy = 0.f;
     }
     const glm::vec3 before = m_pos;
-    const bool rmb = win.mouseButtonDown(SDL_BUTTON_RIGHT), lmb = win.mouseButtonDown(SDL_BUTTON_LEFT);
+    const bool rmb = !mouseBlocked && win.mouseButtonDown(SDL_BUTTON_RIGHT), lmb = !mouseBlocked && win.mouseButtonDown(SDL_BUTTON_LEFT);
     // waagerecht, Achse für Achse; eine Blockstufe steigt man von selbst hinauf
     const glm::vec3 dv = move * speed * dt;
     for (int ax = 0; ax < 2; ++ax) {

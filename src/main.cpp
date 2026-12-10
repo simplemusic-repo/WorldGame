@@ -819,6 +819,26 @@ int main(int /*argc*/, char** /*argv*/) {
                 if (worldMap.handleMinimapInput(window, sw, sh, pLat, pLon, tLat, tLon))
                     startTeleport([&, tLat, tLon] { travelTo(tLat, tLon); });
             }
+            {   // Druck auf eine Leiste (Aktions-, Taschenleiste, Minikarte): bis zum Loslassen gehört die Maus der Oberfläche
+                static bool uiPress = false, wasDown = false;
+                const bool anyDown = window.mouseButtonDown(SDL_BUTTON_LEFT) || window.mouseButtonDown(SDL_BUTTON_RIGHT);
+                if (anyDown && !wasDown) {   // eben gedrückt: wo?
+                    f32 mx = 0.f, my = 0.f;
+                    window.mousePosPixels(mx, my);
+                    const f32 slot = std::round(std::clamp((f32)sh * 0.055f, 40.f, 76.f));
+                    const f32 barTop = (f32)sh - slot - std::round(slot * 0.55f) - slot * 0.45f;
+                    const f32 actW = 9.f * slot + 8.f * std::round(slot * 0.12f);
+                    const bool overAction = my >= barTop && std::abs(mx - (f32)sw * 0.5f) <= actW * 0.5f + slot * 1.3f;
+                    const f32 bsl = std::round(slot * 0.9f), bagW = 5.f * bsl + 4.f * std::round(bsl * 0.14f);
+                    const bool overBags = my >= barTop && mx >= (f32)sw - bagW - slot * 1.6f;
+                    const bool overMini = mx >= (f32)sw - (f32)sh * 0.24f && my <= (f32)sh * 0.30f;
+                    uiPress = overAction || overBags || overMini;
+                }
+                if (!anyDown) uiPress = false;
+                wasDown = anyDown;
+                player.mouseBlocked = uiPress;
+                if (uiPress) SDL_SetRelativeMouseMode(SDL_FALSE);
+            }
             if (control) player.update(window, dt, world, origin);
             if (!fe) {   // Tiere sind fest: nicht hindurchlaufen, sie weichen zur Seite aus
                 const glm::vec2 push = animals.collide(player.position(), 0.3f);
@@ -1295,7 +1315,7 @@ int main(int /*argc*/, char** /*argv*/) {
                                  std::round(bsl * 0.6f), { 1, 1, 1, 1 });
                     const bool shift = window.keyDown(SDL_SCANCODE_LSHIFT) || window.keyDown(SDL_SCANCODE_RSHIFT);
                     for (int b = 0; b < 5; ++b) {
-                        const f32 x = barX + (f32)b * (bsl + bgap);
+                        const f32 x = barX + (f32)(4 - b) * (bsl + bgap);   // Rucksack ganz rechts, weitere Taschen links davon
                         const bool over = mx >= x && mx < x + bsl && my >= barY && my < barY + bsl;
                         const bool lit = b == 0 && bagOpen;
                         const f32 fr = std::round(bsl * (over ? 0.08f : 0.05f));
