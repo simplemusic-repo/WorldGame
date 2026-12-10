@@ -325,7 +325,9 @@ int main(int /*argc*/, char** /*argv*/) {
     int chestHover = -1, chestOpening = -1, lootChest = -1;
     f32 chestOpenT = 0.f, rmbT = 0.f, rmbX = 0.f, rmbY = 0.f, lootEmptyT = 0.f;
     int rmbChest = -1;
-    glm::vec4 bagWinRect(0.f);   // Rucksackfenster (vom letzten Bild): Klicks darauf gehören der Oberfläche
+    glm::vec4 bagWinRect(0.f);
+    struct Thrown { wg::ItemStack st; f32 x, y, vx, vy, t; };
+    std::vector<Thrown> thrown;   // weggeworfene Gegenstände (fliegen im Bogen davon und sind weg)   // Rucksackfenster (vom letzten Bild): Klicks darauf gehören der Oberfläche
     bool prevRmbW = false, lootPrevL = false, lootPrevR = false;
     glm::vec3 openStartPos(0.f);
     // Beutefenster: Rahmen und Felder (je Stück ein Feld)
@@ -1587,7 +1589,11 @@ int main(int /*argc*/, char** /*argv*/) {
                                 if (d) toasts.push_back({ std::string("Erhalten: ") + d->name, wg::qualityColor(d->quality), 0.f });
                                 return true;
                             }
-                            toasts.push_back({ "Die Tasche ist voll.", glm::vec3(1.f, 0.4f, 0.35f), 0.f });
+                            // wie in WoW: rote Meldung oben (nicht mehrfach stapeln, bei erneutem Klick neu anzeigen)
+                            const std::string full = "Deine Tasche ist voll.";
+                            auto it = std::find_if(toasts.begin(), toasts.end(), [&](const Toast& t) { return t.text == full; });
+                            if (it != toasts.end()) it->t = 0.f;
+                            else toasts.push_back({ full, glm::vec3(1.f, 0.22f, 0.18f), 0.f });
                             return false;
                         };
                         if ((lP || rP) && overX) lootChest = -1;
@@ -1732,11 +1738,27 @@ int main(int /*argc*/, char** /*argv*/) {
                         const int g = t - 100;
                         if (const u8 id = heroLook.gear[(size_t)g]) { inv.held = { id, 1 }; setGear(g, 0); inv.dirty = true; }
                     };
+                    // außerhalb von Tasche, Charakterfenster und Leisten: Gehaltenes wegwerfen
+                    auto inR = [&](const glm::vec4& r) { return mx >= r.x && mx <= r.x + r.z && my >= r.y && my <= r.y + r.w; };
+                    const bool overUi = hover >= 0 || gearHover >= 0 || (bagOpen && inR(bagWinRect)) || (charWin.open && inR(charWin.layout(sw, sh).panel))
+                                     || my > (f32)sh - slot * 2.2f;
+                    auto throwAway = [&] {
+                        if (inv.held.empty()) return;
+                        const f32 dir = mx < (f32)sw * 0.5f ? -1.f : 1.f;
+                        thrown.push_back({ inv.held, mx - slot * 0.5f, my - slot * 0.5f, dir * (220.f + 120.f * (f32)(thrown.size() % 3)), -520.f, 0.f });
+                        if (const wg::GearDef* d = wg::gearDef(inv.held.id)) toasts.push_back({ std::string(d->name) + " weggeworfen", glm::vec3(0.75f), 0.f });
+                        inv.held = {};
+                        inv.dirty = true;
+                        dragFrom = -1;
+                    };
                     if (lPress && target >= 0) {
                         if (inv.held.empty()) { pick(target); dragFrom = inv.held.empty() ? -1 : target; }
                         else { place(target); dragFrom = -1; }
+                    } else if (lPress && !inv.held.empty() && !overUi) {
+                        throwAway();
                     } else if (lRelease) {
                         if (dragFrom >= 0 && target >= 0 && target != dragFrom && !inv.held.empty()) place(target);
+                        else if (dragFrom >= 0 && !overUi && !inv.held.empty()) throwAway();   // aus der Tasche gezogen und draußen losgelassen
                         dragFrom = -1;
                     }
                     if (rPress && inv.held.empty()) {
@@ -1782,6 +1804,13 @@ int main(int /*argc*/, char** /*argv*/) {
                             uiFont.draw(ui, mx + 14.f, my - 10.f, tp * 0.8f, std::string(wg::gearSlotName(gearHover)) + " – leer", ts);
                         }
                     }
+                    for (Thrown& t : thrown) {   // weggeworfen: im Bogen davon, wird kleiner und ist weg
+                        t.t += (f32)dt;
+                        const f32 k = std::clamp(t.t / 0.75f, 0.f, 1.f), sz = slot * (1.f - k);
+                        const f32 x = t.x + t.vx * t.t + slot * 0.5f * k, y = t.y + t.vy * t.t + 1300.f * t.t * t.t + slot * 0.5f * k;
+                        if (sz > 2.f) drawItem(x, y, sz, t.st);
+                    }
+                    thrown.erase(std::remove_if(thrown.begin(), thrown.end(), [](const Thrown& t) { return t.t > 0.75f; }), thrown.end());
                     drawItem(mx - slot * 0.5f, my - slot * 0.5f, slot, inv.held);   // gehaltener Gegenstand am Zeiger
                 } else { prevLDown = prevRDown = false; dragFrom = -1; }
             }

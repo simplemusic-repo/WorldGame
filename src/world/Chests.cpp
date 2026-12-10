@@ -799,7 +799,10 @@ void Chests::updateParticles(f32 dt, const glm::vec3& cam) {
         p.age += dt;
         p.p += p.v * dt;
         if (p.kind == 1) { p.v.x += (0.25f - p.v.x) * dt * 0.4f; p.v *= 1.f - 0.12f * dt; }   // Rauch treibt leicht mit dem Wind
-        else if (p.kind == 0) { p.v.x += (rnd(m_prng) - 0.5f) * dt * 1.6f; p.v.z += (rnd(m_prng) - 0.5f) * dt * 1.6f; }   // Flammen züngeln
+        else if (p.kind == 0) {   // Flammen züngeln (große des Lagerfeuers ruhiger)
+            const f32 j = p.size > 0.22f ? 0.5f : 1.6f;
+            p.v.x += (rnd(m_prng) - 0.5f) * dt * j; p.v.z += (rnd(m_prng) - 0.5f) * dt * j;
+        }
         else p.v.y -= 1.2f * dt;   // Funken werden langsamer
     }
     m_parts.erase(std::remove_if(m_parts.begin(), m_parts.end(), [](const Particle& p) { return p.age >= p.life; }), m_parts.end());
@@ -834,13 +837,13 @@ void Chests::updateParticles(f32 dt, const glm::vec3& cam) {
     for (Fire& f : m_fires) {
         if (glm::distance(f.pos, cam) > 55.f) continue;
         const glm::vec3 base = f.pos + glm::vec3(0.f, 0.08f, 0.f);
-        emit(f.acc, 110.f, [&] {
-            Particle p; p.kind = 0; p.p = base + jitter(0.30f);
-            const f32 c = 1.f - glm::length(glm::vec2(p.p.x - base.x, p.p.z - base.z)) / 0.30f;   // in der Mitte höher
-            p.v = glm::vec3((base.x - p.p.x) * 0.8f, 0.7f + c * 0.9f + rnd(m_prng) * 0.4f, (base.z - p.p.z) * 0.8f);
-            p.life = 0.45f + rnd(m_prng) * 0.45f; p.size = 0.26f + rnd(m_prng) * 0.16f + 0.1f * c; return p;
+        emit(f.acc, 55.f, [&] {   // ruhig lodernd: weniger, langsamer, länger
+            Particle p; p.kind = 0; p.p = base + jitter(0.28f);
+            const f32 c = 1.f - glm::length(glm::vec2(p.p.x - base.x, p.p.z - base.z)) / 0.28f;   // in der Mitte höher
+            p.v = glm::vec3((base.x - p.p.x) * 0.45f, 0.38f + c * 0.45f + rnd(m_prng) * 0.2f, (base.z - p.p.z) * 0.45f);
+            p.life = 0.8f + rnd(m_prng) * 0.5f; p.size = 0.28f + rnd(m_prng) * 0.12f + 0.1f * c; return p;
         });
-        emit(f.acc2, 5.f, [&] {
+        emit(f.acc2, 2.0f, [&] {
             Particle p; p.kind = 2; p.p = base + jitter(0.25f);
             p.v = glm::vec3((rnd(m_prng) - 0.5f) * 0.8f, 1.8f + rnd(m_prng) * 1.4f, (rnd(m_prng) - 0.5f) * 0.8f);
             p.life = 0.8f + rnd(m_prng) * 0.8f; p.size = 0.03f; return p;
