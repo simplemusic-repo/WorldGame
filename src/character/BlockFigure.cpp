@@ -8,6 +8,7 @@
 #include <cmath>
 #include <vector>
 #include <string>
+#include <unordered_map>
 
 namespace wg {
 
@@ -131,7 +132,8 @@ void BlockFigure::release() {
 
 namespace {
 // gefülltes Tileset im RAM (für jedes Aussehen wird eine bemalte Kopie hochgeladen)
-struct SkinCache { std::string path; std::vector<u8> rgba; int w = 0, h = 0; } g_skin;
+struct SkinImage { std::vector<u8> rgba; int w = 0, h = 0; };
+std::unordered_map<std::string, SkinImage> g_skins;
 
 // Frisur und Bart als zusätzliche Quader am Kopf (Einheiten relativ zum Halsgelenk:
 // Kopf x ±4,25, y 0…10, z ±4,25, Gesicht vorn bei +z)
@@ -152,6 +154,110 @@ void addLookParts(std::vector<FigVertex>& v, const PartDef& head, const Look& lk
         box({ x0, y0, z0 }, { x1, y1, z1 }, H);
         if (bandY > -90.f) box({ x0 - 0.2f, bandY, z0 - 0.2f }, { x1 + 0.2f, bandY + 0.9f, z1 + 0.2f }, T);
     };
+    if (lk.skin == 2) {   // Zwerg: üppiges Haar, Bart immer mit Länge
+        switch (lk.hair) {
+        case 2:   // Kriegerzopf
+            tail(-1.0f, 1.0f, -4.5f, 6.0f, -5.8f, -4.3f, 4.8f);
+            box({ -1.2f, -1.6f, -6.0f }, { 1.2f, -0.8f, -4.1f }, T);
+            box({ -0.7f, -5.6f, -5.6f }, { 0.7f, -4.5f, -4.6f }, H);
+            break;
+        case 3:   // Kriegerknoten
+            box({ -2.2f, 9.6f, -4.0f }, { 2.2f, 12.8f, -0.4f }, H);
+            box({ -2.3f, 9.6f, -4.1f }, { 2.3f, 10.3f, -0.3f }, T);
+            break;
+        case 4:   // Irokese, breit und hoch
+            box({ -1.0f, 9.8f, -4.6f }, { 1.0f, 11.8f, -1.5f }, H);
+            box({ -1.0f, 9.8f, -1.5f }, { 1.0f, 12.9f, 1.5f }, H);
+            box({ -1.0f, 9.8f, 1.5f }, { 1.0f, 13.6f, 4.6f }, H);
+            break;
+        case 5:   // lange Mähne
+            box({ -4.6f, -5.0f, -4.9f }, { 4.6f, 9.9f, -2.8f }, H);
+            for (const f32 sx : { -1.f, 1.f }) box({ sx * 3.9f, -1.0f, -4.6f }, { sx * 4.75f, 9.7f, -0.8f }, H);
+            break;
+        case 6:   // wilde Mähne
+            box({ -5.0f, 4.5f, -5.2f }, { 5.0f, 11.4f, 3.0f }, H);
+            box({ -4.6f, 8.4f, 3.6f }, { 4.6f, 10.8f, 4.9f }, H);
+            box({ -4.8f, -2.0f, -5.0f }, { 4.8f, 4.5f, -3.0f }, H);
+            break;
+        case 7:   // Wikingerzöpfe
+            for (const f32 sx : { -1.f, 1.f }) {
+                const f32 cx = sx * 4.9f;
+                tail(cx - 0.7f, cx + 0.7f, -5.0f, 5.5f, 0.9f, 2.3f, -1.4f);
+                box({ cx - 0.9f, 2.0f, 0.7f }, { cx + 0.9f, 2.8f, 2.5f }, T);
+            }
+            break;
+        case 8:   // geflochtene Mähne: lang mit zwei Zöpfen auf dem Rücken
+            box({ -4.6f, 0.5f, -4.9f }, { 4.6f, 9.9f, -2.8f }, H);
+            for (const f32 sx : { -1.f, 1.f }) {
+                const f32 cx = sx * 2.2f;
+                tail(cx - 0.8f, cx + 0.8f, -6.5f, 1.0f, -5.4f, -4.0f, -1.5f);
+                box({ cx - 1.0f, -5.0f, -5.6f }, { cx + 1.0f, -4.2f, -3.8f }, T);
+            }
+            break;
+        case 9:   // Schmiedeknoten: kleiner Knoten oben, kurze Seitenzöpfe
+            box({ -1.3f, 10.0f, -1.6f }, { 1.3f, 12.6f, 1.0f }, H);
+            box({ -1.4f, 10.0f, -1.7f }, { 1.4f, 10.6f, 1.1f }, T);
+            for (const f32 sx : { -1.f, 1.f }) {
+                const f32 cx = sx * 4.9f;
+                tail(cx - 0.6f, cx + 0.6f, 0.0f, 5.0f, 0.9f, 2.1f, 0.8f);
+            }
+            break;
+        default: break;   // klassisch, Haarkranz (gemalt)
+        }
+        auto beardBase = [&] { box({ -3.0f, -1.6f, 3.0f }, { 3.0f, 0.5f, 4.8f }, B); };
+        switch (lk.beard) {
+        case 0:   // Vollbart mit runder Spitze
+            beardBase();
+            box({ -1.6f, -3.0f, 3.3f }, { 1.6f, -1.6f, 4.6f }, B);
+            break;
+        case 1:   // langer Bart
+            box({ -3.4f, -5.0f, 3.0f }, { 3.4f, 0.5f, 4.9f }, B);
+            box({ -2.4f, -7.0f, 3.3f }, { 2.4f, -5.0f, 4.7f }, B);
+            box({ -1.2f, -8.2f, 3.6f }, { 1.2f, -7.0f, 4.4f }, B);
+            break;
+        case 2:   // geflochten mit Goldringen
+            beardBase();
+            box({ -1.0f, -7.5f, 3.3f }, { 1.0f, -1.6f, 4.6f }, B);
+            box({ -1.2f, -3.6f, 3.1f }, { 1.2f, -2.9f, 4.8f }, T);
+            box({ -1.2f, -6.0f, 3.1f }, { 1.2f, -5.3f, 4.8f }, T);
+            box({ -0.6f, -8.4f, 3.5f }, { 0.6f, -7.5f, 4.4f }, B);
+            break;
+        case 3:   // zwei Zöpfe
+            beardBase();
+            for (const f32 sx : { -1.f, 1.f }) {
+                box({ sx * 0.5f, -7.0f, 3.3f }, { sx * 2.1f, -1.6f, 4.6f }, B);
+                box({ sx * 0.35f, -4.6f, 3.1f }, { sx * 2.25f, -3.9f, 4.8f }, T);
+            }
+            break;
+        case 4:   // Gabelbart
+            beardBase();
+            for (const f32 sx : { -1.f, 1.f }) {
+                box({ sx * 0.3f, -6.0f, 3.2f }, { sx * 2.6f, -1.6f, 4.7f }, B);
+                box({ sx * 0.8f, -7.6f, 3.4f }, { sx * 2.2f, -6.0f, 4.5f }, B);
+            }
+            break;
+        case 5:   // Fächerbart
+            box({ -4.7f, -3.0f, 2.9f }, { 4.7f, 0.5f, 4.9f }, B);
+            box({ -3.6f, -4.4f, 3.1f }, { 3.6f, -3.0f, 4.7f }, B);
+            break;
+        case 6:   // Gürtelbart
+            box({ -3.2f, -6.0f, 3.0f }, { 3.2f, 0.5f, 4.9f }, B);
+            box({ -2.4f, -10.0f, 3.2f }, { 2.4f, -6.0f, 4.7f }, B);
+            box({ -1.4f, -12.0f, 3.4f }, { 1.4f, -10.0f, 4.5f }, B);
+            box({ -2.6f, -9.0f, 3.0f }, { 2.6f, -8.3f, 4.9f }, T);
+            break;
+        case 9:   // Ringbart: drei Zöpfchen mit Goldringen
+            beardBase();
+            for (const f32 cx : { -1.9f, 0.f, 1.9f }) {
+                box({ cx - 0.5f, -5.2f, 3.4f }, { cx + 0.5f, -1.6f, 4.5f }, B);
+                box({ cx - 0.65f, -3.8f, 3.25f }, { cx + 0.65f, -3.2f, 4.65f }, T);
+                box({ cx - 0.4f, -5.9f, 3.5f }, { cx + 0.4f, -5.2f, 4.4f }, T);
+            }
+            break;
+        default: break;   // kurz gestutzt, Backenbart: nur gemalt
+        }
+        return;
+    }
     if (lk.skin == 0) {
         switch (lk.hair) {
         case 2:   // Zopf
@@ -227,7 +333,16 @@ void addLookParts(std::vector<FigVertex>& v, const PartDef& head, const Look& lk
         }
         return;
     }
-    // Gnomin
+    // Gnomin und Zwergin
+    if (lk.skin == 3 && lk.hair == 5) {   // Zwergin: Zopfkranz rund um den Kopf mit Goldspangen
+        box({ -4.6f, 9.0f, 4.0f }, { 4.6f, 10.4f, 4.8f }, H);
+        box({ -4.6f, 9.0f, -4.8f }, { 4.6f, 10.4f, -4.0f }, H);
+        for (const f32 sx : { -1.f, 1.f }) {
+            box({ sx * 4.0f, 9.0f, -4.8f }, { sx * 4.8f, 10.4f, 4.8f }, H);
+            box({ sx * 4.1f, 9.2f, 1.6f }, { sx * 4.95f, 10.2f, 2.6f }, T);
+        }
+        return;
+    }
     switch (lk.hair) {
     case 0:   // zwei Zöpfe seitlich am Hinterkopf
         for (const f32 sx : { -1.f, 1.f })
@@ -286,14 +401,13 @@ void addLookParts(std::vector<FigVertex>& v, const PartDef& head, const Look& lk
 
 bool BlockFigure::load(const std::string& skinFile, const Look& lookIn, bool reloadTexture) {
     Look look = lookIn;
-    look.skin = std::clamp(look.skin, 0, 1);
+    look.skin = std::clamp(look.skin, 0, looks::kRaces - 1);
     if (!reloadTexture && m_loaded && look == m_look && valid()) return true;
-    if (reloadTexture || g_skin.path != skinFile || g_skin.rgba.empty()) {
+    if (reloadTexture) g_skins.erase(skinFile);
+    SkinImage& g_skin = g_skins[skinFile];
+    if (g_skin.rgba.empty())
         // heller Hintergrund des Tilesets (zwischen Fingern, an Rändern) mit Hautfarbe der Nachbarn füllen
-        g_skin = {};
-        g_skin.path = skinFile;
         if (!loadImageFilled(skinFile, 244, 245, 237, 40, g_skin.rgba, g_skin.w, g_skin.h)) g_skin.rgba.clear();
-    }
     if (bgfx::isValid(m_tex)) { bgfx::destroy(m_tex); m_tex = BGFX_INVALID_HANDLE; }
     if (!g_skin.rgba.empty()) {
         std::vector<u8> img = g_skin.rgba;
@@ -304,7 +418,7 @@ bool BlockFigure::load(const std::string& skinFile, const Look& lookIn, bool rel
     if (!bgfx::isValid(m_sampler)) m_sampler = bgfx::createUniform("s_skin", bgfx::UniformType::Sampler);
     for (int p = 0; p < Count; ++p) {
         std::vector<FigVertex> v;
-        const PartDef& pd = kSkinParts[look.skin][p];
+        const PartDef& pd = kSkinParts[look.skin % 2][p];
         addBox(v, pd, 0.f);
         if (p == Head) addLookParts(v, pd, look);
         m_quads[p] = (u32)(v.size() / 4);
@@ -317,6 +431,8 @@ bool BlockFigure::load(const std::string& skinFile, const Look& lookIn, bool rel
     }
     m_look = look;
     m_loaded = true;
+    // Zwerge: ein klein wenig größer und deutlich stämmiger
+    m_scale = look.dwarf() ? glm::vec3(1.2f, 1.1f, 1.2f) : glm::vec3(1.f);
     return valid();
 }
 
@@ -381,7 +497,7 @@ glm::mat4 BlockFigure::partMatrix(int p) const {
 void BlockFigure::submit(bgfx::ViewId view, bgfx::ProgramHandle prog, const glm::mat4& world, u64 state) const {
     if (!valid() || !bgfx::isValid(prog)) return;
     for (int p = 0; p < Count; ++p) {
-        const glm::mat4 m = world * partMatrix(p);
+        const glm::mat4 m = world * glm::scale(glm::mat4(1.f), m_scale) * partMatrix(p);
         bgfx::setTransform(&m[0][0]);
         bgfx::setVertexBuffer(0, m_vb[p]);
         bgfx::setIndexBuffer(m_ib, 0, m_quads[p] * 6);

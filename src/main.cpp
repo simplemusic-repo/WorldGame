@@ -301,7 +301,7 @@ int main(int /*argc*/, char** /*argv*/) {
     struct Hero { int skin; const char* name; };
     const Hero heroes[] = { { 0, "Gnom Tüftler" }, { 1, "Gnomin Funke" } };
     wg::BlockFigure figure;
-    wg::Look heroLook = wg::Look::defaults(std::getenv("WG_SKIN") ? std::clamp(std::atoi(std::getenv("WG_SKIN")), 0, 1) : 0);   // Test: WG_SKIN=1 Gnomin
+    wg::Look heroLook = wg::Look::defaults(std::getenv("WG_SKIN") ? std::clamp(std::atoi(std::getenv("WG_SKIN")), 0, 3) : 0);   // Test: WG_SKIN=1 Gnomin
     if (const char* lv = std::getenv("WG_LOOK"))   // Test: WG_LOOK=Frisur,Haarfarbe,Bart,Bartfarbe
         std::sscanf(lv, "%d,%d,%d,%d", &heroLook.hair, &heroLook.hairCol, &heroLook.beard, &heroLook.beardCol);
     std::vector<std::unique_ptr<wg::BlockFigure>> previews;
@@ -328,7 +328,7 @@ int main(int /*argc*/, char** /*argv*/) {
             layerIcon[i] = wg::loadTextureMipmapped(layerFiles[(size_t)i]);
         }
         const std::string skins = wg::Theme::file("skins/gnome_skins.jpg");
-        figure.load(skins, heroLook, true);
+        figure.load(wg::Theme::file(wg::looks::skinFile(heroLook.skin)), heroLook, true);
         for (size_t i = 0; i < previews.size(); ++i) previews[i]->load(skins, heroes[i].skin, true);
         if (bgfx::isValid(moonTex)) bgfx::destroy(moonTex);
         if (bgfx::isValid(starTex)) bgfx::destroy(starTex);
@@ -631,7 +631,7 @@ int main(int /*argc*/, char** /*argv*/) {
                 break;
             case wg::GameMenu::Action::SelectCharacter:
                 heroLook = wg::Look::defaults(heroes[std::clamp(menu.selectedCharacter, 0, 1)].skin);
-                figure.load(wg::Theme::file("skins/gnome_skins.jpg"), heroLook);
+                figure.load(wg::Theme::file(wg::looks::skinFile(heroLook.skin)), heroLook);
                 shownLook = heroLook;
                 menu.close();
                 break;
@@ -659,7 +659,7 @@ int main(int /*argc*/, char** /*argv*/) {
 
         {   // Figur: in der Auswahl die markierte, im Spiel die eigene
             const wg::Look want = fe ? front.previewLook() : heroLook;
-            if (want.skin >= 0 && want != shownLook) { figure.load(wg::Theme::file("skins/gnome_skins.jpg"), want); shownLook = want; }
+            if (want.skin >= 0 && want != shownLook) { figure.load(wg::Theme::file(wg::looks::skinFile(want.skin)), want); shownLook = want; }
         }
 
         // ── Welt bereit? ─────────────────────────────────────

@@ -15,7 +15,7 @@ namespace wg {
 namespace {
 // Knopf-Kennungen
 enum : int { BLogin = 1, BQuit, BBack, BEnter, BCreate, BDelete, BLeft, BRight, BYes, BNo,
-             BGnom, BGnomin, BMake, BCancel, BHairL, BHairR, BBeardL, BBeardR, BRandom, BFinish, BLookBack,
+             BGnom, BGnomin, BZwerg, BZwergin, BMake, BCancel, BHairL, BHairR, BBeardL, BBeardR, BRandom, BFinish, BLookBack,
              BSlot0 = 100, BHairSw0 = 200, BBeardSw0 = 220 };
 
 const glm::vec4 kTextLight(0.94f, 0.98f, 1.f, 1.f);
@@ -59,12 +59,20 @@ Look FrontEnd::previewLook() const {
     return none;
 }
 
+glm::vec4 FrontEnd::raceRect(int r, u32 sw, u32 sh) const {
+    (void)sw;
+    const f32 s = (f32)sh / 1080.f;
+    const f32 px = 80.f * s, py = (f32)sh * 0.24f, pw = 480.f * s;
+    const f32 w = (pw - 108.f * s) * 0.5f;
+    return { px + 44.f * s + (f32)(r % 2) * (w + 20.f * s), py + 110.f * s + (f32)(r / 2) * 70.f * s, w, 58.f * s };
+}
+
 FrontEnd::LookLayout FrontEnd::lookLayout(u32 sw, u32 sh) const {
     const f32 s = (f32)sh / 1080.f;
     const f32 H = (f32)sh;
     (void)sw;
     LookLayout L{};
-    const bool gnom = m_newLook.skin == 0;
+    const bool gnom = m_newLook.hasBeard();
     const f32 pw = 520.f * s, px = 80.f * s;
     const f32 ph = (gnom ? 660.f : 460.f) * s;
     const f32 py = std::max(70.f * s, H * 0.5f - ph * 0.5f - 30.f * s);
@@ -183,11 +191,9 @@ FrontEnd::Action FrontEnd::handleInput(Window& win, u32 sw, u32 sh, bool worldRe
         }
         if (win.keyPressed(SDL_SCANCODE_BACKSPACE)) { popUtf8(m_name); m_error.clear(); }
         const f32 px = 80.f * s, py = H * 0.24f, pw = 480.f * s;
-        const glm::vec4 rGnom(px + 44.f * s, py + 110.f * s, (pw - 108.f * s) * 0.5f, 58.f * s);
-        const glm::vec4 rGnomin(rGnom.x + rGnom.z + 20.f * s, rGnom.y, rGnom.z, rGnom.w);
-        if (button(BGnom, rGnom) && m_newLook.skin != 0) m_newLook = Look::defaults(0);
-        if (button(BGnomin, rGnomin) && m_newLook.skin != 1) m_newLook = Look::defaults(1);
-        const glm::vec4 rMake(px + 44.f * s, py + 330.f * s, pw - 88.f * s, 62.f * s);
+        for (int r = 0; r < looks::kRaces; ++r)
+            if (button(BGnom + r, raceRect(r, sw, sh)) && m_newLook.skin != r) m_newLook = Look::defaults(r);
+        const glm::vec4 rMake(px + 44.f * s, py + 400.f * s, pw - 88.f * s, 62.f * s);
         if (button(BMake, rMake) || enter) {
             std::string nm = m_name;
             while (!nm.empty() && nm.back() == ' ') nm.pop_back();
@@ -206,7 +212,7 @@ FrontEnd::Action FrontEnd::handleInput(Window& win, u32 sw, u32 sh, bool worldRe
         if (button(BHairL, L.hairL)) lk.hair = (lk.hair + K - 1) % K;
         if (button(BHairR, L.hairR) || button(BHairL + 1000, L.hairName)) lk.hair = (lk.hair + 1) % K;
         for (int i = 0; i < K; ++i) if (button(BHairSw0 + i, L.hairSw[i])) lk.hairCol = i;
-        if (lk.skin == 0) {
+        if (lk.hasBeard()) {
             if (button(BBeardL, L.beardL)) lk.beard = (lk.beard + K - 1) % K;
             if (button(BBeardR, L.beardR) || button(BBeardL + 1000, L.beardName)) lk.beard = (lk.beard + 1) % K;
             for (int i = 0; i < K; ++i) if (button(BBeardSw0 + i, L.beardSw[i])) lk.beardCol = i;
@@ -354,7 +360,7 @@ void FrontEnd::draw(UiRenderer& ui, u32 sw, u32 sh, bool worldReady, f32 loadPro
             nm.color = sel ? kTeal : kTextLight; nm.color.a = ca;
             xf.draw(ui, r.x + 16.f * s, r.y + 8.f * s, 28.f * s, c.name, nm);
             char line[96];
-            std::snprintf(line, sizeof line, "Stufe %d  %s", c.level, c.skin == 0 ? "Gnom" : "Gnomin");
+            std::snprintf(line, sizeof line, "Stufe %d  %s", c.level, looks::raceName(c.skin));
             xf.draw(ui, r.x + 16.f * s, r.y + 40.f * s, 20.f * s, line, label);
             if (c.hasPos) std::snprintf(line, sizeof line, "%.2f° %s  %.2f° %s", std::abs(c.lat), c.lat >= 0 ? "N" : "S",
                                         std::abs(c.lon), c.lon >= 0 ? "O" : "W");
@@ -392,7 +398,7 @@ void FrontEnd::draw(UiRenderer& ui, u32 sw, u32 sh, bool worldReady, f32 loadPro
     }
 
     if (screen == Screen::Create) {
-        const f32 px = 80.f * s, py = H * 0.24f, pw = 480.f * s, ph = 430.f * s;
+        const f32 px = 80.f * s, py = H * 0.24f, pw = 480.f * s, ph = 500.f * s;
         ui.nineSlice(px, py, pw, ph, m_menu->panelTex(), { 256, 256 }, 72.f, 72.f * s, { 1, 1, 1, ca });
         const f32 tw = 340.f * s, th = 70.f * s;
         ui.nineSlice(px + (pw - tw) * 0.5f, py - th * 0.42f, tw, th, m_menu->plaqueTex(), { 320, 96 }, 44.f, 40.f * s, { 1, 1, 1, ca });
@@ -403,13 +409,11 @@ void FrontEnd::draw(UiRenderer& ui, u32 sw, u32 sh, bool worldReady, f32 loadPro
         tf.drawCentered(ui, px + pw * 0.5f, py - th * 0.42f + th * 0.5f, 28.f * s, "Neuer Charakter", plq);
 
         xf.draw(ui, px + 44.f * s, py + 66.f * s, 24.f * s, "Volk", label);
-        const glm::vec4 rGnom(px + 44.f * s, py + 110.f * s, (pw - 108.f * s) * 0.5f, 58.f * s);
-        const glm::vec4 rGnomin(rGnom.x + rGnom.z + 20.f * s, rGnom.y, rGnom.z, rGnom.w);
-        drawButton(ui, BGnom, rGnom, "Gnom", 24.f * s, true, m_newLook.skin == 0);
-        drawButton(ui, BGnomin, rGnomin, "Gnomin", 24.f * s, true, m_newLook.skin == 1);
+        for (int r = 0; r < looks::kRaces; ++r)
+            drawButton(ui, BGnom + r, raceRect(r, sw, sh), looks::raceName(r), 24.f * s, true, m_newLook.skin == r);
 
-        xf.draw(ui, px + 44.f * s, py + 196.f * s, 24.f * s, "Name", label);
-        const glm::vec4 box(px + 44.f * s, py + 232.f * s, pw - 88.f * s, 52.f * s);
+        xf.draw(ui, px + 44.f * s, py + 266.f * s, 24.f * s, "Name", label);
+        const glm::vec4 box(px + 44.f * s, py + 302.f * s, pw - 88.f * s, 52.f * s);
         ui.rect(box.x, box.y, box.z, box.w, { 0.03f, 0.05f, 0.08f, 0.9f * ca });
         ui.rect(box.x, box.y + box.w - 2.f * s, box.z, 2.f * s, { 0.95f, 0.25f, 0.30f, 0.9f * ca });
         std::string shown = m_name;
@@ -421,7 +425,7 @@ void FrontEnd::draw(UiRenderer& ui, u32 sw, u32 sh, bool worldReady, f32 loadPro
             xf.draw(ui, box.x, box.y + box.w + 10.f * s, 19.f * s, m_error, er);
         } else xf.draw(ui, box.x, box.y + box.w + 10.f * s, 19.f * s, "2 bis 16 Zeichen", small);
 
-        const glm::vec4 rMake(px + 44.f * s, py + 330.f * s, pw - 88.f * s, 62.f * s);
+        const glm::vec4 rMake(px + 44.f * s, py + 400.f * s, pw - 88.f * s, 62.f * s);
         drawButton(ui, BMake, rMake, "Weiter", 28.f * s, true, true);
         drawButton(ui, BCancel, rBack, "Zurück", 26.f * s);
         return;
@@ -457,17 +461,17 @@ void FrontEnd::draw(UiRenderer& ui, u32 sw, u32 sh, bool worldReady, f32 loadPro
         std::snprintf(b, sizeof b, "Haarfarbe: %s", looks::colorName(lk.hairCol));
         xf.draw(ui, lx, L.hairColLabelY, 24.f * s, b, label);
         drawSwatches(ui, L.hairSw, lk.hairCol, BHairSw0);
-        if (lk.skin == 0) {
+        if (lk.hasBeard()) {
             std::snprintf(b, sizeof b, "Bart  (%d/%d)", lk.beard + 1, looks::kCount);
             xf.draw(ui, lx, L.beardLabelY, 24.f * s, b, label);
-            selector(BBeardL, BBeardR, L.beardL, L.beardR, L.beardName, looks::beardName(lk.beard));
+            selector(BBeardL, BBeardR, L.beardL, L.beardR, L.beardName, looks::beardName(lk.skin, lk.beard));
             std::snprintf(b, sizeof b, "Bartfarbe: %s", looks::colorName(lk.beardCol));
             xf.draw(ui, lx, L.beardColLabelY, 24.f * s, b, label);
             drawSwatches(ui, L.beardSw, lk.beardCol, BBeardSw0);
         }
         drawButton(ui, BRandom, L.random, "Zufällig", 24.f * s);
         drawButton(ui, BFinish, L.finish, "Erstellen", 28.f * s, true, true);
-        xf.drawCentered(ui, P.x + P.z * 0.5f, P.y + P.w + 26.f * s, 19.f * s, m_name + "  ·  " + (lk.skin == 0 ? "Gnom" : "Gnomin"), small);
+        xf.drawCentered(ui, P.x + P.z * 0.5f, P.y + P.w + 26.f * s, 19.f * s, m_name + "  ·  " + looks::raceName(lk.skin), small);
         // drehen wie in der Auswahl
         const glm::vec4 rL(W * 0.5f - 64.f * s, H - 66.f * s, 56.f * s, 46.f * s), rR(W * 0.5f + 8.f * s, H - 66.f * s, 56.f * s, 46.f * s);
         drawButton(ui, BLeft, rL, "<", 28.f * s);

@@ -17,7 +17,7 @@ namespace wg {
 
 struct CharInfo {
     std::string name;
-    int  skin = 0;          // 0 Gnom, 1 Gnomin (Hälften des Skin-Tilesets)
+    int  skin = 0;          // Volk: 0 Gnom, 1 Gnomin, 2 Zwerg, 3 Zwergin
     int  level = 1;
     f64  lat = 0.0, lon = 0.0;
     f32  heading = 0.f;

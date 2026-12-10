@@ -53,6 +53,9 @@ textures/                 Blöcke (quadratisch, am besten alle gleich groß, z. 
 skins/
   gnome_skins.jpg         Haut der Blockfiguren, 1024 × 1024 Pixel:
                           linke Hälfte = Gnom, rechte Hälfte = Gnomin.
+  dwarf_skins.jpg         genauso aufgebaut: links Zwerg, rechts Zwergin.
+                          Haar- und Bartfarbe werden im Spiel umgefärbt; die
+                          freie Fläche in der Mitte (x 470–550, oben) bleibt leer.
                           Jedes Körperteil als ausgeklappter Würfel (Vorlage:
                           assets/skins/gnome_skins.jpg des Spiels – genau diese
                           Felder übermalen, Lage und Größe nicht verändern):

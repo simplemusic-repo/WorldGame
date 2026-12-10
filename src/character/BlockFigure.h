@@ -57,6 +57,7 @@ private:
     bgfx::TextureHandle      m_tex = BGFX_INVALID_HANDLE;
     bgfx::UniformHandle      m_sampler = BGFX_INVALID_HANDLE;
     Look m_look{ -1 };
+    glm::vec3 m_scale{ 1.f };   // Zwerge größer und breiter
     bool m_loaded = false;
 
     // Animation

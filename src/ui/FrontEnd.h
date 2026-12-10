@@ -51,6 +51,7 @@ private:
     bool button(int id, const glm::vec4& r, bool enabled = true);
     void drawButton(UiRenderer& ui, int id, const glm::vec4& r, const std::string& label, f32 px, bool enabled = true, bool primary = false);
     glm::vec4 slotRect(int i, u32 sw, u32 sh) const;
+    glm::vec4 raceRect(int r, u32 sw, u32 sh) const;   // Volk wählen (Gnom, Gnomin, Zwerg, Zwergin)
     // Seite „Aussehen“: Felder (Auswahl mit Pfeilen, Farbfelder, Knöpfe)
     struct LookLayout {
         glm::vec4 panel, hairL, hairR, hairName, beardL, beardR, beardName, random, finish;

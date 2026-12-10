@@ -38,7 +38,7 @@ void Characters::load() {
         if (p.size() < 7 || p[0].empty()) continue;
         CharInfo c;
         c.name = p[0];
-        c.skin = std::clamp(std::atoi(p[1].c_str()), 0, 1);
+        c.skin = std::clamp(std::atoi(p[1].c_str()), 0, looks::kRaces - 1);
         c.level = std::max(1, std::atoi(p[2].c_str()));
         c.lat = std::atof(p[3].c_str());
         c.lon = std::atof(p[4].c_str());
