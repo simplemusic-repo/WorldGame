@@ -884,9 +884,9 @@ glm::mat4 BlockFigure::partMatrix(int p) const {
         const f32 sg = p == ArmR ? 1.f : -1.f;   // rechter Arm schwingt mit dem linken Bein
         f32 ax = sg * s * amp * 0.95f;
         f32 az = -sg * (0.05f + 0.03f * std::sin(m_time * 1.8f));   // leicht vom Körper ab
-        // Sprung: Arme gehen nach vorn und außen
-        ax = ax * (1.f - m_air) + (-0.55f) * m_air;
-        az = az * (1.f - m_air) - sg * 0.45f * m_air;
+        // Sprung: Arme schwingen nach oben (Schwung holen)
+        ax = ax * (1.f - m_air) + (-2.7f) * m_air;
+        az = az * (1.f - m_air) - sg * 0.30f * m_air;
         // Schwimmen: Brustzüge
         ax = ax * (1.f - m_swim) + (-2.3f + 0.6f * std::sin(swimT)) * m_swim;
         az = az * (1.f - m_swim) - sg * (0.35f + 0.45f * std::sin(swimT)) * m_swim;

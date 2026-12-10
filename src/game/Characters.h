@@ -23,6 +23,7 @@ struct CharInfo {
     f32  heading = 0.f;
     bool hasPos = false;    // noch nie in der Welt: Startort
     int  hair = 0, hairCol = 0, beard = 0, beardCol = 0, tone = 0;   // Aussehen (Look)
+    u32  money = 5000;   // Geld in Kupfer (100 Kupfer = 1 Silber, 100 Silber = 1 Gold); neu: 50 Silber zum Ausprobieren
     std::array<u8, GearSlots> gear{};                      // angelegte Ausrüstung
 
     [[nodiscard]] Look look() const { Look l{ skin, hair, hairCol, beard, beardCol, tone }; l.gear = gear; return l; }

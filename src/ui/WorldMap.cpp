@@ -996,7 +996,7 @@ void WorldMap::drawMap(UiRenderer& ui, u32 sw, u32 sh, f64 lat, f64 lon, f32 ang
 glm::vec4 WorldMap::closeRect(u32 sw, u32 sh) const {
     f32 x, y, w, h;
     mapRect(sw, sh, x, y, w, h);
-    const f32 s = (f32)sh / 1080.f, b = 50.f * s;
+    const f32 s = (f32)sh / 1080.f, b = 40.f * s;   // etwas kleiner (wie bei allen Fenstern)
     return { x + w + 30.f * s - b * 0.75f, y - 30.f * s - b * 0.25f, b, b };
 }
 

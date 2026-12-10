@@ -170,7 +170,7 @@ void Chests::release() {
     if (bgfx::isValid(m_tex)) bgfx::destroy(m_tex);
     if (bgfx::isValid(m_sampler)) bgfx::destroy(m_sampler);
     m_ib = BGFX_INVALID_HANDLE; m_tex = BGFX_INVALID_HANDLE; m_sampler = BGFX_INVALID_HANDLE;
-    for (bgfx::TextureHandle* t : { &m_dotAdd, &m_dotAlpha }) { if (bgfx::isValid(*t)) bgfx::destroy(*t); *t = BGFX_INVALID_HANDLE; }
+    for (bgfx::TextureHandle* t : { &m_dotAdd, &m_dotAlpha, &m_square }) { if (bgfx::isValid(*t)) bgfx::destroy(*t); *t = BGFX_INVALID_HANDLE; }
     if (bgfx::isValid(m_pProg)) bgfx::destroy(m_pProg);
     if (bgfx::isValid(m_pSampler)) bgfx::destroy(m_pSampler);
     m_pProg = BGFX_INVALID_HANDLE; m_pSampler = BGFX_INVALID_HANDLE;
@@ -205,30 +205,31 @@ bool Chests::init(const std::string& atlasFile) {
         boxM(v, tilt, { -0.05f, 0.16f, -0.05f }, { 0.05f, 0.25f, 0.05f }, prop(PSoot));       // umwickelter Kopf
         upload(m_torchWall, v);
     }
-    {   // frei stehende Fackel (Boden bei y = 0)
+    const Tile brass = { 1024.f, 1152.f, 1152.f, 1280.f };
+    {   // frei stehende Fackel wie im Licht-Tileset: Holzstiel, Messingbänder, verkohlter Kopf (Boden bei y = 0)
         std::vector<FigVertex> v;
-        boxM(v, I, { -0.04f, 0.f, -0.04f }, { 0.04f, 1.20f, 0.04f }, prop(PWood));
-        boxM(v, I, { -0.09f, 1.10f, -0.09f }, { 0.09f, 1.24f, 0.09f }, prop(PIron));
-        boxM(v, I, { -0.06f, 1.24f, -0.06f }, { 0.06f, 1.32f, 0.06f }, prop(PSoot));
-        for (int k = 0; k < 3; ++k) {   // Füße
-            const glm::mat4 r = glm::rotate(I, (f32)k * 2.094f, glm::vec3(0, 1, 0));
-            boxM(v, r, { -0.025f, 0.f, 0.f }, { 0.025f, 0.05f, 0.22f }, prop(PIron));
-        }
+        boxM(v, I, { -0.045f, 0.f, -0.045f }, { 0.045f, 1.14f, 0.045f }, prop(PWood));
+        boxM(v, I, { -0.062f, 0.96f, -0.062f }, { 0.062f, 1.01f, 0.062f }, brass);
+        boxM(v, I, { -0.066f, 1.06f, -0.066f }, { 0.066f, 1.12f, 0.066f }, brass);
+        boxM(v, I, { -0.075f, 1.12f, -0.075f }, { 0.075f, 1.26f, 0.075f }, prop(PSoot));   // Kopf
+        boxM(v, I, { -0.05f, 1.26f, -0.05f }, { 0.05f, 1.33f, 0.05f }, prop(PSoot));       // Spitze
         upload(m_torchStand, v);
     }
-    {   // Lagerfeuer: Steinkranz, gekreuzte Scheite, Glutbett
+    {   // Lagerfeuer wie im Licht-Tileset: geschlossener Kranz aus hellen Ziegeln, gekreuzte Scheite, Glut
         std::vector<FigVertex> v;
-        for (int k = 0; k < 10; ++k) {
-            const f32 a = (f32)k / 10.f * 6.2831853f;
-            const glm::mat4 r = glm::rotate(glm::translate(I, glm::vec3(std::sin(a) * 0.55f, 0.f, std::cos(a) * 0.55f)), a, glm::vec3(0, 1, 0));
-            const f32 s = 0.10f + 0.03f * (f32)((k * 7) % 3);
-            boxM(v, r, { -0.13f, 0.f, -s }, { 0.13f, 0.12f + 0.03f * (f32)(k % 2), s }, prop(PStone));
+        constexpr int kSeg = 14;
+        for (int k = 0; k < kSeg; ++k) {
+            const f32 a = (f32)k / (f32)kSeg * 6.2831853f;
+            const glm::mat4 r = glm::rotate(glm::translate(I, glm::vec3(std::sin(a) * 0.52f, 0.f, std::cos(a) * 0.52f)), a, glm::vec3(0, 1, 0));
+            const f32 half = 0.52f * 3.14159f / (f32)kSeg + 0.015f;
+            boxM(v, r, { -half, 0.f, -0.09f }, { half, 0.26f, 0.09f }, prop(PStone));
         }
-        boxM(v, I, { -0.38f, 0.f, -0.38f }, { 0.38f, 0.04f, 0.38f }, prop(PEmber));        // Glut (leuchtet)
-        for (int k = 0; k < 3; ++k) {
-            const glm::mat4 r = glm::rotate(glm::rotate(glm::translate(I, glm::vec3(0.f, 0.14f, 0.f)), (f32)k * 2.094f + 0.3f, glm::vec3(0, 1, 0)),
-                                            0.45f, glm::vec3(1, 0, 0));
-            boxM(v, r, { -0.06f, -0.06f, -0.05f }, { 0.06f, 0.06f, 0.46f }, prop(PBark));
+        boxM(v, I, { -0.40f, 0.f, -0.40f }, { 0.40f, 0.05f, 0.40f }, prop(PEmber));        // Glut (leuchtet)
+        for (int k = 0; k < 3; ++k) {   // Scheite: gekreuzt, zur Mitte hin angehoben
+            const glm::mat4 r = glm::rotate(glm::rotate(glm::translate(I, glm::vec3(0.f, 0.10f, 0.f)), (f32)k * 2.094f + 0.4f, glm::vec3(0, 1, 0)),
+                                            -0.32f, glm::vec3(1, 0, 0));
+            boxM(v, r, { -0.065f, -0.065f, -0.42f }, { 0.065f, 0.065f, 0.12f }, prop(PBark));
+            boxM(v, r, { -0.066f, -0.066f, -0.44f }, { 0.066f, 0.066f, -0.42f }, prop(PLogEnd));   // Schnittfläche
         }
         upload(m_fireBase, v);
     }
@@ -257,6 +258,13 @@ bool Chests::init(const std::string& atlasFile) {
     m_pSampler = bgfx::createUniform("s_tex", bgfx::UniformType::Sampler);
     m_dotAdd = makeDot(true);
     m_dotAlpha = makeDot(false);
+    {   // weißes Quadrat für Pixel
+        const u8 white[4 * 4 * 4] = { 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255,
+                                      255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255,
+                                      255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255,
+                                      255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255 };
+        m_square = bgfx::createTexture2D(4, 4, false, 1, bgfx::TextureFormat::RGBA8, BGFX_SAMPLER_POINT, bgfx::copy(white, sizeof white));
+    }
     std::vector<u16> idx;
     for (u16 f = 0; f < 128; ++f) for (u16 k : { 0, 1, 2, 0, 2, 3 }) idx.push_back((u16)(f * 4 + k));
     m_ib = bgfx::createIndexBuffer(bgfx::copy(idx.data(), (u32)(idx.size() * sizeof(u16))));
@@ -315,8 +323,11 @@ void Chests::addChest(const glm::vec3& pos, f32 yaw, int mat, bool wide, const W
     char k[64]; std::snprintf(k, sizeof k, "%.5f,%.5f", la, lo);   // auf gut einen Meter
     c.key = k;
     c.seed = (u64)std::llround(la * 1e5) * 1000003ull ^ (u64)std::llround(lo * 1e5);
-    if (auto it = m_opened.find(c.key); it != m_opened.end()) { c.opened = true; c.items = it->second; }
-    c.lid = c.opened ? 1.f : 0.f;
+    if (auto it = m_opened.find(c.key); it != m_opened.end()) {
+        if (it->second.empty()) return;   // leergeräumt: die Kiste ist verschwunden
+        c.opened = true; c.items = it->second;
+    }
+    c.lid = 0.f;
     m_chests.push_back(c);
 }
 
@@ -544,7 +555,12 @@ void Chests::update(f32 dt, const glm::vec3& player, const VoxelWorld& vox, cons
     m_time += dt;
     if (originKey != m_originKey) { m_originKey = originKey; clear(); m_parts.clear(); }
     updateParticles(dt, player);
-    for (Chest& c : m_chests) c.lid = c.opened ? std::min(1.f, c.lid + dt * 1.6f) : 0.f;
+    for (size_t i = 0; i < m_chests.size(); ++i) {   // Deckel: auf, solange man hineinschaut, sonst langsam wieder zu
+        Chest& c = m_chests[i];
+        if (c.gone >= 0.f) c.gone += dt;
+        if ((int)i == m_viewing) c.lid = std::min(1.f, c.lid + dt * 1.6f);
+        else c.lid = std::max(0.f, c.lid - dt * 1.1f);
+    }
     // weit entfernte Zellen vergessen
     const i32 pcx = (i32)std::floor(player.x / kCell), pcz = (i32)std::floor(player.z / kCell);
     auto far = [&](i64 cell) {
@@ -587,6 +603,7 @@ void Chests::update(f32 dt, const glm::vec3& player, const VoxelWorld& vox, cons
 glm::vec2 Chests::collide(const glm::vec3& p, f32 r) const {
     glm::vec2 total(0.f);
     for (const Chest& c : m_chests) {
+        if (c.gone >= 0.f) continue;
         if (p.y > c.pos.y + kH - 0.15f || p.y + 1.3f < c.pos.y) continue;   // oben drauf oder weit darunter
         const glm::vec2 d(p.x - c.pos.x, p.z - c.pos.z);
         if (d.x * d.x + d.y * d.y > 4.f) continue;
@@ -610,6 +627,7 @@ glm::vec2 Chests::collide(const glm::vec3& p, f32 r) const {
 bool Chests::inReach(int idx, const glm::vec3& player) const {
     if (idx < 0 || idx >= (int)m_chests.size()) return false;
     const Chest& c = m_chests[(size_t)idx];
+    if (c.gone >= 0.f) return false;
     const glm::vec2 d(c.pos.x - player.x, c.pos.z - player.z);
     return std::abs(player.y - c.pos.y) < 2.0f && glm::length(d) < 3.2f + (c.wide ? 0.5f : 0.f);
 }
@@ -638,6 +656,26 @@ void Chests::open(int idx) {
     c.items = rollLoot(c.seed, c.mat, c.wide);
     m_opened[c.key] = c.items;
     saveOpened();
+}
+
+void Chests::dissolve(int idx) {
+    if (idx < 0 || idx >= (int)m_chests.size() || m_chests[(size_t)idx].gone >= 0.f) return;
+    Chest& c = m_chests[(size_t)idx];
+    c.gone = 0.f;
+    // Pixel in den Farben der Kiste steigen auf und verblassen
+    static const glm::vec3 kCol[kMaterials] = { { 0.55f, 0.36f, 0.20f }, { 0.50f, 0.52f, 0.56f }, { 0.52f, 0.56f, 0.46f }, { 0.98f, 0.78f, 0.28f },
+                                                { 0.80f, 0.84f, 0.90f }, { 0.80f, 0.48f, 0.26f }, { 0.45f, 0.40f, 0.85f }, { 0.40f, 0.55f, 0.45f } };
+    const f32 w = halfW(c.wide), fs = std::sin(c.yaw), fc = std::cos(c.yaw);
+    for (int k = 0; k < 220; ++k) {
+        Particle p; p.kind = 3;
+        const f32 lx = (rnd(m_prng) * 2.f - 1.f) * w, lz = (rnd(m_prng) * 2.f - 1.f) * kD, ly = rnd(m_prng) * kH;
+        p.p = c.pos + glm::vec3(lx * fc + lz * fs, ly, -lx * fs + lz * fc);
+        p.v = glm::vec3((rnd(m_prng) - 0.5f) * 0.6f, 0.4f + rnd(m_prng) * 1.2f, (rnd(m_prng) - 0.5f) * 0.6f);
+        p.life = 0.7f + rnd(m_prng) * 0.9f; p.size = 0.035f + rnd(m_prng) * 0.03f;
+        p.col = kCol[c.mat] * (0.7f + 0.6f * rnd(m_prng));
+        if (rnd(m_prng) < 0.15f) p.col = glm::vec3(1.f, 0.95f, 0.7f);   // ein paar Funkler
+        m_parts.push_back(p);
+    }
 }
 
 u8 Chests::take(int idx, int k) {
@@ -733,7 +771,12 @@ void Chests::drawAll(bgfx::ViewId view, bgfx::ProgramHandle prog, const glm::vec
     for (const Chest& c : m_chests) {
         const glm::vec3 d = c.pos - cam;
         if (glm::dot(d, d) > md2) continue;
-        const glm::mat4 m = modelOf(c.pos, c.yaw);
+        if (c.gone > 0.75f) continue;   // aufgelöst
+        glm::mat4 m = modelOf(c.pos, c.yaw);
+        if (c.gone >= 0.f) {   // zerfällt: schrumpft in sich zusammen
+            const f32 k = std::clamp(1.f - c.gone / 0.75f, 0.f, 1.f);
+            m = glm::scale(glm::translate(m, glm::vec3(0.f, kH * 0.5f * (1.f - k), 0.f)), glm::vec3(k));
+        }
         const int w = c.wide ? 1 : 0;
         submitMesh(view, prog, m_body[w][c.mat].vb, m_body[w][c.mat].quads, m, st);
         // Deckel klappt um das hintere Scharnier nach hinten auf (mit kleinem Nachfedern)
@@ -816,6 +859,7 @@ void Chests::updateParticles(f32 dt, const glm::vec3& cam) {
             const f32 j = p.size > 0.22f ? 0.5f : 1.6f;
             p.v.x += (rnd(m_prng) - 0.5f) * dt * j; p.v.z += (rnd(m_prng) - 0.5f) * dt * j;
         }
+        else if (p.kind == 3) { p.v *= 1.f - 1.5f * dt; p.v.y += 0.4f * dt; }   // Pixel schweben davon
         else p.v.y -= 1.2f * dt;   // Funken werden langsamer
     }
     m_parts.erase(std::remove_if(m_parts.begin(), m_parts.end(), [](const Particle& p) { return p.age >= p.life; }), m_parts.end());
@@ -875,7 +919,8 @@ void Chests::drawParticles(bgfx::ViewId view, const glm::vec3& cam, const glm::v
     const glm::vec3 up = glm::normalize(glm::cross(right, camFwd));
     auto batch = [&](int kindSel, bgfx::TextureHandle tex, u64 state, bool sortBack) {
         std::vector<const Particle*> list;
-        for (const Particle& p : m_parts) if ((kindSel == 1) == (p.kind == 1)) list.push_back(&p);
+        for (const Particle& p : m_parts)
+            if (kindSel == 3 ? p.kind == 3 : (p.kind != 3 && (kindSel == 1) == (p.kind == 1))) list.push_back(&p);
         if (list.empty()) return;
         if (sortBack) std::sort(list.begin(), list.end(), [&](const Particle* a, const Particle* b) {
             return glm::dot(a->p - cam, a->p - cam) > glm::dot(b->p - cam, b->p - cam); });
@@ -898,13 +943,16 @@ void Chests::drawParticles(bgfx::ViewId view, const glm::vec3& cam, const glm::v
             } else if (p.kind == 2) {   // Funke
                 const f32 a = 1.f - t;
                 c = glm::vec4(glm::vec3(1.f, 0.72f, 0.30f) * a, a);
+            } else if (p.kind == 3) {   // Pixel der aufgelösten Kiste
+                const f32 a = 1.f - t * t;
+                c = glm::vec4(p.col * (0.35f + 0.65f * ambient), a);
             } else {   // Rauch: blassgrau, wird größer und verblasst; bei Nacht dunkler
                 const f32 a = 0.22f * std::sin(3.14159f * std::min(1.f, t * 1.15f)) * (1.f - t * 0.3f);
                 const glm::vec3 g = glm::vec3(0.62f, 0.62f, 0.64f) * (0.25f + 0.75f * ambient);
                 c = glm::vec4(g, a);
                 sz = p.size + t * 1.1f;
             }
-            const f32 rot = p.kind == 1 ? p.seed + p.age * 0.3f : 0.f;   // Rauch dreht sich langsam
+            const f32 rot = p.kind == 1 ? p.seed + p.age * 0.3f : p.kind == 3 ? p.age * 4.f + p.size * 100.f : 0.f;   // Rauch dreht sich langsam, Pixel trudeln
             const glm::vec3 r = (right * std::cos(rot) + up * std::sin(rot)) * sz, u = (up * std::cos(rot) - right * std::sin(rot)) * sz;
             const u32 cc = packC(c);
             const glm::vec3 q[4] = { p.p - r + u, p.p + r + u, p.p + r - u, p.p - r - u };
@@ -925,6 +973,7 @@ void Chests::drawParticles(bgfx::ViewId view, const glm::vec3& cam, const glm::v
     // erst der Rauch (normal gemischt, von hinten nach vorn), dann Flammen und Funken (leuchtend addiert)
     batch(1, m_dotAlpha, BGFX_STATE_WRITE_RGB | BGFX_STATE_DEPTH_TEST_LESS | BGFX_STATE_BLEND_ALPHA, true);
     batch(0, m_dotAdd, BGFX_STATE_WRITE_RGB | BGFX_STATE_DEPTH_TEST_LESS | BGFX_STATE_BLEND_ADD, false);
+    batch(3, m_square, BGFX_STATE_WRITE_RGB | BGFX_STATE_WRITE_Z | BGFX_STATE_DEPTH_TEST_LESS | BGFX_STATE_BLEND_ALPHA, true);
 }
 
 void Chests::draw(bgfx::ViewId view, bgfx::ProgramHandle prog, const glm::vec3& cam, f32 maxDist) const {

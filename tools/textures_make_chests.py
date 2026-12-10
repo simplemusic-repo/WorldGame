@@ -166,35 +166,56 @@ def interior(u, v, xx, yy):   # dunkles Holz mit Bretterfugen
     return c
 
 
-def wood(u, v, xx, yy):       # Fackelstiel: helles Holz, Maserung längs
-    k = 0.8 + 0.25 * noise(xx, yy, 6, 3) * np.where((xx // 5) % 2 == 0, 1.0, 0.85)
-    return np.array([132, 88, 50], np.float32) * k[..., None]
+# Farben wie im Licht-Tileset (Lagerfeuer, Fackeln): helle Ziegel mit dunkler Kontur, braune Scheite, Messingbänder
+OUT = np.array([52, 46, 42], np.float32)
+
+
+def px(arr, k):   # grobe Kunstpixel: 128 px Feld, k Pixel je Kunstpixel
+    return arr
+
+
+def wood(u, v, xx, yy):       # Fackelstiel: warmes Holz, Maserung längs, Kontur an den Seiten
+    gx = (xx // 8).astype(int)
+    k = 0.86 + 0.16 * noise(xx * 0 + gx * 8, yy, 8, 3) + 0.06 * ((gx % 3) == 0)
+    c = np.array([150, 96, 56], np.float32) * k[..., None]
+    c[(xx < 10) | (xx > 117)] = OUT * 1.3
+    return c
 
 
 def iron(u, v, xx, yy):       # geschmiedetes Eisen mit Nieten
-    c = np.array([86, 88, 96], np.float32) * (0.85 + 0.25 * noise(xx, yy, 8, 4))[..., None]
+    c = np.array([92, 94, 102], np.float32) * (0.85 + 0.25 * noise(xx, yy, 8, 4))[..., None]
     riv = ((xx % 64 - 32) ** 2 + (yy % 64 - 32) ** 2) < 30
-    c[riv] = [150, 152, 160]
+    c[riv] = [160, 162, 170]
+    c[(xx < 6) | (xx > 121) | (yy < 6) | (yy > 121)] = OUT * 1.2
     return c
 
 
-def stone(u, v, xx, yy):      # grobe Feldsteine
-    n = noise(xx, yy, 32, 5)
-    c = np.array([118, 116, 110], np.float32) * (0.75 + 0.35 * n)[..., None]
-    edge = (noise(xx + 3, yy, 32, 5) != n) | (noise(xx, yy + 3, 32, 5) != n)
-    c[edge] *= 0.55
+def stone(u, v, xx, yy):      # Ziegel des Steinkranzes: hellgrau, versetzte Reihen, dunkle Fugen, oben heller
+    row = (yy // 32).astype(int)
+    off = (row % 2) * 32
+    bx = ((xx + off) % 64)
+    by = yy % 32
+    c = np.array([196, 194, 188], np.float32) * (0.92 + 0.08 * noise(xx, yy, 8, 5))[..., None]
+    c[by < 6] *= 1.12                        # Lichtkante oben
+    c[by > 24] *= 0.82                       # Schatten unten
+    joint = (bx < 4) | (by > 28)
+    c[joint] = OUT * 1.4
+    return np.clip(c, 0, 255)
+
+
+def bark(u, v, xx, yy):       # Scheit: braun, längs gemasert, dunkle Kontur
+    k = 0.82 + 0.2 * noise(xx * 0 + (xx // 10) * 10, yy, 10, 6)
+    c = np.array([132, 78, 44], np.float32) * k[..., None]
+    c[(yy < 10) | (yy > 117)] = OUT * 1.2
+    c[((xx // 16) % 3 == 0) & (yy % 40 < 4)] *= 0.7   # Kerben
     return c
 
 
-def bark(u, v, xx, yy):
-    k = 0.7 + 0.35 * noise(xx, yy, 6, 6) * np.where((xx // 10) % 2 == 0, 1.0, 0.8)
-    return np.array([92, 62, 38], np.float32) * k[..., None]
-
-
-def logend(u, v, xx, yy):     # Jahresringe
+def logend(u, v, xx, yy):     # Schnittfläche: hell, Jahresringe
     r = np.sqrt((u - 0.5) ** 2 + (v - 0.5) ** 2)
-    c = np.array([196, 150, 98], np.float32) * (0.85 + 0.15 * np.sin(r * 60))[..., None]
-    c[r > 0.44] = [92, 62, 38]
+    c = np.array([200, 150, 96], np.float32) * (0.88 + 0.12 * (np.floor(r * 10) % 2))[..., None]
+    c[r > 0.42] = np.array([120, 72, 40], np.float32)
+    c[r > 0.48] = OUT * 1.2
     return c
 
 
@@ -210,8 +231,15 @@ def flame(col):
     return f
 
 
-def soot(u, v, xx, yy):
-    return np.array([40, 36, 34], np.float32) * (0.8 + 0.4 * noise(xx, yy, 6, 10))[..., None]
+def soot(u, v, xx, yy):     # Fackelkopf: verkohlte Fasern, dunkel mit grauen Strähnen
+    fib = ((xx // 6) % 2) * 0.25 + 0.75
+    return np.array([66, 60, 56], np.float32) * (fib * (0.8 + 0.4 * noise(xx, yy, 6, 10)))[..., None]
+
+
+def brass(u, v, xx, yy):    # Messingband mit Glanz
+    c = np.array([196, 150, 70], np.float32) * (0.85 + 0.3 * np.clip(1 - np.abs(yy - 40) / 30.0, 0, 1))[..., None]
+    c[(yy < 8) | (yy > 119)] = OUT * 1.3
+    return c
 
 
 cells = [(interior, False), (wood, False), (iron, False), (stone, False), (bark, False), (logend, False),
@@ -243,6 +271,8 @@ for m in range(8):
     cell = np.clip(base[None, None, :] * (0.92 + 0.12 * n)[..., None], 0, 255)
     img = np.concatenate([cell, np.full((128, 128, 1), 255, np.float32)], 2).astype(np.uint8)
     atlas.paste(Image.fromarray(img, "RGBA"), (m * 128, 1152))
+
+atlas.paste(cell_img(brass), (8 * 128, 1152))   # Messing (Fackelbänder)
 
 atlas.save(f"{ROOT}/assets/skins/chests.png", optimize=True)
 print("chests.png geschrieben")

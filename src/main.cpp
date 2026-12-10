@@ -326,18 +326,29 @@ int main(int /*argc*/, char** /*argv*/) {
     f32 chestOpenT = 0.f, rmbT = 0.f, rmbX = 0.f, rmbY = 0.f, lootEmptyT = 0.f;
     int rmbChest = -1;
     glm::vec4 bagWinRect(0.f);
+    // Schließen-Knopf (X) wie bei der Karte: roter Knopf, wächst und leuchtet beim Überfahren; true = angeklickt
+    struct CloseX { f32 hover = 0.f; bool prevDown = false; };
+    CloseX bagX, charX, lootX, vendorX;
+    auto closeRectOf = [](const glm::vec4& panel, f32 slot) {
+        const f32 b = std::round(slot * 0.75f);   // gleich groß wie das X der Karte
+        return glm::vec4(panel.x + panel.z - b * 0.85f, panel.y - b * 0.15f, b, b);
+    };
     struct Thrown { wg::ItemStack st; f32 x, y, vx, vy, t; };
     std::vector<Thrown> thrown;   // weggeworfene Gegenstände (fliegen im Bogen davon und sind weg)   // Rucksackfenster (vom letzten Bild): Klicks darauf gehören der Oberfläche
     bool prevRmbW = false, lootPrevL = false, lootPrevR = false;
     glm::vec3 openStartPos(0.f);
+    glm::vec2 lootAnchor(0.f), vendorAnchor(0.f);   // Fenster gehen am Mauszeiger auf
+    int prevLoot = -1;
     // Beutefenster: Rahmen und Felder (je Stück ein Feld)
     auto lootLayout = [&](u32 W, u32 H, int n, glm::vec4& panel, glm::vec4* slots, glm::vec4& closeR) {
         const f32 slot = std::round(std::clamp((f32)H * 0.055f, 40.f, 76.f));
         const f32 bs = slot, gap = std::round(bs * 0.14f);
         const int cols = std::max(2, std::min(4, n));
         const f32 w = (f32)cols * bs + (f32)(cols - 1) * gap, h = bs;
-        const f32 x = std::round((f32)W * 0.30f - w * 0.5f), y = std::round((f32)H * 0.40f);
         const f32 fr = std::round(bs * 0.55f);
+        // am Zeiger aufgehen (rechts neben dem Klick), ganz auf dem Bildschirm
+        const f32 x = std::round(std::clamp(lootAnchor.x + bs * 0.6f, fr + 8.f, (f32)W - w - fr - 8.f));
+        const f32 y = std::round(std::clamp(lootAnchor.y - h * 0.5f, fr * 1.25f + bs * 0.6f, (f32)H - h - fr - bs * 2.6f));
         panel = { x - fr, y - fr * 1.25f, w + 2.f * fr, h + fr * 2.25f };
         for (int k = 0; k < n; ++k) slots[k] = { x + (f32)(k % 4) * (bs + gap), y, bs, bs };
         closeR = { panel.x + panel.z - fr * 0.95f, panel.y + fr * 0.15f, fr * 0.8f, fr * 0.8f };
@@ -435,6 +446,23 @@ int main(int /*argc*/, char** /*argv*/) {
     footpaths.load();
     auto u_wearRect = bgfx::createUniform("u_wearRect", bgfx::UniformType::Vec4);
     wg::UiRenderer  ui;
+    auto drawCloseX = [&](CloseX& st, const glm::vec4& r) -> bool {
+        f32 cmx = 0.f, cmy = 0.f;
+        window.mousePosPixels(cmx, cmy);
+        const bool hot = cmx >= r.x && cmx <= r.x + r.z && cmy >= r.y && cmy <= r.y + r.w;
+        st.hover += ((hot ? 1.f : 0.f) - st.hover) * 0.25f;
+        const bool down = window.mouseButtonDown(SDL_BUTTON_LEFT) || window.mouseButtonDown(SDL_BUTTON_RIGHT);
+        const bool click = hot && down && !st.prevDown;
+        st.prevDown = down;
+        const f32 hv = st.hover, grow = 1.f + 0.08f * hv, k = r.w / 58.f;
+        const glm::vec4 g(r.x - r.z * (grow - 1.f) * 0.5f, r.y - r.w * (grow - 1.f) * 0.5f, r.z * grow, r.w * grow);
+        if (hv > 0.01f) ui.nineSlice(g.x - 16 * k, g.y - 16 * k, g.z + 32 * k, g.w + 32 * k, menu.glowTex(), { 128, 64 }, 30.f, 30.f * k, { 0.95f, 0.22f, 0.26f, 0.55f * hv });
+        const f32 lit = 1.f + 0.18f * hv;
+        ui.nineSlice(g.x, g.y, g.z, g.w, menu.buttonTex(), { 256, 96 }, 40.f, 22.f * k, { lit, lit, lit, 1 });
+        wg::TextStyle t; t.color = { 0.97f, 0.98f, 1.f, 1.f }; t.outline = { 0.18f, 0.02f, 0.05f, 0.95f }; t.outlineWidth = 0.16f;
+        menu.titleFont().drawCentered(ui, g.x + g.z * 0.5f, g.y + g.w * 0.5f, 30.f * k * grow, "X", t);
+        return click;
+    };
     wg::WorldMap    worldMap;
     worldMap.setSearch(&placeSearch);
     wg::Clouds      clouds;
@@ -449,6 +477,48 @@ int main(int /*argc*/, char** /*argv*/) {
     auto u_lights    = bgfx::createUniform("u_lights",    bgfx::UniformType::Vec4, wg::Chests::kMaxLights + 1);   // Fackeln, Feuer, Höhlenlicht
     f32 timeSec = 0.f;
     wg::PlayerController player;
+    // Händler (Demo): steht am Startpunkt, Rechtsklick öffnet seine Waren, Rechtsklick in der Tasche verkauft
+    struct Vendor { glm::vec3 pos{ 0.f }; f32 yaw = 0.f; bool placed = false; };
+    Vendor vendor;
+    wg::BlockFigure vendorFig;
+    bool vendorOpen = false, vendorHover = false, vendorPrevR = false;
+    int rmbVendor = 0;
+    static const u8 kWares[8] = { wg::GWoolBeanie, wg::GStrawHat, wg::GLeatherGloves, wg::GLeatherBelt,
+                                  wg::GMountainBoots, wg::GFurMantle, wg::GRedSash, wg::GTinkGoggles };
+    auto money = [&]() -> u32& { static u32 none = 0; wg::CharInfo* c = chars.current(); return c ? c->money : none; };
+    auto fmtMoney = [](u32 c) {
+        std::string s;
+        const u32 g = c / 10000, sv = (c / 100) % 100, k = c % 100;
+        if (g) s += std::to_string(g) + " Gold";
+        if (sv) s += (s.empty() ? "" : " ") + std::to_string(sv) + " Silber";
+        if (k || s.empty()) s += (s.empty() ? "" : " ") + std::to_string(k) + " Kupfer";
+        return s;
+    };
+    // Händler unter dem Zeiger (in Reichweite)?
+    auto vendorPick = [&](f32 mx, f32 my, u32 W, u32 H) {
+        if (!vendor.placed) return false;
+        const glm::vec3 pp = player.position();
+        if (glm::length(glm::vec2(vendor.pos.x - pp.x, vendor.pos.z - pp.z)) > 4.5f || std::abs(vendor.pos.y - pp.y) > 2.5f) return false;
+        const glm::mat4 vp = camera.projectionMatrix() * camera.viewMatrix();
+        const glm::vec4 q = vp * glm::vec4(vendor.pos + glm::vec3(0.f, 0.75f, 0.f), 1.f), q2 = vp * glm::vec4(vendor.pos + glm::vec3(0.f, 1.5f, 0.f), 1.f);
+        if (q.w <= 0.05f) return false;
+        const f32 sx = (q.x / q.w * 0.5f + 0.5f) * (f32)W, sy = (1.f - (q.y / q.w * 0.5f + 0.5f)) * (f32)H;
+        const f32 sy2 = (1.f - (q2.y / q2.w * 0.5f + 0.5f)) * (f32)H;
+        const f32 r = std::max(40.f, std::abs(sy - sy2) * 1.1f);
+        return std::abs(mx - sx) < r * 0.6f && std::abs(my - sy) < r;
+    };
+    // Händlerfenster: Rahmen, Felder der Waren, Schließen
+    auto vendorLayout = [&](u32 W, u32 H, glm::vec4& panel, glm::vec4* slots, glm::vec4& closeR) {
+        const f32 slot = std::round(std::clamp((f32)H * 0.055f, 40.f, 76.f));
+        const f32 bs = slot, gx = std::round(bs * 1.45f), gy = std::round(bs * 0.62f);
+        const f32 w = 4.f * bs + 3.f * gx * 0.55f, h = 2.f * bs + gy;
+        const f32 fr = std::round(bs * 0.55f);
+        const f32 x = std::round(std::clamp(vendorAnchor.x + bs * 0.6f, fr + 8.f, (f32)W - w - fr - 8.f));
+        const f32 y = std::round(std::clamp(vendorAnchor.y - h * 0.5f, fr * 1.25f + bs * 0.8f, (f32)H - h - fr - bs * 3.4f));
+        panel = { x - fr, y - fr * 1.25f, w + 2.f * fr, h + fr * 2.25f + bs * 0.9f };
+        for (int k = 0; k < 8; ++k) slots[k] = { x + (f32)(k % 4) * (bs + gx * 0.55f), y + (f32)(k / 4) * (bs + gy), bs, bs };
+        closeR = { panel.x + panel.z - fr * 0.95f, panel.y + fr * 0.15f, fr * 0.8f, fr * 0.8f };
+    };
     player.voxels = &voxels;
     bool flying = false;          // F: freier Flug zum Erkunden
     bool showStats = false;       // F4: bgfx-Statistik
@@ -679,7 +749,8 @@ int main(int /*argc*/, char** /*argv*/) {
         if (!fe && worldReady && (charSaveT += dt) > 20.f) { charSaveT = 0.f; saveCharPos(); }
         if (fe || menu.isOpen() || worldMap.isOpen()) SDL_ShowCursor(SDL_ENABLE);   // Kisten-Zeiger nie hängen lassen
         if (!fe && window.keyPressed(SDL_SCANCODE_ESCAPE)) {
-            if (lootChest >= 0 || chestOpening >= 0) { lootChest = -1; chestOpening = -1; }
+            if (vendorOpen) vendorOpen = false;
+            else if (lootChest >= 0 || chestOpening >= 0) { lootChest = -1; chestOpening = -1; }
             else if (charWin.open) { charWin.open = false; if (!bagOpen) inv.returnHeld(); }
             else if (bagOpen) { bagOpen = false; inv.returnHeld(); }
             else if (worldMap.searchActive()) worldMap.closeSearch();   // erst die Suche, dann die Karte
@@ -894,7 +965,12 @@ int main(int /*argc*/, char** /*argv*/) {
             if (!fe) {   // Tiere sind fest: nicht hindurchlaufen, sie weichen zur Seite aus
                 const glm::vec2 push = animals.collide(player.position(), 0.3f);
                 if (push.x != 0.f || push.y != 0.f) player.nudge(push);
-                const glm::vec2 push2 = chests.collide(player.position(), 0.3f) + monsters.collide(player.position(), 0.3f);   // Kisten, Feuer, Wächter sind fest
+                glm::vec2 push2 = chests.collide(player.position(), 0.3f) + monsters.collide(player.position(), 0.3f);   // Kisten, Feuer, Wächter sind fest
+                if (vendor.placed) {   // der Händler auch
+                    const glm::vec2 d(player.position().x - vendor.pos.x, player.position().z - vendor.pos.z);
+                    const f32 l = glm::length(d);
+                    if (l < 0.75f && l > 1e-4f && std::abs(player.position().y - vendor.pos.y) < 1.8f) push2 += d / l * (0.75f - l);
+                }
                 if (push2.x != 0.f || push2.y != 0.f) player.nudge(push2);
             }
             // kein Bauspiel: Blöcke werden weder abgebaut noch gesetzt
@@ -917,6 +993,7 @@ int main(int /*argc*/, char** /*argv*/) {
                     if (rDown && !prevRmbW) { rmbT = 0.f; rmbX = mx; rmbY = my; rmbChest = control ? chests.pick(mx, my, vp, (f32)sw, (f32)sh, player.position()) : -1; }
                     if (rDown) rmbT += (f32)dt;
                     if (!rDown && prevRmbW && rmbT < 0.35f && rmbChest >= 0 && chestOpening < 0 && lootChest < 0) {
+                        lootAnchor = { rmbX, rmbY };
                         if (chests.isOpened(rmbChest)) lootChest = rmbChest;   // schon offen: gleich hineinschauen
                         else { chestOpening = rmbChest; chestOpenT = 0.f; openStartPos = player.position(); }
                     }
@@ -925,11 +1002,31 @@ int main(int /*argc*/, char** /*argv*/) {
                         chestOpenT += (f32)dt;
                         if (std::getenv("WG_OPENTEST")) { chestOpenT = std::min(chestOpenT, 1.6f); openStartPos = player.position(); }   // Test: halb offen halten
                         // weggehen oder springen bricht ab
-                        if (glm::distance(player.position(), openStartPos) > 0.35f || !chests.inReach(chestOpening, player.position())) chestOpening = -1;
+                        // jede Bewegung (Laufen, Springen) bricht das Öffnen ab
+                        if (glm::distance(player.position(), openStartPos) > 0.06f || player.airborne() || !chests.inReach(chestOpening, player.position())) chestOpening = -1;
                         else if (chestOpenT >= 3.f) { chests.open(chestOpening); lootChest = chestOpening; chestOpening = -1; lootEmptyT = 0.f; }
                     }
                     if (lootChest >= 0 && !chests.inReach(lootChest, player.position())) lootChest = -1;   // weggegangen: Fenster zu
+                    // leer und Fenster zu: die Kiste löst sich in Pixel auf; sonst klappt der Deckel wieder zu
+                    if (prevLoot >= 0 && lootChest != prevLoot && chests.isOpened(prevLoot) && chests.items(prevLoot).empty()) chests.dissolve(prevLoot);
+                    prevLoot = lootChest;
+                    chests.setViewing(lootChest);   // Deckel offen, solange man hineinschaut; danach klappt er wieder zu
                     figure.setRolling(chestOpening >= 0);
+                    // Händler: schaut einen an, wenn man nah ist; Zeiger darüber, Rechtsklick öffnet die Waren
+                    if (vendor.placed) {
+                        vendorFig.update((f32)dt, 0.f, 0.f, player.runSpeed, false, false);
+                        const glm::vec3 pp = player.position();
+                        if (glm::length(glm::vec2(pp.x - vendor.pos.x, pp.z - vendor.pos.z)) < 9.f) {
+                            const f32 want = std::atan2(pp.x - vendor.pos.x, pp.z - vendor.pos.z);
+                            f32 dA = std::fmod(want - vendor.yaw + 9.42477796f, 6.28318531f) - 3.14159265f;
+                            vendor.yaw += dA * std::min(1.f, (f32)dt * 3.f);
+                        }
+                        vendorHover = control && !rDown && !lDown && lootChest < 0 && chestHover < 0 && vendorPick(mx, my, sw, sh);
+                        if (rDown && !vendorPrevR) rmbVendor = (control && vendorPick(mx, my, sw, sh)) ? 1 : 0;
+                        if (!rDown && vendorPrevR && rmbT < 0.35f && rmbVendor) { vendorOpen = true; bagOpen = true; lootChest = -1; vendorAnchor = { rmbX, rmbY }; }
+                        vendorPrevR = rDown;
+                        if (vendorOpen && glm::length(glm::vec2(pp.x - vendor.pos.x, pp.z - vendor.pos.z)) > 6.f) vendorOpen = false;   // weggegangen
+                    }
                 }
                 {
                     const glm::vec3 pp = player.position();
@@ -941,6 +1038,20 @@ int main(int /*argc*/, char** /*argv*/) {
                     animals.spawnShowcase(player.position(), voxels);
                     chests.spawnShowcase(player.position(), player.heading(), voxels, origin);
                     monsters.spawnShowcase(player.position(), player.heading(), voxels);
+                    {   // Händler (Demo): ein Zwerg in Tüftlerkleidung, schräg hinter der Figur
+                        const f32 hd = player.heading();
+                        const glm::vec3 fw(std::sin(hd), 0.f, std::cos(hd)), sd(std::cos(hd), 0.f, -std::sin(hd));
+                        glm::vec3 vp = player.position() - fw * 3.5f + sd * 4.0f;
+                        vp.x = std::floor(vp.x) + 0.5f; vp.z = std::floor(vp.z) + 0.5f;
+                        vp.y = (f32)voxels.groundTop((i32)std::floor(vp.x), (i32)std::floor(vp.z)) + 1.f;
+                        vendor.pos = vp; vendor.yaw = std::atan2(player.position().x - vp.x, player.position().z - vp.z); vendor.placed = true;
+                        wg::Look vl = wg::Look::defaults(2);
+                        vl.hair = 1; vl.beard = 4; vl.hairCol = vl.beardCol = 7; vl.tone = 2;
+                        vl.gear[wg::GHead] = wg::GTinkGoggles; vl.gear[wg::GChest] = wg::GTinkVest; vl.gear[wg::GWaist] = wg::GTinkBelt;
+                        vl.gear[wg::GHands] = wg::GTinkGloves; vl.gear[wg::GLegs] = wg::GWalkingPants; vl.gear[wg::GFeet] = wg::GTinkBoots;
+                        vendorFig.load(wg::Theme::file(wg::looks::skinFile(vl.skin)), vl, true);
+                        if (std::getenv("WG_VENDOROPEN")) { vendorOpen = true; bagOpen = true; inv.add(wg::GStarHat); inv.add(wg::GIronHelm); }   // Test
+                    }
                     if (const char* ot = std::getenv("WG_OPENTEST")) {   // Test: vor eine Kiste stellen und öffnen
                         const int ci = 3;
                         const glm::vec3 cpz = chests.chestPos(ci), pp = player.position();
@@ -1270,6 +1381,8 @@ int main(int /*argc*/, char** /*argv*/) {
                     if (!fe) animals.drawDepth(VIEW_SHADOW, shadowFigureProgram, player.position(), 45.f);
                     if (!fe) chests.drawDepth(VIEW_SHADOW, shadowFigureProgram, player.position(), 45.f);
                     if (!fe) monsters.drawDepth(VIEW_SHADOW, shadowFigureProgram, player.position(), 45.f);
+                    if (!fe && vendor.placed && vendorFig.valid())
+                        vendorFig.drawDepth(VIEW_SHADOW, shadowFigureProgram, glm::rotate(glm::translate(glm::mat4(1.f), vendor.pos), vendor.yaw, glm::vec3(0, 1, 0)));
                     if (!std::getenv("WG_NOSH2")) voxels.drawShadow(VIEW_SHADOW, shadowBlockProgram, pp, kShadowHalf * 1.2f);
                     wg::enableShadowBinding(true);
                 }
@@ -1356,6 +1469,8 @@ int main(int /*argc*/, char** /*argv*/) {
             if (!skipped("fig") && !fe) animals.draw(VIEW_NEAR, figureProgram, cp, 160.f);
             if (!skipped("fig") && !fe) chests.draw(VIEW_NEAR, figureProgram, cp, 140.f);
             if (!skipped("fig") && !fe) monsters.draw(VIEW_NEAR, figureProgram, cp, 120.f);
+            if (!skipped("fig") && !fe && vendor.placed && vendorFig.valid())
+                vendorFig.draw(VIEW_NEAR, figureProgram, glm::rotate(glm::translate(glm::mat4(1.f), vendor.pos), vendor.yaw, glm::vec3(0, 1, 0)));
             if (!fe) {   // Feuer und Rauch als Partikel (durchscheinend, nach allem Festen)
                 const f32 amb = std::clamp((dayNight.lightColor.r + dayNight.lightColor.g + dayNight.lightColor.b) / 3.f + dayNight.ambient * 0.5f, 0.f, 1.f);
                 chests.drawParticles(VIEW_NEAR, cp, camera.forward(), amb);
@@ -1532,11 +1647,127 @@ int main(int /*argc*/, char** /*argv*/) {
                                 const f32 sx = (f32)((k * 5) % 9) - 0.5f, sy = -1.5f - ph * 4.f;
                                 px(sx, sy, 1, 1, glm::vec4(1.f, 0.95f, 0.6f, 1.f - ph));
                             }
-                            const std::string hint = chests.isOpened(chestHover) ? "Rechtsklick – hineinschauen" : "Rechtsklick – öffnen";
-                            wg::TextStyle th = ts; th.color = glm::vec4(1.f, 0.92f, 0.70f, 1.f);
-                            uiFont.draw(ui, ox + 13.f * u, oy + 1.f * u, tp * 0.8f, hint, th);
                         }
-                        SDL_ShowCursor(chestHover >= 0 || chestOpening >= 0 ? SDL_DISABLE : SDL_ENABLE);   // dort ersetzt das eigene Bild den Zeiger
+                        if (vendorHover && chestOpening < 0 && chestHover < 0) {   // über dem Händler: ein paar kleine Münzen (Gold, Silber, Kupfer) hüpfen und drehen sich
+                            const f32 u = std::round(slot * 0.07f);
+                            const f32 tt = (f32)timeSec;
+                            const glm::vec4 col[3] = { { 0.98f, 0.80f, 0.25f, 1.f }, { 0.86f, 0.88f, 0.92f, 1.f }, { 0.86f, 0.50f, 0.26f, 1.f } };
+                            for (int k = 0; k < 3; ++k) {
+                                const f32 ph = tt * 4.f + (f32)k * 2.1f;
+                                const f32 hop = std::abs(std::sin(ph)) * u * 4.f;
+                                const f32 wdt = std::max(0.25f, std::abs(std::cos(tt * 3.f + (f32)k))) * 5.f * u;   // dreht sich (schmaler)
+                                const f32 x = cx + (f32)k * 5.5f * u + (5.f * u - wdt) * 0.5f, y = cy - hop + (f32)(k % 2) * 2.f * u;
+                                // runde Münze (gedreht: schmaler), Rand, Glanz
+                                ui.rect(x + wdt * 0.2f - u * 0.5f, y - u * 0.5f, wdt * 0.6f + u, 6.f * u, glm::vec4(0.15f, 0.10f, 0.04f, 0.9f));
+                                ui.rect(x - u * 0.5f, y + u * 0.8f, wdt + u, 3.4f * u + u, glm::vec4(0.15f, 0.10f, 0.04f, 0.9f));
+                                ui.rect(x + wdt * 0.2f, y, wdt * 0.6f, 5.f * u, col[k]);
+                                ui.rect(x, y + u * 1.2f, wdt, 2.6f * u, col[k]);
+                                ui.rect(x + wdt * 0.3f, y + u, wdt * 0.25f, u * 1.2f, glm::vec4(1.f, 1.f, 1.f, 0.55f));   // Glanz
+                            }
+                            wg::TextStyle th = ts; th.color = glm::vec4(1.f, 0.92f, 0.70f, 1.f);
+                            uiFont.draw(ui, cx + 18.f * u, cy - u, tp * 0.8f, "Rechtsklick – handeln", th);
+                        }
+                        SDL_ShowCursor(chestHover >= 0 || vendorHover ? SDL_DISABLE : SDL_ENABLE);   // beim Öffnen bleibt der normale Zeiger   // dort ersetzt das eigene Bild den Zeiger
+                    }
+                    // Geldbetrag mit kleinen Münzen (Gold, Silber, Kupfer); gibt die Breite zurück
+                    auto drawMoney = [&](f32 x, f32 y, f32 px, u32 c, bool draw) {
+                        const u32 v[3] = { c / 10000, (c / 100) % 100, c % 100 };
+                        const glm::vec4 col[3] = { { 0.98f, 0.80f, 0.25f, 1.f }, { 0.86f, 0.88f, 0.92f, 1.f }, { 0.86f, 0.50f, 0.26f, 1.f } };
+                        f32 cx2 = x;
+                        bool any = false;
+                        for (int k = 0; k < 3; ++k) {
+                            if (!v[k] && !(k == 2 && !any)) continue;
+                            any = true;
+                            const std::string n = std::to_string(v[k]);
+                            if (draw) { wg::TextStyle tm = ts; tm.color = glm::vec4(1.f, 0.97f, 0.9f, 1.f); uiFont.draw(ui, cx2, y, px, n, tm); }
+                            cx2 += uiFont.measure(n, px) + px * 0.15f;
+                            const f32 cs = px * 0.62f, cy2 = y + px * 0.22f;
+                            if (draw) {   // kleine runde Münze mit Rand und Glanz
+                                const glm::vec4 rim(0.15f, 0.10f, 0.04f, 0.95f), dk(glm::vec3(col[k]) * 0.7f, 1.f);
+                                auto disc = [&](f32 x, f32 y, f32 d, const glm::vec4& c4) {
+                                    ui.rect(x + d * 0.25f, y, d * 0.5f, d, c4);
+                                    ui.rect(x, y + d * 0.25f, d, d * 0.5f, c4);
+                                    ui.rect(x + d * 0.12f, y + d * 0.12f, d * 0.76f, d * 0.76f, c4);
+                                };
+                                disc(cx2 - 1.f, cy2 - 1.f, cs + 2.f, rim);
+                                disc(cx2, cy2, cs, dk);
+                                disc(cx2 + cs * 0.14f, cy2 + cs * 0.14f, cs * 0.72f, col[k]);
+                                ui.rect(cx2 + cs * 0.3f, cy2 + cs * 0.22f, cs * 0.22f, cs * 0.18f, glm::vec4(1.f, 1.f, 1.f, 0.6f));
+                            }
+                            cx2 += cs + px * 0.45f;
+                        }
+                        return cx2 - x;
+                    };
+                    if (vendorOpen) {   // Händlerfenster: Rechtsklick kauft, Rechtsklick in der Tasche verkauft
+                        glm::vec4 vpnl, vs[8], vc;
+                        vendorLayout(sw, sh, vpnl, vs, vc);
+                        ui.nineSlice(vpnl.x, vpnl.y, vpnl.z, vpnl.w, menu.panelTex(), { 256, 256 }, 72.f, std::round(slot * 0.62f), { 1, 1, 1, 0.97f });
+                        {
+                            const f32 tw = vpnl.z * 0.7f, th = std::round(slot * 0.62f), tx = vpnl.x + (vpnl.z - tw) * 0.5f, tyy = vpnl.y - th * 0.45f;
+                            ui.image({ tx, tyy + th * 0.5f }, glm::vec2(th * 1.1f), (f32)timeSec * 0.3f, menu.gearTex(), { 1, 1, 1, 1 });
+                            ui.image({ tx + tw, tyy + th * 0.5f }, glm::vec2(th * 0.9f), -(f32)timeSec * 0.37f, menu.gearTex(), { 1, 1, 1, 1 });
+                            ui.nineSlice(tx, tyy, tw, th, menu.plaqueTex(), { 320, 96 }, 44.f, std::round(th * 0.55f), { 1, 1, 1, 1 });
+                            wg::TextStyle plq; plq.color = { 0.08f, 0.13f, 0.20f, 1.f }; plq.outline = { 0.92f, 0.97f, 1.f, 0.55f }; plq.outlineWidth = 0.06f;
+                            menu.titleFont().drawCentered(ui, tx + tw * 0.5f, tyy + th * 0.5f, std::round(th * 0.48f), "Brömmels Tüftelladen", plq);
+                        }
+                        f32 vmx = 0.f, vmy = 0.f;
+                        window.mousePosPixels(vmx, vmy);
+                        const bool rD = window.mouseButtonDown(SDL_BUTTON_RIGHT), lD = window.mouseButtonDown(SDL_BUTTON_LEFT);
+                        static bool vPrevR = false, vPrevL = false;
+                        const bool rP = rD && !vPrevR, lP = lD && !vPrevL;
+                        vPrevR = rD; vPrevL = lD;
+                        int hk = -1;
+                        for (int k = 0; k < 8; ++k) {
+                            const glm::vec4& r = vs[k];
+                            const bool hov = vmx >= r.x && vmx < r.x + r.z && vmy >= r.y && vmy < r.y + r.w;
+                            if (hov) hk = k;
+                            const wg::GearDef* d = wg::gearDef(kWares[k]);
+                            const glm::vec3 qc = d ? wg::qualityColor(d->quality) : glm::vec3(0.5f);
+                            ui.rect(r.x - 2.f, r.y - 2.f, r.z + 4.f, r.w + 4.f, glm::vec4(qc * (hov ? 1.f : 0.7f), 1.f));
+                            ui.rect(r.x, r.y, r.z, r.w, glm::vec4(0.12f, 0.10f, 0.09f, 0.95f));
+                            wg::CharWindow::drawGearIcon(ui, r.x, r.y, r.z, kWares[k]);
+                            if (d) drawMoney(r.x, r.y + r.w + tp * 0.1f, tp * 0.62f, wg::gearBuyPrice(*d), true);
+                        }
+                        // eigenes Geld unten
+                        {
+                            const f32 my2 = vpnl.y + vpnl.w - slot * 0.95f;
+                            wg::TextStyle tl = ts; tl.color = glm::vec4(0.85f, 0.88f, 0.94f, 1.f);
+                            uiFont.draw(ui, vs[0].x, my2, tp * 0.8f, "Dein Geld:", tl);
+                            drawMoney(vs[0].x + uiFont.measure("Dein Geld:", tp * 0.8f) + tp * 0.4f, my2, tp * 0.8f, money(), true);
+                        }
+                        (void)vc;
+                        const glm::vec4 vcx = closeRectOf(vpnl, slot);
+                        const bool overX = vmx >= vcx.x && vmx < vcx.x + vcx.z && vmy >= vcx.y && vmy < vcx.y + vcx.w;
+                        drawCloseX(vendorX, vcx);
+                        if ((lP || rP) && overX) vendorOpen = false;
+                        else if (rP && hk >= 0) {   // kaufen
+                            const wg::GearDef* d = wg::gearDef(kWares[hk]);
+                            const u32 price = d ? wg::gearBuyPrice(*d) : 0;
+                            if (d && money() < price) {
+                                const std::string m = "Nicht genug Geld.";
+                                auto it = std::find_if(toasts.begin(), toasts.end(), [&](const Toast& t) { return t.text == m; });
+                                if (it != toasts.end()) it->t = 0.f; else toasts.push_back({ m, glm::vec3(1.f, 0.22f, 0.18f), 0.f });
+                            } else if (d && inv.add(d->id)) {
+                                money() -= price; chars.save(); inv.dirty = true;
+                                toasts.push_back({ std::string("Gekauft: ") + d->name + " für " + fmtMoney(price), wg::qualityColor(d->quality), 0.f });
+                            } else if (d) {
+                                const std::string m = "Deine Tasche ist voll.";
+                                auto it = std::find_if(toasts.begin(), toasts.end(), [&](const Toast& t) { return t.text == m; });
+                                if (it != toasts.end()) it->t = 0.f; else toasts.push_back({ m, glm::vec3(1.f, 0.22f, 0.18f), 0.f });
+                            }
+                        }
+                        if (hk >= 0) {   // Tooltip mit Preis
+                            if (const wg::GearDef* d = wg::gearDef(kWares[hk])) {
+                                const std::string l2 = std::string(wg::gearSlotName(d->slot)) + "  ·  " + wg::qualityName(d->quality);
+                                const f32 w = std::max(uiFont.measure(d->name, tp), uiFont.measure(l2, tp * 0.7f)) + tp;
+                                ui.rect(vmx + 14.f, vmy + 12.f, w, tp * 2.2f, glm::vec4(0.04f, 0.05f, 0.08f, 0.92f));
+                                ui.rect(vmx + 14.f, vmy + 12.f, w, 2.f, glm::vec4(wg::qualityColor(d->quality), 1.f));
+                                wg::TextStyle tn = ts; tn.color = glm::vec4(wg::qualityColor(d->quality), 1.f);
+                                uiFont.draw(ui, vmx + 14.f + tp * 0.5f, vmy + 15.f, tp, d->name, tn);
+                                wg::TextStyle ti = ts; ti.color = glm::vec4(0.80f, 0.84f, 0.90f, 1.f);
+                                uiFont.draw(ui, vmx + 14.f + tp * 0.5f, vmy + 15.f + tp * 1.1f, tp * 0.7f, l2, ti);
+                            }
+                        }
                     }
                     if (lootChest >= 0) {   // Beutefenster: Rechtsklick nimmt ein Stück, Umschalt + Klick nimmt alles
                         const std::vector<u8> items = chests.items(lootChest);
@@ -1577,9 +1808,10 @@ int main(int /*argc*/, char** /*argv*/) {
                             uiFont.drawCentered(ui, lp.x + lp.z * 0.5f, ls[0].y + ls[0].w * 0.5f, tp, "leer", te);
                         }
                         // Schließen (X)
-                        const bool overX = lmx >= lc.x && lmx < lc.x + lc.z && lmy >= lc.y && lmy < lc.y + lc.w;
-                        ui.rect(lc.x, lc.y, lc.z, lc.w, overX ? glm::vec4(0.85f, 0.25f, 0.22f, 1.f) : glm::vec4(0.55f, 0.16f, 0.14f, 0.95f));
-                        { wg::TextStyle tx = ts; tx.color = glm::vec4(1.f, 0.95f, 0.88f, 1.f); uiFont.drawCentered(ui, lc.x + lc.z * 0.5f, lc.y + lc.w * 0.48f, lc.w * 0.8f, "X", tx); }
+                        (void)lc;
+                        const glm::vec4 lcx = closeRectOf(lp, slot);
+                        const bool overX = lmx >= lcx.x && lmx < lcx.x + lcx.z && lmy >= lcx.y && lmy < lcx.y + lcx.w;
+                        drawCloseX(lootX, lcx);
                         auto takeOne = [&](int k) {
                             const u8 id = chests.items(lootChest)[(size_t)k];
                             const wg::GearDef* d = wg::gearDef(id);
@@ -1653,6 +1885,7 @@ int main(int /*argc*/, char** /*argv*/) {
                     char sub[96];
                     std::snprintf(sub, sizeof sub, "Stufe %d  ·  %s", curChar ? curChar->level : 1, wg::looks::raceName(heroLook.skin));
                     charWin.draw(ui, menu, uiFont, sw, sh, curChar ? curChar->name : std::string("Gast"), sub, heroLook, gearHover, badSlot, (f32)timeSec);
+                    if (drawCloseX(charX, closeRectOf(charWin.layout(sw, sh).panel, slot))) { charWin.open = false; if (!bagOpen) inv.returnHeld(); }
                 }
                 // Taschenleiste unten rechts (wie in WoW, 5 Plätze; der erste ist der Rucksack)
                 const f32 bsl = std::round(slot * 0.9f), bgap = std::round(bsl * 0.14f);
@@ -1716,6 +1949,7 @@ int main(int /*argc*/, char** /*argv*/) {
                     }
                     for (int k = 0; k < wg::Inventory::kBag; ++k)
                         drawSlot(wg::Inventory::kHotbar + k, bx + (f32)(k % 4) * (bs + bg), by + (f32)(k / 4) * (bs + bg), bs, false);
+                    if (drawCloseX(bagX, closeRectOf(bagWinRect, slot))) { bagOpen = false; inv.returnHeld(); vendorOpen = false; }
                 }
                 if (bagOpen || charWin.open) {
                     const int bagHover = hover >= wg::Inventory::kHotbar ? hover : -1;
@@ -1761,7 +1995,14 @@ int main(int /*argc*/, char** /*argv*/) {
                         else if (dragFrom >= 0 && !overUi && !inv.held.empty()) throwAway();   // aus der Tasche gezogen und draußen losgelassen
                         dragFrom = -1;
                     }
-                    if (rPress && inv.held.empty()) {
+                    if (rPress && inv.held.empty() && vendorOpen && bagHover >= 0 && wg::isGear(inv.slot[bagHover].id)) {   // an den Händler verkaufen
+                        const wg::GearDef* d = wg::gearDef(inv.slot[bagHover].id);
+                        const u32 price = wg::gearSellPrice(*d);
+                        money() += price; chars.save();
+                        toasts.push_back({ std::string("Verkauft: ") + d->name + " für " + fmtMoney(price), glm::vec3(1.f, 0.86f, 0.4f), 0.f });
+                        inv.slot[bagHover] = {};
+                        inv.dirty = true;
+                    } else if (rPress && inv.held.empty()) {
                         if (bagHover >= 0 && wg::isGear(inv.slot[bagHover].id)) {   // aus der Tasche anlegen
                             const wg::GearDef* d = wg::gearDef(inv.slot[bagHover].id);
                             const u8 old = heroLook.gear[(size_t)d->slot];
@@ -1783,10 +2024,11 @@ int main(int /*argc*/, char** /*argv*/) {
                         if (const wg::GearDef* d = wg::gearDef(tipId)) {
                             const std::string l2 = std::string(wg::gearSlotName(d->slot)) + "  ·  " + wg::qualityName(d->quality);
                             const std::string l3 = d->info;
-                            const std::string l4 = d->set ? std::string("Set: ") + wg::gearSetName(d->set) : std::string();
-                            const int lines = d->set ? 4 : 3;
+                            const std::string l4 = vendorOpen ? std::string("Verkaufspreis: ") + fmtMoney(wg::gearSellPrice(*d))
+                                                              : d->set ? std::string("Set: ") + wg::gearSetName(d->set) : std::string();
+                            const int lines = !l4.empty() ? 4 : 3;
                             f32 w = std::max(uiFont.measure(d->name, tp), std::max(uiFont.measure(l2, tp * 0.7f), uiFont.measure(l3, tp * 0.7f)));
-                            if (d->set) w = std::max(w, uiFont.measure(l4, tp * 0.7f));
+                            if (!l4.empty()) w = std::max(w, uiFont.measure(l4, tp * 0.7f));
                             w += tp;
                             const f32 h = tp * (1.3f + 0.85f * (f32)(lines - 1)) + tp * 0.3f;
                             ui.rect(mx + 10.f, my - 12.f, w, h, glm::vec4(0.04f, 0.05f, 0.08f, 0.92f));
@@ -1797,7 +2039,7 @@ int main(int /*argc*/, char** /*argv*/) {
                             uiFont.draw(ui, mx + 10.f + tp * 0.5f, my - 8.f + tp * 1.15f, tp * 0.7f, l2, ti);
                             wg::TextStyle tq = ts; tq.color = glm::vec4(0.95f, 0.82f, 0.45f, 1.f);
                             uiFont.draw(ui, mx + 10.f + tp * 0.5f, my - 8.f + tp * 2.0f, tp * 0.7f, "„" + l3 + "“", tq);
-                            if (d->set) { wg::TextStyle tsx = ts; tsx.color = glm::vec4(1.f, 0.86f, 0.30f, 1.f); uiFont.draw(ui, mx + 10.f + tp * 0.5f, my - 8.f + tp * 2.85f, tp * 0.7f, l4, tsx); }
+                            if (!l4.empty()) { wg::TextStyle tsx = ts; tsx.color = glm::vec4(1.f, 0.86f, 0.30f, 1.f); uiFont.draw(ui, mx + 10.f + tp * 0.5f, my - 8.f + tp * 2.85f, tp * 0.7f, l4, tsx); }
                         } else if (tipId && tipId < wg::BCount) {
                             uiFont.draw(ui, mx + 14.f, my - 10.f, tp, wg::kBlocks[tipId].name, ts);
                         } else if (gearHover >= 0) {
@@ -1988,7 +2230,19 @@ int main(int /*argc*/, char** /*argv*/) {
             const glm::mat4 pp = hd ? glm::perspectiveRH_NO(glm::radians(30.f), asp, 0.1f, 20.f)
                                     : glm::perspectiveRH_ZO(glm::radians(30.f), asp, 0.1f, 20.f);
             bgfx::setViewTransform(cv, &pv[0][0], &pp[0][0]);
-            const glm::mat4 w = glm::rotate(glm::mat4(1.f), 0.5f * std::sin(timeSec * 0.35f), glm::vec3(0, 1, 0));
+            // mit gedrückter linker Maustaste auf der Figur nach links und rechts drehen (sonst wiegt sie sich sanft)
+            static f32 charTurn = 0.f, charDragX = 0.f;
+            static bool charDrag = false;
+            {
+                f32 cmx = 0.f, cmy = 0.f;
+                window.mousePosPixels(cmx, cmy);
+                const bool ld = window.mouseButtonDown(SDL_BUTTON_LEFT);
+                const bool overFig = cmx >= r.x && cmx <= r.x + r.z && cmy >= r.y && cmy <= r.y + r.w;
+                if (ld && !charDrag && overFig && inv.held.empty()) { charDrag = true; charDragX = cmx; }
+                if (!ld) charDrag = false;
+                if (charDrag) { charTurn += (cmx - charDragX) * 0.012f; charDragX = cmx; }
+            }
+            const glm::mat4 w = glm::rotate(glm::mat4(1.f), charTurn + (charDrag ? 0.f : 0.25f * std::sin((f32)timeSec * 0.35f)), glm::vec3(0, 1, 0));
             bgfx::touch(cv);
             // Licht erst jetzt setzen: Werte gelten für den nächsten Aufruf (sonst hängen sie am touch und
             // die Figur bekäme das Licht der Spielwelt – abends dunkel und grau)

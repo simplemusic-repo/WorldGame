@@ -5,6 +5,7 @@
 #include <bgfx/bgfx.h>
 #include <glm/glm.hpp>
 #include <string>
+#include <unordered_map>
 #include <unordered_set>
 #include <vector>
 
@@ -48,6 +49,8 @@ private:
         f32 phase = 0.f, amp = 0.f, t = 0.f, run = 0.f, air = 0.f, vy = 0.f;
         f32 timer = 0.f, seed = 0.f;
         glm::vec3 flee{ 0.f };
+        glm::vec3 target{ 0.f };     // Eingangs-Goblin: bis hierher heraus (vor den Eingang)
+        bool doorway = false;        // kommt aus einem Höhleneingang und läuft wieder hinein
         i64 cell = 0;
         bool grounded = true;
     };
@@ -60,6 +63,8 @@ private:
     std::unordered_set<i64> m_cells;
     f64 m_originKey = 0.0;
     f32 m_goblinCool = 12.f;   // bis der nächste Goblin lauert
+    f32 m_doorCheck = 0.f;
+    std::unordered_map<i64, f32> m_doorUsed;   // Eingang → Zeit bis wieder ein Goblin herauskommt
     u32 m_rng = 0x6B1D5u;
 };
 

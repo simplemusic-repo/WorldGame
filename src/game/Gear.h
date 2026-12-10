@@ -3,6 +3,7 @@
 #include "character/Look.h"
 
 #include <glm/glm.hpp>
+#include <algorithm>
 
 // ─────────────────────────────────────────────────────────────
 //  Gear.h  –  Ausrüstung (wie in WoW): Gegenstände für die Plätze
@@ -185,6 +186,23 @@ inline glm::vec3 qualityColor(int q) {   // wie in WoW
     default: return { 0.94f, 0.94f, 0.94f };
     }
 }
+// Preise in Kupfer (100 Kupfer = 1 Silber, 100 Silber = 1 Gold): Verkauf an Händler nach Seltenheit und Platz,
+// Kaufen kostet das Vierfache
+inline u32 gearSellPrice(const GearDef& d) {
+    static const u32 kBase[5] = { 0, 35, 240, 1500, 9000 };   // gewöhnlich 35 Kupfer … episch 90 Silber
+    u32 slotK = 100;
+    switch (d.slot) {
+    case GChest: case GLegs: slotK = 130; break;
+    case GHead: case GShoulders: case GBack: slotK = 110; break;
+    case GWaist: case GHands: slotK = 80; break;
+    default: break;
+    }
+    u32 p = kBase[d.quality < 0 ? 0 : d.quality > 4 ? 4 : d.quality] * slotK / 100;
+    if (d.set) p = p * 125 / 100;   // Setteile sind etwas mehr wert
+    return std::max<u32>(p, 1);
+}
+inline u32 gearBuyPrice(const GearDef& d) { return gearSellPrice(d) * 4; }
+
 // verdeckt die Kopfbedeckung die Frisur?
 inline bool gearHidesHair(u8 headId) {
     const GearDef* d = gearDef(headId);

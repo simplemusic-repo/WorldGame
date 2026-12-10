@@ -258,6 +258,11 @@ bool Animals::init(const std::string& skinFile) {
         mesh(M.part[PHead], { 0.f, 0.72f, 0.04f }, { { { { -0.16f, -0.66f, -0.14f }, { 0.16f, 0.08f, 0.24f } },
                                                      headFaces({ 702, 184, 833, 345 }, { 571, 184, 702, 320 }, { 833, 184, 964, 320 },
                                                                { 702, 52, 833, 182 }, { 745, 320, 795, 345 }) },
+                                                     // Ohren am Genick, nach oben gestellt
+                                                     { { { 0.04f, -0.07f, 0.22f }, { 0.13f, 0.03f, 0.40f } }, allFaces({ 705, 390, 775, 428 }) },
+                                                     { { { -0.13f, -0.07f, 0.22f }, { -0.04f, 0.03f, 0.40f } }, allFaces({ 705, 390, 775, 428 }) },
+                                                     { { { 0.06f, -0.05f, 0.40f }, { 0.11f, 0.01f, 0.46f } }, allFaces({ 748, 60, 790, 180 }) },
+                                                     { { { -0.11f, -0.05f, 0.40f }, { -0.06f, 0.01f, 0.46f } }, allFaces({ 748, 60, 790, 180 }) },
                                                      // Augen seitlich am Kopf (wie beim echten Pferd)
                                                      { { { 0.155f, -0.21f, 0.06f }, { 0.178f, -0.13f, 0.15f } }, allFaces({ kEyeX, kEyeY, kEyeX + 16, kEyeY + 16 }) },
                                                      { { { -0.178f, -0.21f, 0.06f }, { -0.155f, -0.13f, 0.15f } }, allFaces({ kEyeX, kEyeY, kEyeX + 16, kEyeY + 16 }) } }, -1.75f);

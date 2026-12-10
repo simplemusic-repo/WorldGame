@@ -63,6 +63,8 @@ public:
     [[nodiscard]] bool isOpened(int idx) const { return idx >= 0 && idx < (int)m_chests.size() && m_chests[(size_t)idx].opened; }
     [[nodiscard]] const std::vector<u8>& items(int idx) const { static const std::vector<u8> none; return idx >= 0 && idx < (int)m_chests.size() ? m_chests[(size_t)idx].items : none; }
     u8 take(int idx, int k);   // ein Stück herausnehmen (0: nichts)
+    void setViewing(int idx) { m_viewing = idx; }
+    void dissolve(int idx);   // leere Kiste: löst sich in Pixel auf und ist weg   // diese Kiste steht offen (Beutefenster), alle anderen klappen zu
     [[nodiscard]] int materialOf(int idx) const { return idx >= 0 && idx < (int)m_chests.size() ? m_chests[(size_t)idx].mat : 0; }
 
     // vorerst zum Ansehen: alle Kisten im Halbkreis vor dem Startpunkt, dazu Fackeln und ein Lagerfeuer
@@ -84,11 +86,12 @@ private:
         bool opened = false; f32 lid = 0.f;   // 0 zu … 1 offen
         u64 seed = 0; std::string key;        // Schlüssel (Ort) für „schon geöffnet“
         std::vector<u8> items;                // Inhalt, solange er nicht herausgenommen ist
+        f32 gone = -1.f;                      // ≥ 0: löst sich gerade auf (Sekunden)
         i64 cell = 0;
     };
     struct Torch { glm::vec3 pos{ 0.f }; glm::vec3 dir{ 0.f }; f32 seed = 0.f; i64 cell = 0; f32 acc = 0.f, acc2 = 0.f; };   // dir: weg von der Wand (0: frei stehend)
     struct Fire  { glm::vec3 pos{ 0.f }; f32 seed = 0.f; i64 cell = 0; f32 acc = 0.f, acc2 = 0.f, acc3 = 0.f; };
-    struct Particle { glm::vec3 p{ 0.f }, v{ 0.f }; f32 age = 0.f, life = 1.f, size = 0.1f, seed = 0.f; int kind = 0; };   // 0 Flamme, 1 Rauch, 2 Funke
+    struct Particle { glm::vec3 p{ 0.f }, v{ 0.f }; f32 age = 0.f, life = 1.f, size = 0.1f, seed = 0.f; int kind = 0; glm::vec3 col{ 1.f }; };   // 0 Flamme, 1 Rauch, 2 Funke, 3 Pixel
     void updateParticles(f32 dt, const glm::vec3& cam);
 
     void genCell(i32 cx, i32 cz, const VoxelWorld& vox, const WorldOrigin& origin);
@@ -119,11 +122,12 @@ private:
     u32 m_prng = 0x2F6E2B1u;
     bgfx::ProgramHandle m_pProg = BGFX_INVALID_HANDLE;
     bgfx::UniformHandle m_pSampler = BGFX_INVALID_HANDLE;
-    bgfx::TextureHandle m_dotAdd = BGFX_INVALID_HANDLE, m_dotAlpha = BGFX_INVALID_HANDLE;
+    bgfx::TextureHandle m_dotAdd = BGFX_INVALID_HANDLE, m_dotAlpha = BGFX_INVALID_HANDLE, m_square = BGFX_INVALID_HANDLE;
     std::unordered_set<i64> m_cells;
     std::unordered_map<std::string, std::vector<u8>> m_opened;   // geöffnete Kisten und was noch drin ist
     f64 m_originKey = 0.0;
     f32 m_time = 0.f;
+    int m_viewing = -1;
 };
 
 } // namespace wg

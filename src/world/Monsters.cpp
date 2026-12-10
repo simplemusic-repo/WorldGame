@@ -103,6 +103,45 @@ void Monsters::update(f32 dt, const glm::vec3& player, f32 skyF, const VoxelWorl
         }
     }
 
+    // Goblin an den Höhleneingängen: kommt man nah, springt einer heraus, macht Buh und rennt wieder hinein
+    for (auto& [k, t] : m_doorUsed) t -= dt;
+    if ((m_doorCheck -= dt) <= 0.f && skyF > 0.6f) {
+        m_doorCheck = 0.4f;
+        const bool busy = std::any_of(m_list.begin(), m_list.end(), [](const Mon& m) { return m.kind == Goblin && m.doorway; });
+        auto tryDoor = [&](i64 key, const glm::vec3& mouth, const glm::vec2& d, bool adit) {
+            if (busy) return false;
+            const glm::vec2 pd(player.x - mouth.x, player.z - mouth.z);
+            if (glm::dot(pd, pd) > 10.f * 10.f || glm::dot(pd, pd) < 2.5f * 2.5f) return false;
+            if (auto it = m_doorUsed.find(key); it != m_doorUsed.end() && it->second > 0.f) return false;
+            m_doorUsed[key] = 45.f;
+            Mon g;
+            g.kind = Goblin; g.model = rnd(m_rng) < 0.5f ? 0 : 1; g.state = Approach; g.cell = -3; g.seed = rnd(m_rng) * 10.f; g.doorway = true;
+            const glm::vec3 in(d.x, 0.f, d.y);   // in die Höhle hinein
+            g.pos = mouth + in * (adit ? 4.f : 3.5f);
+            g.pos.y = adit ? mouth.y : (f32)vox.groundTop((i32)std::floor(g.pos.x), (i32)std::floor(g.pos.z)) + 1.f;
+            g.target = mouth - in * 1.2f;
+            g.target.y = player.y;
+            g.flee = in;
+            g.yaw = std::atan2(-in.x, -in.z);
+            m_list.push_back(g);
+            return true;
+        };
+        const f32 rc = (f32)VoxelWorld::kRampCellSize;
+        for (i32 cz = (i32)std::floor(player.z / rc) - 1; cz <= (i32)std::floor(player.z / rc) + 1; ++cz)
+            for (i32 cx = (i32)std::floor(player.x / rc) - 1; cx <= (i32)std::floor(player.x / rc) + 1; ++cx) {
+                glm::vec2 m, d;
+                if (!VoxelWorld::rampMouth(cx, cz, m, d)) continue;
+                const glm::vec3 mouth(m.x, (f32)vox.groundTop((i32)std::floor(m.x), (i32)std::floor(m.y)) + 1.f, m.y);
+                tryDoor(cellKey(cx, cz) * 3 + 1, mouth, d, false);
+            }
+        const f32 ac = (f32)VoxelWorld::kAditCellSize;
+        for (i32 cz = (i32)std::floor(player.z / ac) - 1; cz <= (i32)std::floor(player.z / ac) + 1; ++cz)
+            for (i32 cx = (i32)std::floor(player.x / ac) - 1; cx <= (i32)std::floor(player.x / ac) + 1; ++cx) {
+                glm::vec3 mouth; glm::vec2 d;
+                if (vox.aditInCell(cx, cz, mouth, d)) tryDoor(cellKey(cx, cz) * 3 + 2, mouth, d, true);
+            }
+    }
+
     // Goblin: tief in der Höhle lauert ab und zu einer, ein Stück weg im Dunkeln
     const bool goblinActive = std::any_of(m_list.begin(), m_list.end(), [](const Mon& m) { return m.kind == Goblin; });
     if (!goblinActive && skyF < 0.35f) {
@@ -141,19 +180,27 @@ void Monsters::update(f32 dt, const glm::vec3& player, f32 skyF, const VoxelWorl
             case Lurk:   // regungslos im Dunkeln, bis man nah genug ist
                 if (dist < 9.f && !std::getenv("WG_GOBLINFREEZE")) { m.state = Approach; m.timer = 0.f; }
                 break;
-            case Approach:   // schnell heran
-                m.yaw += angDiff(std::atan2(dirTo.x, dirTo.z), m.yaw) * std::min(1.f, dt * 12.f);
+            case Approach: {   // schnell heran (am Eingang: nur bis vor die Tür)
+                glm::vec3 go = dirTo;
+                f32 left = dist;
+                if (m.doorway) {
+                    const glm::vec3 tt = m.target - m.pos;
+                    left = std::sqrt(tt.x * tt.x + tt.z * tt.z);
+                    go = left > 1e-3f ? glm::vec3(tt.x / left, 0.f, tt.z / left) : dirTo;
+                }
+                m.yaw += angDiff(std::atan2(go.x, go.z), m.yaw) * std::min(1.f, dt * 12.f);
                 speed = 6.2f;
-                if (!moveTo(m, dirTo, speed, dt, vox)) speed = 0.f;
+                if (!moveTo(m, go, speed, dt, vox)) speed = 0.f;
                 m.timer += dt;
-                if (dist < 2.1f || m.timer > 5.f) { m.state = Scare; m.timer = 0.f; m.vy = 4.2f; m.grounded = false; }   // Sprung!
+                if (dist < 2.1f || (m.doorway && left < 0.7f) || m.timer > (m.doorway ? 3.f : 5.f)) { m.state = Scare; m.timer = 0.f; m.vy = 4.2f; m.grounded = false; }   // Sprung!
                 break;
+            }
             case Scare:   // Buh! – Arme hoch, Hüpfer, dann weg
                 m.yaw += angDiff(std::atan2(dirTo.x, dirTo.z), m.yaw) * std::min(1.f, dt * 12.f);
                 m.timer += dt;
                 if (m.timer > 0.75f) {
                     m.state = Flee; m.timer = 0.f;
-                    m.flee = -dirTo;
+                    if (!m.doorway) m.flee = -dirTo;   // am Eingang: zurück in die Höhle
                 }
                 break;
             case Flee: {   // ganz schnell ins Dunkle, um Ecken herum
@@ -184,7 +231,7 @@ void Monsters::update(f32 dt, const glm::vec3& player, f32 skyF, const VoxelWorl
     m_list.erase(std::remove_if(m_list.begin(), m_list.end(), [&](const Mon& m) {
         if (m.kind != Goblin) return false;
         const f32 d = glm::distance(glm::vec2(m.pos.x, m.pos.z), glm::vec2(player.x, player.z));
-        return (m.state == Flee && (d > 22.f || m.timer > 6.f)) || m.pos.y < player.y - 40.f || (m.state == Lurk && m.cell == -2 && d > 60.f);
+        return (m.state == Flee && (d > 22.f || m.timer > (m.doorway ? 2.2f : 6.f))) || m.pos.y < player.y - 40.f || (m.state == Lurk && m.cell == -2 && d > 60.f);
     }), m_list.end());
 }
 
