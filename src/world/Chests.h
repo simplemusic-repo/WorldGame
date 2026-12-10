@@ -36,12 +36,12 @@ public:
     static constexpr int kMaterials = 8;
     enum Material : int { Wood, Iron, Stone, Gold, Silver, Copper, Crystal, Beach };   // Zeilen im Tileset
     // Seltenheit (Rang 1 … 8): Holz, Strandgut, Eisen, Stein, Kupfer, Silber, Gold, Kristall
-    static constexpr int kMaxLights = 8;
+    static constexpr int kMaxLights = 12;
 
     ~Chests();
     bool init(const std::string& atlasFile);
     void release();
-    void clear() { m_chests.clear(); m_torches.clear(); m_fires.clear(); m_glows.clear(); m_cells.clear(); }
+    void clear() { m_chests.clear(); m_torches.clear(); m_fires.clear(); m_glows.clear(); m_crystals.clear(); m_cells.clear(); }
 
     // Zellen um die Figur erzeugen bzw. vergessen; originKey: wechselt der Ursprung, fängt alles neu an
     void update(f32 dt, const glm::vec3& player, const VoxelWorld& vox, const WorldOrigin& origin, f64 originKey);
@@ -52,7 +52,7 @@ public:
     // Feuer als Partikel (nach allem Festen zeichnen); ambient: Tageslicht 0…1 für die Farbe des Rauchs
     void drawParticles(bgfx::ViewId view, const glm::vec3& cam, const glm::vec3& camFwd, f32 ambient) const;
     // Lichter für die Shader: bis kMaxLights nahe Fackeln und Feuer (xyz, Stärke mit Flackern)
-    int lights(const glm::vec3& cam, glm::vec4* out) const;
+    int lights(const glm::vec3& cam, glm::vec4* out, glm::vec4* col) const;   // col: Farbe je Licht
 
     // Kiste unter dem Mauszeiger (in Reichweite der Figur), −1: keine
     [[nodiscard]] int pick(f32 mx, f32 my, const glm::mat4& viewProj, f32 sw, f32 sh, const glm::vec3& player) const;
@@ -108,8 +108,13 @@ private:
     std::vector<Chest> m_chests;
     std::vector<Torch> m_torches;
     std::vector<Fire>  m_fires;
-    struct Glow { glm::vec3 pos{ 0.f }; f32 seed = 0.f; i64 cell = 0; };   // glühende Lava (nur Licht)
+    struct Glow { glm::vec3 pos{ 0.f }; f32 seed = 0.f; i64 cell = 0; f32 acc = 0.f; };   // glühende Lava (Licht, Funken)
     std::vector<Glow> m_glows;
+    struct CrystalProp { glm::vec3 pos{ 0.f }; f32 yaw = 0.f; int color = 0, variant = 0; bool hang = false; f32 seed = 0.f; i64 cell = 0; };   // leuchtende Kristalle
+    std::vector<CrystalProp> m_crystals;
+    static constexpr int kCrystalColors = 5, kCrystalVariants = 4;
+    Mesh m_crystal[kCrystalColors][kCrystalVariants];
+    void addCrystals(const glm::vec3& at, bool hang, u32& r, i64 cell);
     std::vector<Particle> m_parts;
     u32 m_prng = 0x2F6E2B1u;
     bgfx::ProgramHandle m_pProg = BGFX_INVALID_HANDLE;

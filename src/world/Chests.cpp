@@ -33,7 +33,9 @@ bgfx::TextureHandle makeDot(bool premult);   // weicher Fleck für die Partikel 
 struct Tile { f32 x0, y0, x1, y1; };   // Pixel im Atlas
 Tile cell(int col, int row, int w = 1) { return { (f32)col * 128.f, (f32)row * 128.f, (f32)(col + w) * 128.f, (f32)(row + 1) * 128.f }; }
 Tile prop(int i) { return { (f32)i * 128.f, 1024.f, (f32)(i + 1) * 128.f, 1152.f }; }
-enum Prop : int { PInterior, PWood, PIron, PStone, PBark, PLogEnd, PEmber, PFlameO, PFlameY, PFlameW, PSoot };
+enum Prop : int { PInterior, PWood, PIron, PStone, PBark, PLogEnd, PEmber, PFlameO, PFlameY, PFlameW, PSoot, PCrystal0 };
+// Farben der Kristalle (Licht): türkis, magenta, violett, grün, gelb
+const glm::vec3 kCrystalCol[5] = { { 0.25f, 0.90f, 1.00f }, { 1.00f, 0.30f, 0.80f }, { 0.65f, 0.38f, 1.00f }, { 0.35f, 1.00f, 0.55f }, { 1.00f, 0.82f, 0.25f } };
 glm::vec2 uv(const Tile& t, f32 s, f32 v) {
     const f32 in = 1.5f;
     return { (t.x0 + in + (t.x1 - t.x0 - 2.f * in) * s) / kAW, (t.y0 + in + (t.y1 - t.y0 - 2.f * in) * v) / kAH };
@@ -150,6 +152,7 @@ void Chests::release() {
     for (auto& row : m_lid) for (Mesh& m : row) kill(m);
     kill(m_torchWall); kill(m_torchStand); kill(m_fireBase);
     for (Mesh& m : m_flame) kill(m);
+    for (auto& row : m_crystal) for (Mesh& m : row) kill(m);
     if (bgfx::isValid(m_ib)) bgfx::destroy(m_ib);
     if (bgfx::isValid(m_tex)) bgfx::destroy(m_tex);
     if (bgfx::isValid(m_sampler)) bgfx::destroy(m_sampler);
@@ -216,6 +219,22 @@ bool Chests::init(const std::string& atlasFile) {
         }
         upload(m_fireBase, v);
     }
+    for (int c = 0; c < kCrystalColors; ++c)   // Kristallgruppen: schräge, spitz zulaufende Säulen (leuchten selbst)
+        for (int var = 0; var < kCrystalVariants; ++var) {
+            std::vector<FigVertex> v;
+            u32 r = 0x51C3u + (u32)var * 7919u + (u32)c * 104729u;
+            const int n = 4 + (int)(xs(r) % 4u);
+            for (int k = 0; k < n; ++k) {
+                const f32 a = rnd(r) * 6.2831853f, off = k == 0 ? 0.f : 0.2f + rnd(r) * 0.45f;
+                const f32 h = ((k == 0 ? 1.1f : 0.45f) + rnd(r) * (k == 0 ? 0.7f : 0.6f)) * 1.8f, w = (0.07f + rnd(r) * 0.07f) * 1.7f;
+                glm::mat4 m = glm::translate(I, glm::vec3(std::sin(a) * off, 0.f, std::cos(a) * off));
+                m = glm::rotate(m, a, glm::vec3(0, 1, 0));
+                m = glm::rotate(m, (k == 0 ? 0.08f : 0.25f + rnd(r) * 0.45f), glm::vec3(1, 0, 0));   // nach außen geneigt
+                boxM(v, m, { -w, -0.1f, -w }, { w, h * 0.78f, w }, prop(PCrystal0 + c));
+                boxM(v, m, { -w * 0.55f, h * 0.78f, -w * 0.55f }, { w * 0.55f, h, w * 0.55f }, prop(PCrystal0 + c));   // Spitze
+            }
+            upload(m_crystal[c][var], v);
+        }
     for (int k = 0; k < 3; ++k) {   // Flammen: Würfel, beim Zeichnen gestreckt und flackernd
         std::vector<FigVertex> v;
         boxM(v, I, { -0.5f, 0.f, -0.5f }, { 0.5f, 1.f, 0.5f }, prop(PFlameO + k));
@@ -286,6 +305,15 @@ void Chests::addChest(const glm::vec3& pos, f32 yaw, int mat, bool wide, const W
     if (auto it = m_opened.find(c.key); it != m_opened.end()) { c.opened = true; c.items = it->second; }
     c.lid = c.opened ? 1.f : 0.f;
     m_chests.push_back(c);
+}
+
+void Chests::addCrystals(const glm::vec3& at, bool hang, u32& r, i64 cell) {
+    CrystalProp c;
+    c.pos = at; c.hang = hang; c.cell = cell;
+    c.color = (int)(xs(r) % (u32)kCrystalColors);
+    c.variant = (int)(xs(r) % (u32)kCrystalVariants);
+    c.yaw = rnd(r) * 6.2831853f; c.seed = rnd(r) * 10.f;
+    m_crystals.push_back(c);
 }
 
 void Chests::genCell(i32 cx, i32 cz, const VoxelWorld& vox, const WorldOrigin& origin) {
@@ -382,6 +410,27 @@ void Chests::genCell(i32 cx, i32 cz, const VoxelWorld& vox, const WorldOrigin& o
                     Torch t; t.pos = { std::floor(fx) + 0.5f, (f32)fy, std::floor(fz) + 0.5f }; t.dir = glm::vec3(0.f); t.seed = rnd(r) * 10.f; t.cell = key;
                     m_torches.push_back(t);
                 }
+                // leuchtende Kristalle: am Rand am Boden und oben an der Decke, bunt gemischt
+                {
+                    const int nC = layer ? 10 : 30;
+                    u32 cr = (u32)(vx * 92837111) ^ (u32)(vz * 689287499) ^ (u32)(layer * 7777) ^ 0xC12u;
+                    for (int k = 0; k < nC; ++k) {
+                        const f32 a = rnd(cr) * 6.2831853f;
+                        const bool up = rnd(cr) < 0.35f;   // Decke
+                        const f32 rr = v.R * (up ? 0.25f + rnd(cr) * 0.45f : 0.55f + rnd(cr) * 0.35f);
+                        const f32 fx = v.x + std::sin(a) * rr, fz = v.z + std::cos(a) * rr;
+                        if (fx < (f32)x0 || fx >= (f32)(x0 + N) || fz < (f32)z0 || fz >= (f32)(z0 + N)) { xs(cr); xs(cr); xs(cr); continue; }
+                        const i32 ix = (i32)std::floor(fx), iz = (i32)std::floor(fz);
+                        const i32 t = vox.groundTop(ix, iz);
+                        if (up) {   // von der Decke hängend: oberste Luft der Halle suchen
+                            for (i32 y = v.floorY + 26; y > v.floorY; --y)
+                                if (vox.cavernAt(ix, y, iz, t) == 1 && vox.cavernAt(ix, y + 1, iz, t) == 0) { addCrystals({ fx, (f32)y + 1.f, fz }, true, cr, key); break; }
+                        } else {
+                            const i32 fy = floorAt(fx, fz);
+                            if (fy != INT_MIN) addCrystals({ fx, (f32)fy, fz }, false, cr, key);
+                        }
+                    }
+                }
                 if (v.x < (f32)x0 || v.x >= (f32)(x0 + N) || v.z < (f32)z0 || v.z >= (f32)(z0 + N)) continue;   // Mitte gehört zu dieser Zelle
                 const i32 cy = floorAt(v.x, v.z);
                 if (cy == INT_MIN) continue;
@@ -435,6 +484,9 @@ void Chests::genCell(i32 cx, i32 cz, const VoxelWorld& vox, const WorldOrigin& o
             break;
         }
     }
+    // auch in den Gängen hier und da Kristalle
+    for (size_t i = 0; i < floors.size() && i < 24; i += 5)
+        if (rnd(r) < 0.45f) addCrystals({ (f32)floors[i].x + 0.3f + rnd(r) * 0.4f, (f32)floors[i].y, (f32)floors[i].z + 0.3f + rnd(r) * 0.4f }, false, r, key);
     // Kiste am Ende eines Gangs (wenige offene Richtungen), manchmal mit Lagerfeuer
     if (rnd(r) < 0.55f) {
         int bestOpen = 99; size_t bi = 0; glm::vec2 openDir(0.f);
@@ -494,6 +546,7 @@ void Chests::update(f32 dt, const glm::vec3& player, const VoxelWorld& vox, cons
             m_torches.erase(std::remove_if(m_torches.begin(), m_torches.end(), [&](const Torch& t) { return t.cell == k; }), m_torches.end());
             m_fires.erase(std::remove_if(m_fires.begin(), m_fires.end(), [&](const Fire& f) { return f.cell == k; }), m_fires.end());
             m_glows.erase(std::remove_if(m_glows.begin(), m_glows.end(), [&](const Glow& g) { return g.cell == k; }), m_glows.end());
+            m_crystals.erase(std::remove_if(m_crystals.begin(), m_crystals.end(), [&](const CrystalProp& c) { return c.cell == k; }), m_crystals.end());
             it = m_cells.erase(it);
         } else ++it;
     }
@@ -618,28 +671,34 @@ void Chests::saveOpened() const {
 }
 
 // ── Licht ────────────────────────────────────────────────────
-int Chests::lights(const glm::vec3& cam, glm::vec4* out) const {
-    struct L { f32 d; glm::vec4 v; };
+int Chests::lights(const glm::vec3& cam, glm::vec4* out, glm::vec4* col) const {
+    struct L { f32 d; glm::vec4 v; glm::vec3 c; };
     std::vector<L> all;
     auto flick = [&](f32 seed, f32 base) {
         return base * (1.f + 0.10f * std::sin(m_time * 13.f + seed) + 0.07f * std::sin(m_time * 29.f + seed * 2.3f)
                        + 0.05f * std::sin(m_time * 47.f + seed * 5.1f));
     };
+    const glm::vec3 fire(1.f, 0.62f, 0.28f);
     for (const Torch& t : m_torches) {
-        const glm::vec3 p = t.pos + t.dir * 0.32f + glm::vec3(0.f, 0.22f, 0.f);
-        all.push_back({ glm::distance(p, cam), glm::vec4(p, flick(t.seed, 1.0f)) });
+        const glm::vec3 p = glm::length(t.dir) > 0.5f ? t.pos + t.dir * 0.32f + glm::vec3(0.f, 0.22f, 0.f) : t.pos + glm::vec3(0.f, 1.4f, 0.f);
+        all.push_back({ glm::distance(p, cam), glm::vec4(p, flick(t.seed, 1.0f)), fire });
     }
     for (const Fire& f : m_fires) {
         const glm::vec3 p = f.pos + glm::vec3(0.f, 0.45f, 0.f);
-        all.push_back({ glm::distance(p, cam), glm::vec4(p, flick(f.seed, 1.7f)) });
+        all.push_back({ glm::distance(p, cam), glm::vec4(p, flick(f.seed, 1.7f)), fire });
     }
-    for (const Glow& g : m_glows) {   // Lava: ruhiges, langsames Pulsieren
+    for (const Glow& g : m_glows) {   // Lava: ruhiges, langsames Pulsieren, tiefes Orange
         const f32 w = 1.25f * (1.f + 0.12f * std::sin(m_time * 1.3f + g.seed));
-        all.push_back({ glm::distance(g.pos, cam), glm::vec4(g.pos, w) });
+        all.push_back({ glm::distance(g.pos, cam), glm::vec4(g.pos, w), glm::vec3(1.f, 0.45f, 0.15f) });
+    }
+    for (const CrystalProp& c : m_crystals) {   // Kristalle: in ihrer Farbe, sanft atmend
+        const glm::vec3 p = c.pos + glm::vec3(0.f, c.hang ? -0.6f : 0.6f, 0.f);
+        const f32 w = 1.35f * (1.f + 0.15f * std::sin(m_time * 0.9f + c.seed));
+        all.push_back({ glm::distance(p, cam), glm::vec4(p, w), kCrystalCol[c.color] });
     }
     std::sort(all.begin(), all.end(), [](const L& a, const L& b) { return a.d < b.d; });
     int n = 0;
-    for (const L& l : all) { if (n >= kMaxLights || l.d > 60.f) break; out[n++] = l.v; }
+    for (const L& l : all) { if (n >= kMaxLights || l.d > 60.f) break; out[n] = l.v; col[n] = glm::vec4(l.c, 0.f); ++n; }
     return n;
 }
 
@@ -680,6 +739,14 @@ void Chests::drawAll(bgfx::ViewId view, bgfx::ProgramHandle prog, const glm::vec
         } else {
             submitMesh(view, prog, m_torchStand.vb, m_torchStand.quads, modelOf(t.pos, t.seed), st);
         }
+    }
+    for (const CrystalProp& c : m_crystals) {
+        const glm::vec3 d = c.pos - cam;
+        if (glm::dot(d, d) > md2) continue;
+        glm::mat4 m = modelOf(c.pos, c.yaw);
+        if (c.hang) m = glm::rotate(m, 3.14159265f, glm::vec3(1, 0, 0));   // von der Decke nach unten
+        const Mesh& me = m_crystal[c.color][c.variant];
+        submitMesh(view, prog, me.vb, me.quads, m, st);
     }
     for (const Fire& f : m_fires) {
         const glm::vec3 d = f.pos - cam;
@@ -754,6 +821,14 @@ void Chests::updateParticles(f32 dt, const glm::vec3& cam) {
             Particle p; p.kind = 2; p.p = base + jitter(0.04f);
             p.v = glm::vec3((rnd(m_prng) - 0.5f) * 0.5f, 1.2f + rnd(m_prng), (rnd(m_prng) - 0.5f) * 0.5f);
             p.life = 0.5f + rnd(m_prng) * 0.5f; p.size = 0.025f; return p;
+        });
+    }
+    for (Glow& g : m_glows) {   // Lava: Funken und kleine Flämmchen steigen auf
+        if (glm::distance(g.pos, cam) > 40.f) continue;
+        emit(g.acc, 3.5f, [&] {
+            Particle p; p.kind = rnd(m_prng) < 0.6f ? 2 : 0; p.p = g.pos + glm::vec3(0.f, -1.15f, 0.f) + jitter(2.2f);
+            p.v = glm::vec3((rnd(m_prng) - 0.5f) * 0.3f, p.kind == 2 ? 1.0f + rnd(m_prng) : 0.4f + rnd(m_prng) * 0.3f, (rnd(m_prng) - 0.5f) * 0.3f);
+            p.life = p.kind == 2 ? 0.9f + rnd(m_prng) * 0.6f : 0.5f; p.size = p.kind == 2 ? 0.035f : 0.16f; return p;
         });
     }
     for (Fire& f : m_fires) {

@@ -131,7 +131,7 @@ void main()
     float aoK   = 0.52 + 0.48 * ao;
     // Höhlen: ohne Himmel fast dunkel – dort leuchten nur Fackeln und Feuer
     float skyL  = v_flow.y;
-    vec3  amb   = mix(shadowC, lightC, lit) * skyL + vec3(0.075, 0.080, 0.100) * (1.0 - skyL);
+    vec3  amb   = mix(shadowC, lightC, lit) * skyL + vec3(0.10, 0.105, 0.13) * (1.0 - skyL);
     vec3  c     = col * (amb * faceK * aoK + wg_pointLights(p + n * 0.05, n) * (0.55 + 0.45 * ao));
     if (abs(layer - u_lava.x) < 0.5)   // Lava: leuchtet selbst, fließt und pulsiert langsam
     {

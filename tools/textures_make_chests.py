@@ -217,8 +217,22 @@ def soot(u, v, xx, yy):
 cells = [(interior, False), (wood, False), (iron, False), (stone, False), (bark, False), (logend, False),
          (ember, True), (flame([255, 120, 30]), True), (flame([255, 196, 70]), True), (flame([255, 244, 196]), True),
          (soot, False)]
+def crystal(col):   # leuchtender Kristall: Facetten, innen heller
+    def f(u, v, xx, yy):
+        fac = np.abs(((u * 3 + v * 2) % 1.0) - 0.5) * 2
+        edge = np.minimum(np.minimum(u, 1 - u), np.minimum(v, 1 - v))
+        k = 0.65 + 0.35 * fac + 0.35 * np.clip(edge * 4, 0, 1)
+        c = np.array(col, np.float32)
+        out = c * k[..., None]
+        return out + (255 - c) * (0.35 * np.clip(edge * 3 - 0.2, 0, 1) * fac)[..., None]   # Glanz in der Mitte
+    return f
+
+
 for i, (fn, em) in enumerate(cells):
     atlas.paste(cell_img(fn, em), (i * 128, 1024))
+# Kristalle (Zellen 11 … 15): türkis, magenta, violett, grün, gelb
+for i, col in enumerate([[60, 230, 255], [255, 70, 200], [170, 90, 255], [90, 255, 140], [255, 210, 60]]):
+    atlas.paste(cell_img(crystal(col), True), ((11 + i) * 128, 1024))
 
 atlas.save(f"{ROOT}/assets/skins/chests.png", optimize=True)
 print("chests.png geschrieben")

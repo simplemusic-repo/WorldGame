@@ -442,6 +442,7 @@ int main(int /*argc*/, char** /*argv*/) {
     auto u_time      = bgfx::createUniform("u_time",      bgfx::UniformType::Vec4);
     auto u_cloud     = bgfx::createUniform("u_cloud",     bgfx::UniformType::Vec4);
     auto u_cloudSh   = bgfx::createUniform("u_cloudSh",   bgfx::UniformType::Vec4);   // Wolkenschatten am Boden
+    auto u_lightCol  = bgfx::createUniform("u_lightCol",  bgfx::UniformType::Vec4, wg::Chests::kMaxLights);   // Farben der Lichter
     auto u_lava      = bgfx::createUniform("u_lava",      bgfx::UniformType::Vec4);   // Texturebene der Lava
     auto u_lights    = bgfx::createUniform("u_lights",    bgfx::UniformType::Vec4, wg::Chests::kMaxLights + 1);   // Fackeln, Feuer, Höhlenlicht
     f32 timeSec = 0.f;
@@ -1274,8 +1275,9 @@ int main(int /*argc*/, char** /*argv*/) {
         }
 
         {   // Fackeln und Feuer (Echtzeit-Licht) und Himmelslicht der Figuren (in Höhlen dunkel)
-            glm::vec4 L[wg::Chests::kMaxLights + 1] = {};
-            const int nl = (worldReady && !fe) ? chests.lights(camera.position(), L) : 0;
+            glm::vec4 L[wg::Chests::kMaxLights + 1] = {}, LC[wg::Chests::kMaxLights] = {};
+            const int nl = (worldReady && !fe) ? chests.lights(camera.position(), L, LC) : 0;
+            bgfx::setUniform(u_lightCol, &LC[0][0], wg::Chests::kMaxLights);
             f32 skyF = 1.f;
             if (worldReady && !fe) {
                 const glm::vec3 pp = player.position();
