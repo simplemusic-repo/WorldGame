@@ -34,7 +34,7 @@ public:
     ~WorldMap();
     void init(WorldData* world);
     // Straßen und Gleise auf Karte und Minikarte (geladene Kacheln um den Spieler)
-    void setRoads(const class RoadNet* roads) { m_roads = roads; }
+    void setRoads(class RoadNet* roads) { m_roads = roads; }
     // Draufsicht der geladenen Welt (Blöcke, Wasser, Bäume): Farbe an (Breite, Länge), falls dort schon gebaut
     std::function<bool(f64 lat, f64 lon, u32& rgba)> liveSample;
     void shutdown();
@@ -81,7 +81,7 @@ private:
     bgfx::TextureHandle m_worldTex = BGFX_INVALID_HANDLE, m_miniTex = BGFX_INVALID_HANDLE;
     bool m_miniValid = false, m_miniPending = false;
     f64  m_miniLat = 0, m_miniLon = 0;          // Mitte des aktuellen Minikarten-Bildes
-    const class RoadNet* m_roads = nullptr;
+    class RoadNet* m_roads = nullptr;
     void drawRoads(UiRenderer& ui, f32 x, f32 y, f32 w, f32 h, f64 lon0, f64 lat0, f64 lon1, f64 lat1, f32 s) const;
     // Draufsicht aus der Blockwelt (über den gemalten Karten)
     struct Live { bgfx::TextureHandle tex = BGFX_INVALID_HANDLE; int n = 0; f64 lat0 = 0, lon0 = 0, lat1 = 0, lon1 = 0; f64 t = 0; bool any = false; };

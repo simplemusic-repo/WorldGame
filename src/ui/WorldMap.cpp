@@ -563,6 +563,10 @@ void WorldMap::drawRoads(UiRenderer& ui, f32 x, f32 y, f32 w, f32 h, f64 lon0, f
         const u8 cls = roadClass(type);
         const bool rail = isRail(type);
         if ((pass == 1) != (!rail && cls <= RPrimary)) return;
+        // weit herausgezoomt: nur große Straßen und Hauptbahnen (sonst Millionen Striche)
+        const f64 viewDeg = (lat0 - lat1);
+        if (viewDeg > 0.5 && ((!rail && cls > RPrimary) || (rail && cls != RRail))) return;
+        if (viewDeg > 1.5 && ((!rail && cls > RTrunk) || (type & kRoadLink))) return;
         f32 wpx = (f32)(2.0 * roadHalfWidth(type) * pxPerM);
         wpx = std::max(wpx, rail ? 1.2f * s : (cls <= RTrunk ? 2.0f : cls <= RSecondary ? 1.5f : 1.1f) * s);
         glm::vec4 col = rail ? glm::vec4(0.30f, 0.27f, 0.25f, 0.95f)
@@ -738,7 +742,10 @@ void WorldMap::drawMap(UiRenderer& ui, u32 sw, u32 sh, f64 lat, f64 lon, f32 ang
     if (worldReady()) {   // Straßen und Gleise (nur wo sie schon geladen sind, ab mittlerem Zoom)
         const f64 hl3 = 180.0 / m_zoom, hb3 = 90.0 / m_zoom;
         if (hl3 < 0.25) drawLive(ui, m_liveMap, x, y, w, h, m_cLon - hl3, m_cLat + hb3, m_cLon + hl3, m_cLat - hb3);
-        if (hl3 < 2.5) drawRoads(ui, x, y, w, h, m_cLon - hl3, m_cLat + hb3, m_cLon + hl3, m_cLat - hb3, s);
+        if (hl3 < 2.5) {
+            if (m_roads) m_roads->requestArea(m_cLat - hb3, m_cLon - hl3, m_cLat + hb3, m_cLon + hl3);   // Straßen im Ausschnitt nachladen
+            drawRoads(ui, x, y, w, h, m_cLon - hl3, m_cLat + hb3, m_cLon + hl3, m_cLat - hb3, s);
+        }
     }
     // Figur auf der Karte
     f32 px, py;

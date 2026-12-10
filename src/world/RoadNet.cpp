@@ -199,6 +199,26 @@ void RoadNet::update(const glm::vec3& focus) {
     m_lastTx = tx; m_lastTy = ty;
 }
 
+void RoadNet::requestArea(f64 lat0, f64 lon0, f64 lat1, f64 lon1) {
+    if (!m_thread.joinable()) return;
+    const i32 tx0 = (i32)std::floor(std::min(lon0, lon1) / m_tileDeg), tx1 = (i32)std::floor(std::max(lon0, lon1) / m_tileDeg);
+    const i32 ty0 = (i32)std::floor(std::min(lat0, lat1) / m_tileDeg), ty1 = (i32)std::floor(std::max(lat0, lat1) / m_tileDeg);
+    if ((tx1 - tx0 + 1) * (ty1 - ty0 + 1) > 30) return;   // zu weit herausgezoomt
+    bool added = false;
+    {
+        std::lock_guard<std::mutex> lk(m_qMutex);
+        for (i32 ty = ty0; ty <= ty1; ++ty)
+            for (i32 tx = tx0; tx <= tx1; ++tx) {
+                const u64 k = tkey(tx, ty);
+                if (m_state.count(k)) continue;
+                m_state[k] = 1;
+                m_queue.push_back(k);   // hinten an: Kacheln um den Spieler gehen vor
+                added = true;
+            }
+    }
+    if (added) m_qCv.notify_all();
+}
+
 bool RoadNet::takeChanged(std::vector<glm::vec4>& areas) {
     std::lock_guard<std::mutex> lk(m_qMutex);
     if (m_changed.empty()) return false;

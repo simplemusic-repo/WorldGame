@@ -1528,11 +1528,21 @@ VoxelWorld::Built VoxelWorld::build(const Job& job) const {
                 // Böschung links/rechts: schmales Bankett (Belag der Seite), dann schräg zum Gelände
                 // (Gras in der Farbe der Gegend) – so verschwimmt der Rand; auf Brücken eine kurze Kante
                 const bool bridge = deckAt(m);
-                const bool tunnel = [&] {
-                    const i32 lx = std::clamp((i32)std::floor(m.x / fSz) - bx0, -1, C), lz = std::clamp((i32)std::floor(m.y / fSz) - bz0, -1, C);
+                auto tunAt = [&](glm::vec2 q) {
+                    const i32 lx = std::clamp((i32)std::floor(q.x / fSz) - bx0, -1, C), lz = std::clamp((i32)std::floor(q.y / fSz) - bz0, -1, C);
                     const Col& c = cols[(size_t)(lz + 1) * CP + (lx + 1)];
                     return c.tunHi >= c.tunLo;
-                }();
+                };
+                const bool tunnel = tunAt(m);
+                if (tunnel != tunAt(m - d * 1.0f)) {
+                    // Tunnelportal: gemauerter Rahmen quer zur Strecke (zwei Pfeiler, Sturz, Stirnwand darüber)
+                    const glm::vec2 pc = tunnel ? pa : pb;
+                    const f32 yb = tunnel ? ha : hb;
+                    const f32 w = hw + 0.6f;
+                    for (const f32 sd : { -1.f, 1.f })
+                        box(pc + nrm * (sd * (w + 0.5f)), d, 0.5f, 0.6f, yb - 1.f, yb - 1.f, 0.f, 7.2f, TStonebrickGrey);
+                    box(pc, d, 0.5f, w + 1.1f, yb, yb, 6.0f, 7.8f, TStonebrickGrey);
+                }
                 // liegt die Stelle auf einer anderen (querenden) Fahrbahn? Dann dort keine Böschung/kein Bankett
                 auto onOther = [&](glm::vec2 q) {   // liegt q auf einer anderen (querenden) Fahrbahn?
                     const Cell* c = cellAt(q);

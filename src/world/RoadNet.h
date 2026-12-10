@@ -69,6 +69,8 @@ public:
 
     // Hauptfaden: Kacheln um den Spieler anfordern
     void update(const glm::vec3& focus);
+    // Karte: Kacheln im sichtbaren Ausschnitt nachladen (höchstens 30, nach den Kacheln um den Spieler)
+    void requestArea(f64 lat0, f64 lon0, f64 lat1, f64 lon1);
     // Hauptfaden: Gebiete (x0, z0, x1, z1) neu fertiger Kacheln – dort Blöcke neu bauen
     bool takeChanged(std::vector<glm::vec4>& areas);
 
