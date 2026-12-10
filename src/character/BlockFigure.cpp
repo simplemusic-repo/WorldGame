@@ -215,6 +215,20 @@ void addLookParts(std::vector<FigVertex>& v, const PartDef& head, const Look& lk
         box({ x0, y0, z0 }, { x1, y1, z1 }, H);
         if (bandY > -90.f) box({ x0 - 0.2f, bandY, z0 - 0.2f }, { x1 + 0.2f, bandY + 0.9f, z1 + 0.2f }, T);
     };
+    // ── Ohren als 3D-Teile (Hautfarbe): Gnome groß und spitz, Zwerge kleiner und rund ──
+    {
+        const Patch& S = looks::kSkinPatch;
+        for (const f32 sx : { -1.f, 1.f }) {
+            if (lk.dwarf()) {
+                box({ sx * 4.2f, 3.0f, 0.4f }, { sx * 4.85f, 5.1f, 1.7f }, S);
+                box({ sx * 4.2f, 3.4f, 0.2f }, { sx * 4.6f, 4.7f, 0.4f }, S);
+            } else {
+                box({ sx * 4.2f, 2.8f, 0.3f }, { sx * 5.05f, 5.6f, 1.9f }, S);        // Ohrmuschel
+                box({ sx * 4.2f, 5.6f, 0.0f }, { sx * 4.85f, 6.5f, 1.2f }, S);        // Spitze nach oben hinten
+                box({ sx * 4.2f, 6.5f, -0.3f }, { sx * 4.65f, 7.2f, 0.5f }, S);
+            }
+        }
+    }
     // ── Grundschalen: der Kopf ist kahl gemalt, das Haar sitzt als 3D-Teil darauf ──
     auto capTop = [&] { box({ -4.45f, 9.4f, -4.45f }, { 4.45f, 10.55f, 4.45f }, H); };
     auto sides = [&](f32 y0, f32 y1, f32 zf) { for (const f32 sx : { -1.f, 1.f }) box({ sx * 4.25f, y0, -4.45f }, { sx * 4.62f, y1, zf }, H); };
@@ -528,7 +542,7 @@ bool BlockFigure::load(const std::string& skinFile, const Look& lookIn, bool rel
     }
     if (!bgfx::isValid(m_ib)) {
         std::vector<u16> idx;
-        for (u16 f = 0; f < 6 * 40; ++f) for (u16 k : { 0, 1, 2, 0, 2, 3 }) idx.push_back((u16)(f * 4 + k));
+        for (u16 f = 0; f < 6 * 64; ++f) for (u16 k : { 0, 1, 2, 0, 2, 3 }) idx.push_back((u16)(f * 4 + k));
         m_ib = bgfx::createIndexBuffer(bgfx::copy(idx.data(), (u32)(idx.size() * sizeof(u16))));
     }
     m_look = look;

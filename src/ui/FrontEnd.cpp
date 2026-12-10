@@ -74,7 +74,7 @@ FrontEnd::LookLayout FrontEnd::lookLayout(u32 sw, u32 sh) const {
     LookLayout L{};
     const bool gnom = m_newLook.hasBeard();
     const f32 pw = 520.f * s, px = 80.f * s;
-    const f32 ph = (gnom ? 660.f : 460.f) * s;
+    const f32 ph = (gnom ? 560.f : 460.f) * s;
     const f32 py = std::max(70.f * s, H * 0.5f - ph * 0.5f - 30.f * s);
     L.panel = { px, py, pw, ph };
     const f32 x0 = px + 44.f * s, iw = pw - 88.f * s;
@@ -95,8 +95,6 @@ FrontEnd::LookLayout FrontEnd::lookLayout(u32 sw, u32 sh) const {
     if (gnom) {
         L.beardLabelY = y;       selector(y + 34.f * s, L.beardL, L.beardR, L.beardName);
         y += 108.f * s;
-        L.beardColLabelY = y;    swatches(y + 34.f * s, L.beardSw);
-        y += 100.f * s;
     }
     L.random = { x0, y + 14.f * s, iw * 0.42f, 58.f * s };
     L.finish = { x0 + iw * 0.46f, y + 12.f * s, iw * 0.54f, 62.f * s };
@@ -112,11 +110,12 @@ void FrontEnd::turnInput(Window& win, u32 sw, u32 sh) {
     if (inside(rL, m_mx, m_my)) m_hot = BLeft;
     if (inside(rR, m_mx, m_my)) m_hot = BRight;
     m_turnVel = holdL ? -2.2f : holdR ? 2.2f : 0.f;
-    if (win.mouseButtonDown(SDL_BUTTON_LEFT) && m_mx > W * 0.3f && m_mx < W * 0.65f && m_my < H - 170.f * s) {
-        i32 dx = 0, dy = 0;
-        win.mouseRelMotion(dx, dy);
-        turn += (f32)dx * 0.012f;
-    }
+    // Figur mit gedrückter linker Maustaste nach links/rechts drehen (Ziehen beginnt auf der Figur)
+    const bool down = win.mouseButtonDown(SDL_BUTTON_LEFT);
+    const bool onFigure = m_mx > W * 0.34f && m_mx < W * 0.66f && m_my > H * 0.12f && m_my < H - 170.f * s;
+    if (down && !m_dragTurn && m_click && onFigure) { m_dragTurn = true; m_dragX = m_mx; }
+    if (!down) m_dragTurn = false;
+    if (m_dragTurn) { turn += (m_mx - m_dragX) * 0.012f; m_dragX = m_mx; }
 }
 
 bool FrontEnd::button(int id, const glm::vec4& r, bool enabled) {
@@ -202,6 +201,7 @@ FrontEnd::Action FrontEnd::handleInput(Window& win, u32 sw, u32 sh, bool worldRe
             else if (!ch.nameOk(nm)) m_error = utf8Len(nm) < 2 || utf8Len(nm) > 16 ? "Name: 2 bis 16 Zeichen" : "Diesen Namen gibt es schon";
             else { m_name = nm; screen = Screen::Appearance; m_screenFade = 0.f; turn = 0.f; }   // weiter: Aussehen
         }
+        turnInput(win, sw, sh);
         if (button(BCancel, rBack) || esc) { screen = ch.list.empty() ? Screen::Login : Screen::Select; m_screenFade = 0.f; }
         break;
     }
@@ -216,12 +216,12 @@ FrontEnd::Action FrontEnd::handleInput(Window& win, u32 sw, u32 sh, bool worldRe
         if (lk.hasBeard()) {
             if (button(BBeardL, L.beardL)) lk.beard = (lk.beard + K - 1) % K;
             if (button(BBeardR, L.beardR) || button(BBeardL + 1000, L.beardName)) lk.beard = (lk.beard + 1) % K;
-            for (int i = 0; i < K; ++i) if (button(BBeardSw0 + i, L.beardSw[i])) lk.beardCol = i;
         }
         if (button(BRandom, L.random)) {
             lk.hair = std::rand() % KH; lk.hairCol = std::rand() % K;
-            lk.beard = std::rand() % K; lk.beardCol = std::rand() % 3 == 0 ? std::rand() % K : lk.hairCol;
+            lk.beard = std::rand() % K;
         }
+        lk.beardCol = lk.hairCol;   // eine Farbe für Haar und Bart
         if (button(BFinish, L.finish) || enter) {
             if (ch.full()) m_error = "Alle sieben Plätze sind belegt";
             else if (!ch.nameOk(m_name)) m_error = "Diesen Namen gibt es schon";
@@ -471,16 +471,13 @@ void FrontEnd::draw(UiRenderer& ui, u32 sw, u32 sh, bool worldReady, f32 loadPro
         std::snprintf(b, sizeof b, "Frisur  (%d/%d)", lk.hair + 1, looks::hairCount(lk.skin));
         xf.draw(ui, lx, L.hairLabelY, 24.f * s, b, label);
         selector(BHairL, BHairR, L.hairL, L.hairR, L.hairName, looks::hairName(lk.skin, lk.hair));
-        std::snprintf(b, sizeof b, "Haarfarbe: %s", looks::colorName(lk.hairCol));
+        std::snprintf(b, sizeof b, lk.hasBeard() ? "Haar- und Bartfarbe: %s" : "Haarfarbe: %s", looks::colorName(lk.hairCol));
         xf.draw(ui, lx, L.hairColLabelY, 24.f * s, b, label);
         drawSwatches(ui, L.hairSw, lk.hairCol, BHairSw0);
         if (lk.hasBeard()) {
             std::snprintf(b, sizeof b, "Bart  (%d/%d)", lk.beard + 1, looks::kCount);
             xf.draw(ui, lx, L.beardLabelY, 24.f * s, b, label);
             selector(BBeardL, BBeardR, L.beardL, L.beardR, L.beardName, looks::beardName(lk.skin, lk.beard));
-            std::snprintf(b, sizeof b, "Bartfarbe: %s", looks::colorName(lk.beardCol));
-            xf.draw(ui, lx, L.beardColLabelY, 24.f * s, b, label);
-            drawSwatches(ui, L.beardSw, lk.beardCol, BBeardSw0);
         }
         drawButton(ui, BRandom, L.random, "Zufällig", 24.f * s);
         drawButton(ui, BFinish, L.finish, "Erstellen", 28.f * s, true, true);

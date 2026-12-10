@@ -79,6 +79,8 @@ private:
     // Löschen bestätigen
     bool m_confirmDelete = false;
     f32  m_turnVel = 0.f;
+    bool m_dragTurn = false;   // Figur wird mit der Maus gedreht
+    f32  m_dragX = 0.f;
     bgfx::TextureHandle m_bdGnome = BGFX_INVALID_HANDLE, m_bdDwarf = BGFX_INVALID_HANDLE;
     f32  m_bdMix = 0.f;   // 0 = Gnomen-Werkstatt, 1 = Zwergen-Bergfeste (weich überblendet)
 };
