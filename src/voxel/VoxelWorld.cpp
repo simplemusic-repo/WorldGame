@@ -927,25 +927,84 @@ VoxelWorld::Village VoxelWorld::planDistrict(glm::vec2 center, f32 angle, u64 ci
     };
     std::vector<std::pair<Run, f32>> fronts;   // Straße + halbe Breite
     for (const Run& rn : runs) fronts.push_back({ rn, roadHalfWidth(RLocal) });
-    for (const RoadSeg& sg : real)
-        if (!isRail(sg.type) && roadClass(sg.type) != RMotorway && !(sg.type & (kRoadLink | kRoadBridge | kRoadTunnel)))
-            fronts.push_back({ Run{ sg.a, sg.b }, roadHalfWidth(sg.type) });
+    {   // Hauptstraßen: kurze Stücke (~6 m) zu geraden Fronten verbinden (dort ist die Stadt am dichtesten)
+        std::vector<const RoadSeg*> rs2;
+        for (const RoadSeg& sg : real)
+            if (!isRail(sg.type) && roadClass(sg.type) != RMotorway && !(sg.type & (kRoadLink | kRoadBridge | kRoadTunnel)) &&
+                glm::length(sg.b - sg.a) > 0.5f) rs2.push_back(&sg);
+        std::vector<u8> used(rs2.size(), 0);
+        for (size_t i = 0; i < rs2.size(); ++i) {
+            if (used[i]) continue;
+            used[i] = 1;
+            glm::vec2 A = rs2[i]->a, B = rs2[i]->b;
+            const glm::vec2 d0 = glm::normalize(B - A);
+            bool grew = true;
+            while (grew) {   // vorne und hinten anhängen, solange die Richtung fast gleich bleibt (≤ ~8°)
+                grew = false;
+                for (size_t j = 0; j < rs2.size(); ++j) {
+                    if (used[j] || rs2[j]->type != rs2[i]->type) continue;
+                    const glm::vec2 dj = glm::normalize(rs2[j]->b - rs2[j]->a);
+                    if (glm::dot(dj, d0) < 0.99f) continue;
+                    if (glm::length(rs2[j]->a - B) < 0.6f) { B = rs2[j]->b; used[j] = 1; grew = true; }
+                    else if (glm::length(rs2[j]->b - A) < 0.6f) { A = rs2[j]->a; used[j] = 1; grew = true; }
+                }
+            }
+            if (glm::length(B - A) >= 10.f) fronts.push_back({ Run{ A, B }, roadHalfWidth(rs2[i]->type) });
+        }
+    }
     std::unordered_set<u64> occ;
+    int rjCell = 0, rjProb = 0, rjOut = 0, rjOcc = 0, rjClear = 0, rjWater = 0, rjSlope = 0;
     auto ck = [](i32 x, i32 z) { return ((u64)(u32)x << 32) | (u32)z; };
+    // ein Haus an der Front setzen (W entlang der Straße, D in die Tiefe, Abstand back von der Straßenmitte); false = kein Platz
+    auto place = [&](glm::vec2 a, glm::vec2 d, glm::vec2 n, f32 side, f32 t, f32 back, House hs, bool countRj) -> bool {
+        const glm::vec2 f = -n * side;
+        hs.rot = std::abs(f.x) > std::abs(f.y) ? (f.x < 0.f ? 1 : 3) : (f.y < 0.f ? 0 : 2);
+        const i32 dx = (hs.rot == 1 || hs.rot == 3) ? hs.D : hs.W, dz = (hs.rot == 1 || hs.rot == 3) ? hs.W : hs.D;
+        const glm::vec2 c = a + d * (t + (f32)hs.W * 0.5f) + n * side * (back + (f32)hs.D * 0.5f);
+        hs.x0 = (i32)std::floor(c.x - (f32)dx * 0.5f);
+        hs.z0 = (i32)std::floor(c.y - (f32)dz * 0.5f);
+        const glm::vec2 uv = toUV(c);
+        if (uv.x < u0 || uv.x >= u0 + D || uv.y < v0 || uv.y >= v0 + D) { if (countRj) ++rjOut; return false; }
+        for (i32 z = hs.z0; z < hs.z0 + dz; ++z)
+            for (i32 x = hs.x0; x < hs.x0 + dx; ++x)
+                if (occ.count(ck(x, z))) { if (countRj) ++rjOcc; return false; }
+        for (i32 z = hs.z0; z < hs.z0 + dz; z += 2)
+            for (i32 x = hs.x0; x < hs.x0 + dx; x += 2)
+                if (!clearOf({ (f32)x + 0.5f, (f32)z + 0.5f }, 0.8f)) { if (countRj) ++rjClear; return false; }
+        if (!clearOf({ (f32)(hs.x0 + dx) - 0.5f, (f32)(hs.z0 + dz) - 0.5f }, 0.8f)) { if (countRj) ++rjClear; return false; }
+        const Col col = g.column((i32)c.x, (i32)c.y, 1, 0);
+        if (col.wtop > col.top + 1) { if (countRj) ++rjWater; return false; }
+        i32 lo = INT_MAX, hi = INT_MIN;
+        for (const glm::ivec2 q : { glm::ivec2(hs.x0, hs.z0), glm::ivec2(hs.x0 + dx - 1, hs.z0), glm::ivec2(hs.x0, hs.z0 + dz - 1), glm::ivec2(hs.x0 + dx - 1, hs.z0 + dz - 1) }) {
+            const i32 gt = groundTop(q.x, q.y);
+            lo = std::min(lo, gt); hi = std::max(hi, gt);
+        }
+        if (hi - lo > 5) { if (countRj) ++rjSlope; return false; }
+        hs.base = (lo + hi + 1) / 2;
+        for (i32 z = hs.z0; z < hs.z0 + dz; ++z)   // eng aneinander erlaubt (Reihenhäuser), nur nicht überlappend
+            for (i32 x = hs.x0; x < hs.x0 + dx; ++x) occ.insert(ck(x, z));
+        if (hs.garden) {
+            const glm::vec2 yardC = c + f * ((f32)hs.D * 0.5f + 2.5f + (hs.porch ? 2.f : 0.f));
+            for (i32 z = (i32)yardC.y - 3; z <= (i32)yardC.y + 3; ++z)
+                for (i32 x = (i32)yardC.x - 3; x <= (i32)yardC.x + 3; ++x) occ.insert(ck(x, z));
+        }
+        vg.houses.push_back(hs);
+        return true;
+    };
     for (const auto& [rn, hwS] : fronts) {
         const glm::vec2 a = rn.a, b = rn.b;
         const f32 L = glm::length(b - a);
         if (L < 8.f) continue;
         const glm::vec2 d = (b - a) / L, n(-d.y, d.x);
         for (const f32 side : { -1.f, 1.f }) {
-            f32 t = 2.f + r.f() * 3.f;
+            f32 t = 1.f + r.f() * 3.f;
             while (t < L - 4.f) {
                 const glm::vec2 probe = a + d * t + n * side * (hwS + 8.f);
                 CityCell cc;
-                if (!cellAt(probe, cc) || cc.density < 0.03f) { t += 8.f; continue; }
-                const bool dense = cc.density > 0.30f;
+                if (!cellAt(probe, cc) || cc.density < 0.03f) { ++rjCell; t += 8.f; continue; }
+                const bool dense = cc.density > 0.28f;
                 // freie Plätze in lockerer Bebauung (Gärten, Höfe)
-                if (r.f() > std::clamp(cc.density * 2.6f, 0.12f, 1.f)) { t += 5.f + r.f() * 6.f; continue; }
+                if (r.f() > std::clamp(cc.density * 3.0f, 0.15f, 1.f)) { ++rjProb; t += 5.f + r.f() * 6.f; continue; }
                 House hs;
                 const bool hall = cc.industry > 0.5f && r.f() < cc.industry;
                 f32 side2 = std::sqrt(std::max(cc.footprint, 30.f));
@@ -964,43 +1023,20 @@ VoxelWorld::Village VoxelWorld::planDistrict(glm::vec2 center, f32 angle, u64 ci
                 hs.garden = !dense && !hall;
                 hs.chimney = !hall && r.f() < 0.4f;
                 hs.seed = r.next();
-                const i32 pd = hs.porch ? 2 : 0;
-                const f32 setback = hwS + 1.2f + (hs.garden ? 4.f : 0.6f) + (f32)pd;
-                const glm::vec2 f = -n * side;
-                hs.rot = std::abs(f.x) > std::abs(f.y) ? (f.x < 0.f ? 1 : 3) : (f.y < 0.f ? 0 : 2);
-                const i32 dx = (hs.rot == 1 || hs.rot == 3) ? hs.D : hs.W, dz = (hs.rot == 1 || hs.rot == 3) ? hs.W : hs.D;
-                const glm::vec2 c = a + d * (t + (f32)hs.W * 0.5f) + n * side * (setback + (f32)hs.D * 0.5f);
-                hs.x0 = (i32)std::floor(c.x - (f32)dx * 0.5f);
-                hs.z0 = (i32)std::floor(c.y - (f32)dz * 0.5f);
-                t += (f32)hs.W + (dense ? (r.f() < 0.7f ? 0.f : 1.f) : 2.f + r.f() * 4.f);
-                const glm::vec2 uv = toUV(c);
-                if (uv.x < u0 || uv.x >= u0 + D || uv.y < v0 || uv.y >= v0 + D) continue;   // gehört zum Nachbarviertel
-                bool ok = true;
-                for (i32 z = hs.z0 - 1; ok && z <= hs.z0 + dz; ++z)
-                    for (i32 x = hs.x0 - 1; ok && x <= hs.x0 + dx; ++x)
-                        if (occ.count(ck(x, z))) ok = false;
-                if (!ok) continue;
-                for (i32 z = hs.z0; ok && z < hs.z0 + dz; z += 2)
-                    for (i32 x = hs.x0; ok && x < hs.x0 + dx; x += 2)
-                        if (!clearOf({ (f32)x + 0.5f, (f32)z + 0.5f }, 0.8f)) ok = false;
-                if (!ok) continue;
-                const Col col = g.column((i32)c.x, (i32)c.y, 1, 0);
-                if (col.wtop > col.top + 1) continue;
-                i32 lo = INT_MAX, hi = INT_MIN;
-                for (const glm::ivec2 q : { glm::ivec2(hs.x0, hs.z0), glm::ivec2(hs.x0 + dx - 1, hs.z0), glm::ivec2(hs.x0, hs.z0 + dz - 1), glm::ivec2(hs.x0 + dx - 1, hs.z0 + dz - 1) }) {
-                    const i32 gt = groundTop(q.x, q.y);
-                    lo = std::min(lo, gt); hi = std::max(hi, gt);
+                const f32 back = hwS + 1.2f + (hs.garden ? 4.f : 0.6f) + (hs.porch ? 2.f : 0.f);
+                // passt es nicht, kleiner versuchen (schmaler, flacher)
+                bool ok = place(a, d, n, side, t, back, hs, true);
+                for (int k = 0; !ok && k < 2; ++k) {
+                    hs.W = std::max(6, hs.W * 2 / 3); hs.D = std::max(5, std::min(hs.W, hs.D * 3 / 4));
+                    ok = place(a, d, n, side, t, back, hs, false);
                 }
-                if (hi - lo > 3) continue;
-                hs.base = (lo + hi + 1) / 2;
-                for (i32 z = hs.z0; z < hs.z0 + dz; ++z)   // eng aneinander erlaubt (Reihenhäuser), nur nicht überlappend
-                    for (i32 x = hs.x0; x < hs.x0 + dx; ++x) occ.insert(ck(x, z));
-                if (hs.garden) {
-                    const glm::vec2 yardC = c + f * ((f32)hs.D * 0.5f + 2.5f + (f32)pd);
-                    for (i32 z = (i32)yardC.y - 3; z <= (i32)yardC.y + 3; ++z)
-                        for (i32 x = (i32)yardC.x - 3; x <= (i32)yardC.x + 3; ++x) occ.insert(ck(x, z));
+                if (ok && dense && r.f() < cc.density * 1.4f) {   // Hinterhaus im Hof (Blockrand)
+                    House h2 = hs;
+                    h2.seed = r.next(); h2.porch = false; h2.garden = false; h2.chimney = r.f() < 0.3f;
+                    h2.floors = (u8)std::max(1, (i32)hs.floors - (r.f() < 0.5f ? 1 : 0));
+                    place(a, d, n, side, t, back + (f32)hs.D + 3.f + r.f() * 4.f, h2, false);
                 }
-                vg.houses.push_back(hs);
+                t += (f32)(ok ? hs.W : 4) + (dense ? (r.f() < 0.75f ? 0.f : 1.f) : 2.f + r.f() * 4.f);
             }
         }
     }
@@ -1015,6 +1051,7 @@ VoxelWorld::Village VoxelWorld::planDistrict(glm::vec2 center, f32 angle, u64 ci
         z0 = std::min({ z0, sg.a.y, sg.b.y }); z1 = std::max({ z1, sg.a.y, sg.b.y });
     }
     if (x0 > x1) { const glm::vec2 c = toW(u0 + D * 0.5f, v0 + D * 0.5f); x0 = x1 = c.x; z0 = z1 = c.y; }
+    if (std::getenv("WG_CITYDBG")) std::fprintf(stderr, "VIERTEL %d,%d: %zu Straßenstücke, %zu Häuser, %zu Fronten | Zelle %d Zufall %d außen %d belegt %d Straße %d Wasser %d Hang %d | Läufe %zu\n", di, dj, vg.streets.size(), vg.houses.size(), fronts.size(), rjCell, rjProb, rjOut, rjOcc, rjClear, rjWater, rjSlope, runs.size());
     vg.x0 = (i32)x0; vg.x1 = (i32)x1; vg.z0 = (i32)z0; vg.z1 = (i32)z1;
     return vg;
 }
