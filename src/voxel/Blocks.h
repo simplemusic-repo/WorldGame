@@ -36,6 +36,11 @@ enum Block : u8 {
     // Halbblöcke für sanfte Steigungen der Fahrbahn
     BAsphaltSlab, BAsphaltCrackedSlab,
     BGuardRail,   // Leitplanke (Autobahn)
+    BGravelDirtSlab,   // Schotterbett halb (Gleis an Steigungen)
+    // Rampen (abgeschrägte Blöcke) unter Straßen und Gleisen an Stufen: je Belag vier Richtungen (+x, −x, +z, −z)
+    BRampAsphalt, BRampAsphalt2, BRampAsphalt3, BRampAsphalt4,
+    BRampCracked, BRampCracked2, BRampCracked3, BRampCracked4,
+    BRampGravel, BRampGravel2, BRampGravel3, BRampGravel4,
     BCount
 };
 
@@ -46,7 +51,7 @@ enum Layer : u8 {
     LPlanks, LPlaster, LStoneBrick, LRoofRed, LRoofSlate, LWindow, LDoorBottom, LDoorTop, LNeedles, LCanyon, LAsphalt, LSteel,
     // Kacheln aus den Tilesets des Spielers (assets/textures/tiles, tools/cut_tilesets.py)
     TStoneMoss, TStoneMoss2, TBrickCracked, TBrickBroken, TStonebrickLight, TStonebrickGrey, TGearBrass, TGearBroken, TGearRune, TCopper, TCopperPatina, TCopperPatina2, TSteelFrame, TSteelPlate, TCopperPipe, TCopperPipe2, TCrate, TPlanksH, TCrateX, TTimberPlaster, TPlanksFloor, TPlanksV, TShingleOrange, TShingleRed, TShingleBlue, TShingleGreen, TSlateMixed, TShingleWood, TWindowGear, TWindowBars, TPorthole, TFurnace, TGauge, TIvyStone, TIvyStone2, TMossStone, TMossBrick, TPipeWall, TGrate, TPlaster, TPlasterBroken, TSandstoneBrick, TLogBark, TLogEnd, TRoofTileOrange, TThatch, TCobble, TFlagstone, TGravelPath, TDirtPath, TSteppingStones, TRailStraight, TRailStraightEw, TRailCurve, TRailDiag, TRailDiagEw, TFencePicket, TFenceLattice, TFenceRail, TAsphaltCracked, TRoadDash, TRoadDashEw, TRoadYellow, TRoadYellowEw, TCliff, TCliff2, TCliff3, TCliffMoss, TRubble, TBikeRed, TConcrete, TGravelDirt,
-    LGuardRail,
+    LGuardRail, TAsphaltSmooth,
     LCount
 };
 inline constexpr const char* kBlockLayerFiles[LCount] = {
@@ -71,7 +76,8 @@ inline constexpr const char* kBlockLayerFiles[LCount] = {
     "tiles/road_dash.png", "tiles/road_dash_ew.png", "tiles/road_yellow.png", "tiles/road_yellow_ew.png", "tiles/cliff.png",
     "tiles/cliff2.png", "tiles/cliff3.png", "tiles/cliff_moss.png", "tiles/rubble.png", "tiles/bike_red.png",
     "tiles/concrete.png", "tiles/gravel_dirt.png",
-    "guardrail.png"   // Platzhalter (selbst gemalt), austauschbar
+    "guardrail.png",   // Platzhalter (selbst gemalt), austauschbar
+    "tiles/asphalt_smooth.png"   // glatter Ausschnitt aus asphalt.png (tools: siehe Commit)
 };
 
 // Eigenschaften für den Shader (Bits im Ecken-Format)
@@ -87,7 +93,8 @@ enum BlockFlag : u8 {
 };
 
 // Form: 0 Würfel, 1 Zaun (dünner Pfosten mit Latten), 2 Tür (dünne Platte, begehbar)
-enum BlockShape : u8 { SCube = 0, SFence = 1, SDoor = 2, SRail = 3, SPanel = 4, SSlab = 5 };   // SSlab: Halbblock (untere Hälfte)   // SPanel: Zaunfeld (dünne Platte)
+enum BlockShape : u8 { SCube = 0, SFence = 1, SDoor = 2, SRail = 3, SPanel = 4, SSlab = 5,
+                       SRampPX = 6, SRampNX = 7, SRampPZ = 8, SRampNZ = 9 };   // Rampe: steigt zur genannten Seite an   // SSlab: Halbblock (untere Hälfte)   // SPanel: Zaunfeld (dünne Platte)
 
 struct BlockInfo {
     u8 top, side, bottom;
@@ -202,11 +209,39 @@ inline constexpr BlockInfo kBlocks[BCount] = {
     /* AsphSl */ { LAsphalt, LGravel, LGravel, 0, 0, true, "Asphalt (halb)", false, SSlab },
     /* AsCrSl */ { TAsphaltCracked, LGravel, LGravel, 0, 0, true, "Asphalt (halb)", false, SSlab },
     /* Guard  */ { LGuardRail, LGuardRail, LGuardRail, FBlockUV | FCutout, FBlockUV | FCutout, true, "Leitplanke", false, SPanel },
+    /* GrvSl  */ { TGravelDirt, LDirt, LDirt, FBlockUV, 0, true, "Schotter (halb)", false, SSlab },
+    /* Ramp   */ { LAsphalt, LGravel, LGravel, 0, 0, true, "Asphalt (Rampe)", false, SRampPX },
+    /* Ramp   */ { LAsphalt, LGravel, LGravel, 0, 0, true, "Asphalt (Rampe)", false, SRampNX },
+    /* Ramp   */ { LAsphalt, LGravel, LGravel, 0, 0, true, "Asphalt (Rampe)", false, SRampPZ },
+    /* Ramp   */ { LAsphalt, LGravel, LGravel, 0, 0, true, "Asphalt (Rampe)", false, SRampNZ },
+    /* Ramp   */ { TAsphaltCracked, LGravel, LGravel, 0, 0, true, "Asphalt (Rampe)", false, SRampPX },
+    /* Ramp   */ { TAsphaltCracked, LGravel, LGravel, 0, 0, true, "Asphalt (Rampe)", false, SRampNX },
+    /* Ramp   */ { TAsphaltCracked, LGravel, LGravel, 0, 0, true, "Asphalt (Rampe)", false, SRampPZ },
+    /* Ramp   */ { TAsphaltCracked, LGravel, LGravel, 0, 0, true, "Asphalt (Rampe)", false, SRampNZ },
+    /* Ramp   */ { TGravelDirt, LDirt, LDirt, FBlockUV, 0, true, "Schotter (Rampe)", false, SRampPX },
+    /* Ramp   */ { TGravelDirt, LDirt, LDirt, FBlockUV, 0, true, "Schotter (Rampe)", false, SRampNX },
+    /* Ramp   */ { TGravelDirt, LDirt, LDirt, FBlockUV, 0, true, "Schotter (Rampe)", false, SRampPZ },
+    /* Ramp   */ { TGravelDirt, LDirt, LDirt, FBlockUV, 0, true, "Schotter (Rampe)", false, SRampNZ },
 };
 
 inline bool isSolid(u8 b) { return b < BCount && kBlocks[b].solid; }
 // Höhe des festen Teils (Halbblock 0,5, sonst 1)
 inline f32 solidHeight(u8 b) { return b < BCount && kBlocks[b].shape == SSlab ? 0.5f : 1.f; }
+inline bool isRamp(u8 b) { return b < BCount && kBlocks[b].shape >= SRampPX && kBlocks[b].shape <= SRampNZ; }
+// Höhe der Oberfläche in einem Block an der Stelle (fx, fz) innerhalb des Blocks (0…1)
+inline f32 solidHeightAt(u8 b, f32 fx, f32 fz) {
+    if (b >= BCount) return 1.f;
+    fx = fx < 0.f ? 0.f : fx > 1.f ? 1.f : fx;
+    fz = fz < 0.f ? 0.f : fz > 1.f ? 1.f : fz;
+    switch (kBlocks[b].shape) {
+    case SSlab:   return 0.5f;
+    case SRampPX: return fx;
+    case SRampNX: return 1.f - fx;
+    case SRampPZ: return fz;
+    case SRampNZ: return 1.f - fz;
+    default:      return 1.f;
+    }
+}
 inline bool isOpaque(u8 b) { return b < BCount && kBlocks[b].solid && kBlocks[b].opaque; }
 inline bool isLeaf(u8 b)  { return b >= BLeafOak && b <= BLeafJungle; }
 inline bool isLog(u8 b)   { return b >= BLogOak && b <= BLogMoss; }

@@ -132,6 +132,33 @@ void UiRenderer::quad(const glm::vec2 pos[4], const glm::vec2 uv[4], const glm::
     bgfx::submit(m_view, bgfx::isValid(program) ? program : m_program);
 }
 
+void UiRenderer::polys(const std::vector<glm::vec2>& corners, const std::vector<glm::vec4>& colors) {
+    const u32 total = (u32)colors.size();
+    for (u32 start = 0; start < total;) {
+        const u32 n = std::min<u32>(total - start, 16000);   // 16-Bit-Indizes: höchstens 64000 Ecken je Aufruf
+        if (bgfx::getAvailTransientVertexBuffer(n * 4, uiLayout()) < n * 4 || bgfx::getAvailTransientIndexBuffer(n * 6) < n * 6) return;
+        bgfx::TransientVertexBuffer tvb;
+        bgfx::TransientIndexBuffer  tib;
+        bgfx::allocTransientVertexBuffer(&tvb, n * 4, uiLayout());
+        bgfx::allocTransientIndexBuffer(&tib, n * 6);
+        auto* v = (UiVertex*)tvb.data;
+        auto* ix = (u16*)tib.data;
+        for (u32 q = 0; q < n; ++q) {
+            const u32 c = pack(colors[start + q]);
+            for (u32 k = 0; k < 4; ++k) { const glm::vec2 p = corners[(start + q) * 4 + k]; v[q * 4 + k] = { p.x, p.y, 0, c, 0.5f, 0.5f }; }
+            const u16 b = (u16)(q * 4);
+            const u16 t[6] = { b, (u16)(b + 1), (u16)(b + 2), b, (u16)(b + 2), (u16)(b + 3) };
+            for (u32 k = 0; k < 6; ++k) ix[q * 6 + k] = t[k];
+        }
+        bgfx::setVertexBuffer(0, &tvb);
+        bgfx::setIndexBuffer(&tib);
+        bgfx::setTexture(0, m_sampler, m_white);
+        bgfx::setState(kState);
+        bgfx::submit(m_view, m_program);
+        start += n;
+    }
+}
+
 void UiRenderer::image(glm::vec2 c, glm::vec2 size, f32 angle, bgfx::TextureHandle tex, const glm::vec4& color) {
     const f32 cs = std::cos(angle), sn = std::sin(angle);
     auto pt = [&](f32 fx, f32 fy) {

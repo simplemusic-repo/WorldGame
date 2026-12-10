@@ -1,4 +1,5 @@
 #pragma once
+#include <vector>
 #include "core/Types.h"
 
 #include <bgfx/bgfx.h>
@@ -28,6 +29,8 @@ public:
                     bgfx::UniformHandle sampler1 = BGFX_INVALID_HANDLE,
                     bgfx::TextureHandle tex1 = BGFX_INVALID_HANDLE);
     // Beliebiges Viereck (Ecken im Uhrzeigersinn ab oben links), optional eigenes Programm
+    // viele einfarbige Vierecke auf einmal (je 4 Ecken im Umlauf, Farbe je Viereck) – z. B. Straßen auf der Karte
+    void polys(const std::vector<glm::vec2>& corners, const std::vector<glm::vec4>& colors);
     void quad(const glm::vec2 pos[4], const glm::vec2 uv[4], const glm::vec4& color,
               bgfx::TextureHandle tex, bgfx::ProgramHandle program = BGFX_INVALID_HANDLE);
     // Gedrehtes Bild um seinen Mittelpunkt

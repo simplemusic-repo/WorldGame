@@ -1,4 +1,5 @@
 #include "WorldMap.h"
+#include "world/RoadNet.h"
 #include "UiRenderer.h"
 #include "renderer/Shaders.h"
 #include "core/Window.h"
@@ -464,7 +465,7 @@ void WorldMap::handleMinimapInput(Window& win, u32 sw, u32 sh) {
     win.mousePosPixels(mx, my);
     minimapRect(sw, sh, x, y, size);
     if (mx < x || mx > x + size || my < y || my > y + size) return;
-    m_miniKmTarget = std::clamp(m_miniKmTarget * std::pow(0.8, (f64)win.mouseWheel()), 2.0, 400.0);
+    m_miniKmTarget = std::clamp(m_miniKmTarget * std::pow(0.8, (f64)win.mouseWheel()), 0.6, 400.0);
     win.consumeWheel();
 }
 
@@ -482,6 +483,10 @@ void WorldMap::drawMinimap(UiRenderer& ui, u32 sw, u32 sh, f64 lat, f64 lon, f32
         const f32 half = (f32)(0.5 * m_miniKm / m_miniPaintKm);   // angezeigter Teil des gemalten Bildes
         ui.rect(x, y, size, size, { 1, 1, 1, 1 }, m_miniTex,
                 { 0.5f + du - half, 0.5f + dv - half }, { 0.5f + du + half, 0.5f + dv + half });
+        {   // Straßen und Gleise darüber
+            const f64 hLat = 0.5 * m_miniKm / 111.32, hLon = 0.5 * m_miniKm / kmLon;
+            drawRoads(ui, x, y, size, size, lon - hLon, lat + hLat, lon + hLon, lat - hLat, s);
+        }
     } else {
         ui.rect(x, y, size, size, { 0.25f, 0.45f, 0.30f, 1.f });
     }
@@ -489,6 +494,53 @@ void WorldMap::drawMinimap(UiRenderer& ui, u32 sw, u32 sh, f64 lat, f64 lon, f32
     // Norden-Markierung
     ui.triangle({ x + size * 0.5f, y + 4 * s }, { x + size * 0.5f - 6 * s, y + 14 * s },
                 { x + size * 0.5f + 6 * s, y + 14 * s }, { 0.85f, 0.2f, 0.15f, 1 });
+}
+
+void WorldMap::drawRoads(UiRenderer& ui, f32 x, f32 y, f32 w, f32 h, f64 lon0, f64 lat0, f64 lon1, f64 lat1, f32 s) const {
+    if (!m_roads) return;
+    // Bildschirmmaßstab: Pixel je Grad; Strichbreite nach echter Breite, mindestens dünn sichtbar
+    const f64 pxPerLon = w / (lon1 - lon0), pxPerLat = h / (lat0 - lat1);
+    const f64 pxPerM = pxPerLat / 111320.0;
+    thread_local std::vector<glm::vec2> corners;
+    thread_local std::vector<glm::vec4> colors;
+    corners.clear(); colors.clear();
+    // Reihenfolge: Gleise und kleine Straßen zuerst, große obenauf (zweimal durchgehen)
+    for (int pass = 0; pass < 2; ++pass)
+    m_roads->mapLines(lon0, lat1, lon1, lat0, [&](u8 type, const std::vector<glm::vec2>& ll) {
+        const u8 cls = roadClass(type);
+        const bool rail = isRail(type);
+        if ((pass == 1) != (!rail && cls <= RPrimary)) return;
+        f32 wpx = (f32)(2.0 * roadHalfWidth(type) * pxPerM);
+        wpx = std::max(wpx, rail ? 1.2f * s : (cls <= RTrunk ? 2.0f : cls <= RSecondary ? 1.5f : 1.1f) * s);
+        glm::vec4 col = rail ? glm::vec4(0.30f, 0.27f, 0.25f, 0.95f)
+                      : cls == RMotorway ? glm::vec4(0.95f, 0.55f, 0.30f, 1.f)
+                      : cls <= RPrimary ? glm::vec4(0.98f, 0.82f, 0.45f, 1.f)
+                      : glm::vec4(0.96f, 0.94f, 0.88f, 1.f);
+        auto toS = [&](glm::vec2 p) { return glm::vec2(x + (f32)((p.x - lon0) * pxPerLon), y + (f32)((lat0 - p.y) * pxPerLat)); };
+        for (size_t i = 1; i < ll.size(); ++i) {
+            glm::vec2 a = toS(ll[i - 1]), b = toS(ll[i]);
+            // grob am Rahmen abschneiden (beide Enden draußen auf derselben Seite → weglassen)
+            if ((a.x < x && b.x < x) || (a.x > x + w && b.x > x + w) || (a.y < y && b.y < y) || (a.y > y + h && b.y > y + h)) continue;
+            auto clip = [&](glm::vec2& p, glm::vec2 q) {   // Punkt p auf den Rahmen ziehen (entlang p→q)
+                for (int it = 0; it < 2; ++it) {
+                    if (p.x < x)     p = p + (q - p) * ((x - p.x) / (q.x - p.x));
+                    if (p.x > x + w) p = p + (q - p) * ((x + w - p.x) / (q.x - p.x));
+                    if (p.y < y)     p = p + (q - p) * ((y - p.y) / (q.y - p.y));
+                    if (p.y > y + h) p = p + (q - p) * ((y + h - p.y) / (q.y - p.y));
+                }
+            };
+            clip(a, b); clip(b, a);
+            if (a.x < x - 1 || a.x > x + w + 1 || a.y < y - 1 || a.y > y + h + 1) continue;
+            glm::vec2 dd = b - a;
+            const f32 l = glm::length(dd);
+            if (l < 0.01f) continue;
+            const glm::vec2 n = glm::vec2(-dd.y, dd.x) / l * (wpx * 0.5f);
+            const glm::vec2 e = dd / l * (wpx * 0.5f);   // Enden etwas verlängern (keine Lücken an Knicken)
+            corners.insert(corners.end(), { a - e + n, b + e + n, b + e - n, a - e - n });
+            colors.push_back(col);
+        }
+    });
+    ui.polys(corners, colors);
 }
 
 void WorldMap::setOpen(bool open, f64 lat, f64 lon) {
@@ -629,6 +681,10 @@ void WorldMap::drawMap(UiRenderer& ui, u32 sw, u32 sh, f64 lat, f64 lon, f32 ang
         }
     } else {
         ui.rect(x, y, w, h, { 0.16f, 0.36f, 0.55f, 1 });
+    }
+    if (worldReady()) {   // Straßen und Gleise (nur wo sie schon geladen sind, ab mittlerem Zoom)
+        const f64 hl3 = 180.0 / m_zoom, hb3 = 90.0 / m_zoom;
+        if (hl3 < 2.5) drawRoads(ui, x, y, w, h, m_cLon - hl3, m_cLat + hb3, m_cLon + hl3, m_cLat - hb3, s);
     }
     // Figur auf der Karte
     f32 px, py;

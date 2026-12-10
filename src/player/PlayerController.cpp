@@ -197,8 +197,10 @@ bool PlayerController::hitsBlocks(const glm::vec3& p) const {
             for (i32 x = x0; x <= x1; ++x) {
                 const u8 b = voxels->blockAt(x, y, z);
                 if (!isSolid(b)) continue;
-                if ((f32)y + solidHeight(b) > p.y + 0.01f) return true;   // Halbblock: nur die untere Hälfte ist fest
+                if ((f32)y + solidHeightAt(b, p.x - (f32)x, p.z - (f32)z) > p.y + 0.01f) return true;   // Halbblock/Rampe: nur bis zur Oberfläche fest
             }
+    f32 rh;   // Straße/Gleis als Fläche über den Blöcken
+    if (voxels->roadSurfaceAt(p.x, p.z, rh) && rh > p.y + 0.01f && rh < p.y + kBodyH) return true;
     return false;
 }
 
@@ -211,8 +213,10 @@ f32 PlayerController::topUnder(const glm::vec3& p, f32 upTo) const {
         for (i32 z = z0; z <= z1; ++z)
             for (i32 x = x0; x <= x1; ++x) {
                 const u8 b = voxels->blockAt(x, y, z);
-                if (isSolid(b)) top = std::max(top, (f32)y + solidHeight(b));
+                if (isSolid(b)) top = std::max(top, (f32)y + solidHeightAt(b, p.x - (f32)x, p.z - (f32)z));
             }
+    f32 rh;
+    if (voxels->roadSurfaceAt(p.x, p.z, rh) && rh >= p.y - 1.02f && rh <= p.y + upTo + 0.01f) top = std::max(top, rh);
     return top;
 }
 
@@ -245,8 +249,9 @@ void PlayerController::moveVoxel(Window& win, f32 dt, const glm::vec3& move, f32
         const bool head = voxels->blockAt(chest.x, (i32)std::floor(m_pos.y + 1.15f), chest.z) == BWater;
         const bool fwdIn = glm::dot(move, fwd) > 0.3f;
         const f32 look = m_camPitch - 0.35f;   // 0 = waagerecht (Grundstellung der Kamera), > 0 = nach unten
-        const bool steer = fwdIn && std::abs(look) > 0.12f;
-        const f32 steerV = -std::sin(look) * speed * 1.1f;
+        // abwärts schon bei leichtem Blick nach unten, aufwärts erst, wenn man deutlich über den Horizont schaut
+        const bool steer = fwdIn && (look > 0.12f || look < -0.30f);
+        const f32 steerV = -std::sin(look > 0.f ? look : look + 0.18f) * speed * 1.1f;
         f32 target = 0.f;
         if (head) {
             if (steer) target = steerV;

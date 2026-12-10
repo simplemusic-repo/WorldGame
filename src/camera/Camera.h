@@ -31,6 +31,7 @@ public:
     [[nodiscard]] glm::vec3 position()         const { return m_position; }
     [[nodiscard]] glm::vec3 forward()          const;
 
+    bool levelMove = false;       // Flug: nur waagerecht bewegen
     f32 moveSpeed  = 600.0f;      // Meter pro Sekunde
     f32 mouseSens  = 0.12f;       // Grad pro Pixel (20 % sanfter)
     f32 nearPlane  = 30.0f;

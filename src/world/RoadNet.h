@@ -1,4 +1,5 @@
 #pragma once
+#include <functional>
 #include "core/Types.h"
 #include "terrain/TerrainTile.h"
 
@@ -43,11 +44,11 @@ inline bool isRail(u8 t)    { return roadClass(t) >= 16; }
 // halbe Breite der Fahrbahn bzw. des Schotterbetts (m)
 inline f32 roadHalfWidth(u8 t) {
     switch (roadClass(t)) {
-    case RMotorway:  return (t & kRoadLink) ? 2.5f : 7.5f;   // zwei Richtungsfahrbahnen + Mittelstreifen
-    case RTrunk:     return (t & kRoadLink) ? 2.5f : 5.5f;
-    case RPrimary:   return 3.5f;
-    case RSecondary: return 3.0f;
-    case RTertiary:  return 2.5f;
+    case RMotorway:  return (t & kRoadLink) ? 3.5f : 14.5f;  // zwei Richtungsfahrbahnen je 3 Spuren + Seitenstreifen, Mittelstreifen
+    case RTrunk:     return (t & kRoadLink) ? 3.5f : 7.5f;
+    case RPrimary:   return 4.0f;
+    case RSecondary: return 3.6f;
+    case RTertiary:  return 3.0f;
     case RTram:      return 1.0f;
     default:         return 1.5f;                             // Gleise: Schotterbett 3 m
     }
@@ -75,6 +76,10 @@ public:
 
     [[nodiscard]] std::string status() const;
 
+    // für die Karte: geladene Linien (Länge, Breite in Grad), die das Gebiet berühren
+    void mapLines(f64 lon0, f64 lat0, f64 lon1, f64 lat1,
+                  const std::function<void(u8 type, const std::vector<glm::vec2>& ll)>& fn) const;
+
 private:
     // eine Linie; das Höhenprofil (Teilstücke) entsteht erst, wenn die Linie gebraucht wird
     struct Line {
@@ -88,6 +93,8 @@ private:
         f32 x0, z0, x1, z1;
         std::vector<std::unique_ptr<Line>> lines;
         std::unordered_map<u64, std::vector<u32>> cells;   // 1-km-Raster → Linien
+        struct MapLine { u8 type; glm::vec2 mn, mx; std::vector<glm::vec2> ll; };
+        std::vector<MapLine> map;                         // dieselben Linien in Grad (Karte)
     };
     void buildProfile(Line& l) const;
     struct IndexEntry { u64 off; u32 size; };
@@ -101,11 +108,13 @@ private:
 
     WorldData*  m_world = nullptr;
     WorldOrigin m_origin{};
-    std::string m_dir;                 // Zwischenspeicher im Benutzerordner
+    std::string m_root;                // Zwischenspeicher im Benutzerordner
+    std::string m_dir;                 // … darin der Ordner für den aktuellen Stand der Daten
     std::string m_url;
 
     // Index der Datei
     bool  m_indexOk = false, m_indexFailed = false;
+    u64   m_failT = 0;                 // Zeitpunkt des letzten Fehlschlags (neuer Versuch nach 20 s)
     f32   m_tileDeg = 1.f, m_unitsPerDeg = 5e4f;
     std::unordered_map<u64, IndexEntry> m_index;
 
@@ -116,6 +125,7 @@ private:
     std::condition_variable m_qCv;
     std::vector<u64> m_queue;                      // gewünschte Kacheln (nächste zuerst)
     std::unordered_map<u64, int> m_state;          // 1 angefordert, 2 fertig, 3 fehlt
+    std::unordered_map<u64, u64> m_retryAt;        // fehlgeschlagene Kacheln: neuer Versuch ab
     std::vector<glm::vec4> m_changed;
     std::thread m_thread;
     std::atomic<bool> m_quit{ false };

@@ -86,6 +86,8 @@ public:
     // oberster fester Block einer Säule (Rechnung, ohne Bäume)
     [[nodiscard]] i32 groundTop(i32 x, i32 z) const;
     // Standhöhe (Welt-y) an einer Stelle: oberster fester Block unter yFrom
+    // Oberfläche einer Straße/eines Gleises an (x, z), falls dort eine liegt (Fläche über den Blöcken)
+    bool roadSurfaceAt(f32 x, f32 z, f32& h) const;
     [[nodiscard]] f32 standY(f32 x, f32 z, f32 yFrom) const;
     bool setBlock(i32 x, i32 y, i32 z, u8 b);
     bool raycast(const glm::vec3& o, const glm::vec3& d, f32 maxD, RayHit& hit) const;
@@ -188,6 +190,7 @@ private:
     WorldData* m_world = nullptr;
     WorldOrigin m_origin;
     f32 m_lod0 = 128.f, m_maxDist = 20000.f;
+    f32 m_alt = 0.f;   // Höhe des Blickpunkts über dem Boden (Fliegen)
 
     std::unordered_map<u64, Chunk> m_chunks;
     std::unordered_map<u64, std::shared_ptr<Volume>> m_vol;   // 1-m-Stücke (Kollision, Abbauen)

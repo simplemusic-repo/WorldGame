@@ -32,6 +32,8 @@ class WorldMap {
 public:
     ~WorldMap();
     void init(WorldData* world);
+    // Straßen und Gleise auf Karte und Minikarte (geladene Kacheln um den Spieler)
+    void setRoads(const class RoadNet* roads) { m_roads = roads; }
     void shutdown();
 
     // jedes Frame: fertige Bilder hochladen, Minikarte bei Bedarf neu malen
@@ -76,8 +78,10 @@ private:
     bgfx::TextureHandle m_worldTex = BGFX_INVALID_HANDLE, m_miniTex = BGFX_INVALID_HANDLE;
     bool m_miniValid = false, m_miniPending = false;
     f64  m_miniLat = 0, m_miniLon = 0;          // Mitte des aktuellen Minikarten-Bildes
-    f64  m_miniKm = 8.0;                       // angezeigter Ausschnitt (km)
-    f64  m_miniKmTarget = 8.0;                 // Ziel beim weichen Zoomen
+    const class RoadNet* m_roads = nullptr;
+    void drawRoads(UiRenderer& ui, f32 x, f32 y, f32 w, f32 h, f64 lon0, f64 lat0, f64 lon1, f64 lat1, f32 s) const;
+    f64  m_miniKm = 2.5;                       // angezeigter Ausschnitt (km)
+    f64  m_miniKmTarget = 2.5;                 // Ziel beim weichen Zoomen
     f64  m_miniPaintKm = 0.0;                   // Ausschnitt des gemalten Bildes (km)
     f64  m_miniPendingKm = 0.0;
     void minimapRect(u32 sw, u32 sh, f32& x, f32& y, f32& size) const;

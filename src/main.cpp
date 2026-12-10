@@ -634,6 +634,7 @@ int main(int /*argc*/, char** /*argv*/) {
         if (!worldReady && downloader.state() == wg::WorldDownloader::State::Ready) {
             if (world.load(downloader.path())) {
                 worldMap.init(&world);
+                worldMap.setRoads(&roads);
                 if (world.hasOceanDepth()) {   // Meerestiefe als Textur für das Wasser
                     const auto& d = world.oceanDepthRaw();
                     depthTex = bgfx::createTexture2D((u16)world.oceanDepthW(), (u16)world.oceanDepthH(), false, 1,
@@ -773,6 +774,8 @@ int main(int /*argc*/, char** /*argv*/) {
         } else if (!worldMap.isOpen() && !uiBlocks) {
             const bool fast = window.keyDown(SDL_SCANCODE_LSHIFT) || window.keyDown(SDL_SCANCODE_RSHIFT);
             camera.moveSpeed = fast ? 2000.f : 150.f;
+            // rechte Maustaste gehalten: in Blickrichtung fliegen (Höhe ändern); sonst/linke Taste: waagerecht, nur umschauen
+            camera.levelMove = !window.mouseButtonDown(SDL_BUTTON_RIGHT);
             camera.processKeyboard(
                 window.keyDown(SDL_SCANCODE_W) || window.keyDown(SDL_SCANCODE_UP),
                 window.keyDown(SDL_SCANCODE_S) || window.keyDown(SDL_SCANCODE_DOWN),

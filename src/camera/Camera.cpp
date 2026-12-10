@@ -22,6 +22,10 @@ void Camera::processKeyboard(bool fwd, bool bwd,
                               f32 dt)
 {
     glm::vec3 f = forward();
+    if (levelMove) {   // waagerecht fliegen (Blick nach oben/unten ändert die Höhe nicht)
+        f.y = 0.f;
+        f = glm::length(f) > 1e-4f ? glm::normalize(f) : glm::vec3(0.f, 0.f, -1.f);
+    }
     glm::vec3 worldUp{ 0.f, 1.f, 0.f };
     glm::vec3 r = glm::normalize(glm::cross(f, worldUp));
     glm::vec3 u = worldUp;
