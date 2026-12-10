@@ -71,6 +71,7 @@ public:
     // lod0 = Radius mit 1-m-Blöcken, maxDist = Sichtweite der Blockwelt (m)
     void setView(f32 lod0, f32 maxDist) { m_lod0 = lod0; m_maxDist = maxDist; m_forceDesired = true; }
     void setCoast(const class CoastMask* c) { m_coast = c; }
+    void setRivers(const class RiverNet* r) { m_rivers = r; }
     // Gebiet (Weltmeter x0, z0, x1, z1) neu bauen
     void invalidateArea(const glm::vec4& area);
 
@@ -206,6 +207,7 @@ private:
     std::vector<Built> m_results;
     std::atomic<bool> m_stop{ false };
     const class CoastMask* m_coast = nullptr;
+    const class RiverNet* m_rivers = nullptr;
     std::atomic<i32> m_pendingJobs{ 0 };
 };
 

@@ -12,6 +12,7 @@
 #include "character/BlockFigure.h"
 #include "ui/CharWindow.h"
 #include "world/Animals.h"
+#include "world/RiverNet.h"
 #include "game/Gear.h"
 #include "player/PlayerController.h"
 #include "terrain/DetailPatch.h"
@@ -247,6 +248,8 @@ int main(int /*argc*/, char** /*argv*/) {
     placeSearch.start();
     wg::CoastMask coastMask;       // feine Küsten und Seeufer (Kacheln bei Bedarf)
     coastMask.start();
+    wg::RiverNet rivers;           // echte Flüsse (Kacheln bei Bedarf)
+    rivers.start();
     wg::SettleNet settle;   // echte Orte: daraus baut das Spiel Dörfer und Städte
     // Übergänge: Spielstart mit Ladebildschirm; Teleport abdunkeln → laden → aufhellen
     struct Transition { int mode = 0; f32 a = 0.f, t = 0.f; bool screen = false; std::function<void()> action; } trans;
@@ -536,6 +539,7 @@ int main(int /*argc*/, char** /*argv*/) {
         voxels.saveEdits();
         origin.set(lat, lon);
         voxels.setCoast(&coastMask);
+        voxels.setRivers(&rivers);
         voxels.start(&world, origin);
         settle.start(origin);
         applyView();
@@ -693,6 +697,8 @@ int main(int /*argc*/, char** /*argv*/) {
                     wg::setOceanDepthTexture(s_depthTex, depthTex);
                 }
                         voxels.setCoast(&coastMask);
+                        voxels.setRivers(&rivers);
+        voxels.setRivers(&rivers);
                         voxels.start(&world, origin);
                 settle.start(origin);
                 applyView();
@@ -884,10 +890,12 @@ int main(int /*argc*/, char** /*argv*/) {
                 double la, lo; origin.toLatLon(fp, la, lo);
                 settle.update(la, lo);
                 coastMask.update(la, lo);
-                {   // neue Küstenkacheln geladen: die Gegend mit der feinen Küste neu bauen
-                    static u32 seenCoast = 0;
-                    if (coastMask.version() != seenCoast) {
+                rivers.update(la, lo);
+                {   // neue Küsten- oder Flusskacheln geladen: die Gegend neu bauen
+                    static u32 seenCoast = 0, seenRivers = 0;
+                    if (coastMask.version() != seenCoast || rivers.version() != seenRivers) {
                         seenCoast = coastMask.version();
+                        seenRivers = rivers.version();
                         voxels.invalidateArea({ fp.x - 60000.f, fp.z - 60000.f, fp.x + 60000.f, fp.z + 60000.f });
                     }
                 }
@@ -1169,7 +1177,7 @@ int main(int /*argc*/, char** /*argv*/) {
             if (worldMap.isOpen()) {
                 worldMap.drawMap(ui, sw, sh, pLat, pLon, mapAngle);
                 if (uiFont.valid()) {   // Quellenhinweis (Pflicht der Lizenz ODbL)
-                    const std::string src = "Ortsnamen © OpenStreetMap-Mitwirkende (ODbL), Overture Maps";
+                    const std::string src = "Ortsnamen © OpenStreetMap-Mitwirkende (ODbL), Overture Maps · Flüsse: RiverATLAS (HydroATLAS), CC-BY 4.0";
                     const f32 px = std::round(std::clamp((f32)sh * 0.016f, 11.f, 18.f));
                     wg::TextStyle ts;
                     uiFont.draw(ui, (f32)sw - uiFont.measure(src, px) - px, (f32)sh - px * 1.6f, px, src, ts);

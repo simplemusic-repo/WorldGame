@@ -5,6 +5,7 @@
 #include "vegetation/Trees.h"
 #include "world/WorldData.h"
 #include "world/CoastMask.h"
+#include "world/RiverNet.h"
 
 #include <SDL.h>
 #include <algorithm>
@@ -64,12 +65,15 @@ struct Col {
     f32 fc = 0.f, needle = 0.f, hm = 0.f, treeLine = 0.f;
     bool desert = false, savanna = false, tropical = false;
     f32 lone = 0.f, bush = 0.f, level = kNoWater;
+    f32 fx = 0.f, fz = 0.f;     // Strömung im Fluss (m/s, Welt x/z), 0 bei Seen und Meer
+    bool riverBank = false;     // Flussufer (Kies und Sand)
 };
 
 struct Gen {
     WorldData* W;
     WorldOrigin o;
     const CoastMask* coast = nullptr;   // feine Land-/Wasser-Karte (Küsten, Seen); darf fehlen
+    const RiverNet* rivers = nullptr;   // echte Flüsse; dürfen fehlen
 
     Col column(i32 bx, i32 bz, i32 S, i32 L) const {
         const f32 x = ((f32)bx + 0.5f) * (f32)S, z = ((f32)bz + 0.5f) * (f32)S;
@@ -89,6 +93,32 @@ struct Gen {
                 else h = std::min(h, lvM - 0.6f - (0.5f - land) * 6.f);              // Wasser: wird zur Mitte tiefer
             }
         }
+        // Flüsse: Bett graben, Ufer und Talflanken zum Wasser hin absenken; der Spiegel kommt aus den
+        // Flussdaten (fällt flussabwärts nie) – die Strömung zeigt immer talwärts
+        f32 riverWl = kNoWater;
+        if (rivers) {
+            RiverNet::Hit rh;
+            if (rivers->sample(lat, lon, RiverNet::kMaxReach, rh) && (S == 1 || rh.halfW * 2.f >= (f32)S * 0.75f)) {
+                const f32 lvR = WorldData::exaggerate(std::max(rh.level, 0.f)) * o.heightScale;
+                const f32 hw = rh.halfW;
+                const f32 bankW = std::clamp((h - lvR) * 2.6f, 6.f, RiverNet::kMaxReach);   // Talflanke ~1:2,6
+                if (rh.dist < hw) {
+                    const f32 q = rh.dist / hw;
+                    const f32 dep = std::max(1.3f, rh.depth * (1.f - 0.65f * q * q));   // in der Mitte am tiefsten
+                    h = std::min(h, lvR - dep);
+                    riverWl = lvR;
+                    const f32 sp = rh.speed * (1.f - 0.5f * q * q);                       // am Rand langsamer
+                    c.fx = rh.dirE * sp;
+                    c.fz = -rh.dirN * sp;                                                  // Welt-z zeigt nach Süden
+                } else if (rh.dist < hw + bankW) {
+                    const f32 sIn = (rh.dist - hw) / bankW, sm = sIn * sIn * (3.f - 2.f * sIn);
+                    const f32 bank = lvR + 1.f;
+                    if (h > bank) h = bank + (h - bank) * sm;
+                    else if (rh.dist < hw + 3.f) h = bank;   // Uferkante, damit das Wasser im Bett bleibt
+                    c.riverBank = rh.dist < hw + 2.5f + 1.5f * gradientNoise(x / 9.0, z / 9.0);
+                }
+            }
+        }
         c.top = (i32)std::floor(h / (f32)S);
         c.level = lv == kNoWater ? kNoWater : lv * o.heightScale;
         // Wasser überall, wo der Boden unter dem Wasserspiegel der Umgebung liegt (wie die alte
@@ -97,6 +127,7 @@ struct Gen {
         (void)wf;
         Pond pd;
         if (S <= 2 && pondAt(*W, o, x, z, &pd)) wl = std::max(wl, pd.waterY);
+        if (riverWl != kNoWater) wl = wl == kNoWater ? riverWl : std::max(wl, riverWl);
         // Wasser füllt alle Blöcke bis zur Stufe des Spiegels; die Fläche liegt 10 % unter der Oberkante
         // des Uferblocks (man kommt bequem heraus, das Ufer ist eine flache Kante statt einer Wand)
         if (wl != kNoWater) {
@@ -138,6 +169,8 @@ struct Gen {
             c.surf = n1 > 0.32f ? BDryEarth : BSand; c.sub = BSand; c.subN = 4;
         } else if (c.level != kNoWater && h < c.level + 2.6f + n1 * 0.8f && !under) {
             c.surf = BSand; c.sub = BSand; c.subN = 3;   // Strand
+        } else if (c.riverBank) {
+            c.surf = n2 > 0.1f ? BGravel : BSand; c.sub = c.surf; c.subN = 2;   // Flussufer: Kies und Sand
         } else if (c.fc > 0.45f) {
             c.surf = BForest;
         } else if (b.savanna && n1 > 0.35f) {
@@ -782,7 +815,7 @@ VoxelWorld::Built VoxelWorld::build(const Job& job) const {
     Built out;
     out.L = job.L; out.cx = job.cx; out.cz = job.cz; out.version = job.version;
     const i32 L = job.L, S = 1 << L;
-    const Gen g{ m_world, m_origin, m_coast };
+    const Gen g{ m_world, m_origin, m_coast, m_rivers };
     const i32 bx0 = job.cx * C, bz0 = job.cz * C;
 
     // Säulen mit Rand
@@ -1071,15 +1104,21 @@ VoxelWorld::Built VoxelWorld::build(const Job& job) const {
                             const i32 cx = (k == 1 || k == 2) ? 1 : 0, cz = (k >= 2) ? 1 : 0;
                             // Tiefe an der Ecke: Mittel der Wassersäulen; grenzt Land an, schmaler Uferschaum
                             f32 dsum = 0.f; int nw = 0; bool land = false;
+                            f32 fxs = 0.f, fzs = 0.f;   // Strömung: Mittel der Wassersäulen an der Ecke (keine Nähte)
                             for (i32 q = 0; q < 4; ++q) {
                                 const i32 sx = std::clamp(lx + cx - 1 + (q & 1), -1, C), sz = std::clamp(lz + cz - 1 + (q >> 1), -1, C);
                                 const f32 dq = colDepth(sx, sz);
-                                if (dq > 0.f) { dsum += dq; ++nw; } else land = true;
+                                if (dq > 0.f) {
+                                    dsum += dq; ++nw;
+                                    const Col& cq = cols[(size_t)(sz + 1) * CP + (sx + 1)];
+                                    fxs += cq.fx; fzs += cq.fz;
+                                } else land = true;
                             }
                             dsum = land ? 0.25f * 4.f : (nw ? dsum / (f32)nw * 4.f : 0.f);
                             WaterVertex wv{};
                             wv.x = (f32)(bx0 + lx + cx) * fS; wv.y = wy; wv.z = (f32)(bz0 + lz + cz) * fS;
-                            wv.depth = dsum * 0.25f; wv.pad = 0.f; wv.fx = 0.f; wv.fz = 0.f;
+                            wv.depth = dsum * 0.25f; wv.pad = 0.f;
+                            wv.fx = nw ? fxs / (f32)nw : 0.f; wv.fz = nw ? fzs / (f32)nw : 0.f;
                             out.wv.push_back(wv);
                             mn = glm::min(mn, glm::vec3(wv.x, wv.y, wv.z)); mx = glm::max(mx, glm::vec3(wv.x, wv.y, wv.z));
                         }
@@ -1212,7 +1251,7 @@ void VoxelWorld::drawShadow(bgfx::ViewId view, bgfx::ProgramHandle prog, const g
 // ── Abfragen ───────────────────────────────────────────────
 i32 VoxelWorld::groundTop(i32 x, i32 z) const {
     if (!m_world) return 0;
-    const Gen g{ m_world, m_origin, m_coast };
+    const Gen g{ m_world, m_origin, m_coast, m_rivers };
     const Col c = g.column(x, z, 1, 0);
     return c.top;
 }
@@ -1220,7 +1259,7 @@ i32 VoxelWorld::groundTop(i32 x, i32 z) const {
 VoxelWorld::Surface VoxelWorld::surfaceAt(i32 x, i32 z) const {
     Surface r;
     if (!m_world) return r;
-    const Gen g{ m_world, m_origin, m_coast };
+    const Gen g{ m_world, m_origin, m_coast, m_rivers };
     const Col c = g.column(x, z, 1, 0);
     r.top = c.top;
     r.water = c.wtop > c.top + 1;
@@ -1231,7 +1270,7 @@ VoxelWorld::Surface VoxelWorld::surfaceAt(i32 x, i32 z) const {
 }
 
 void VoxelWorld::debugColumn(i32 x, i32 z) const {
-    const Gen g{ m_world, m_origin, m_coast };
+    const Gen g{ m_world, m_origin, m_coast, m_rivers };
     const f32 fx = (f32)x + 0.5f, fz = (f32)z + 0.5f;
     bool wf = false;
     const f32 h = detailedHeight(*m_world, m_origin, fx, fz, 1.f, &wf);
@@ -1251,7 +1290,7 @@ u8 VoxelWorld::blockAt(i32 x, i32 y, i32 z) const {
     auto it = m_vol.find(ck);
     if (it != m_vol.end()) return it->second->get(x - cx * C, y, z - cz * C);
     if (!m_world) return BAir;
-    const Gen g{ m_world, m_origin, m_coast };
+    const Gen g{ m_world, m_origin, m_coast, m_rivers };
     const Col c = g.column(x, z, 1, 0);
     if (y <= c.top) return BStone;
     if (y < c.wtop) return BWater;
