@@ -1,4 +1,5 @@
 #include "world/PlaceSearch.h"
+#include "world/CoastMask.h"
 #include "core/Window.h"
 #include "core/Log.h"
 #include "core/Platform.h"
@@ -242,6 +243,8 @@ int main(int /*argc*/, char** /*argv*/) {
     wg::VoxelWorld voxels;
     wg::PlaceSearch placeSearch;   // Ortssuche auf der großen Karte (Liste lädt im Hintergrund)
     placeSearch.start();
+    wg::CoastMask coastMask;       // feine Küsten und Seeufer (Kacheln bei Bedarf)
+    coastMask.start();
     wg::SettleNet settle;   // echte Orte: daraus baut das Spiel Dörfer und Städte
     // Übergänge: Spielstart mit Ladebildschirm; Teleport abdunkeln → laden → aufhellen
     struct Transition { int mode = 0; f32 a = 0.f, t = 0.f; bool screen = false; std::function<void()> action; } trans;
@@ -519,6 +522,7 @@ int main(int /*argc*/, char** /*argv*/) {
         WG_LOG_INFO("Reise nach %.4f N, %.4f E", lat, lon);
         voxels.saveEdits();
         origin.set(lat, lon);
+        voxels.setCoast(&coastMask);
         voxels.start(&world, origin);
         settle.start(origin);
         applyView();
@@ -669,6 +673,7 @@ int main(int /*argc*/, char** /*argv*/) {
                                                      bgfx::TextureFormat::R8, BGFX_SAMPLER_V_CLAMP, bgfx::copy(d.data(), (u32)d.size()));
                     wg::setOceanDepthTexture(s_depthTex, depthTex);
                 }
+                        voxels.setCoast(&coastMask);
                         voxels.start(&world, origin);
                 settle.start(origin);
                 applyView();
@@ -761,26 +766,15 @@ int main(int /*argc*/, char** /*argv*/) {
 
         if (worldReady && !flying) {
             const bool control = !worldMap.isOpen() && !uiBlocks && !bagOpen && trans.mode == 0;
-            if (control) worldMap.handleMinimapInput(window, sw, sh);
+            if (control) {   // Minikarte: Rad zoomt, Doppelklick reist dorthin
+                f64 tLat, tLon;
+                if (worldMap.handleMinimapInput(window, sw, sh, pLat, pLon, tLat, tLon))
+                    startTeleport([&, tLat, tLon] { travelTo(tLat, tLon); });
+            }
             if (control) player.update(window, dt, world, origin);
             // kein Bauspiel: Blöcke werden weder abgebaut noch gesetzt
             (void)mapTraveled; (void)dropOf; (void)pick; (void)clk;
-            // Doppelklick in die Welt: dorthin springen. Oberseite getroffen → darauf stehen;
-            // Seite (Hang, Wand) getroffen → einen Block davor auf dem Boden landen
-            if (control && window.doubleClicked()) {
-                f32 mx = 0.f, my = 0.f;
-                window.mousePosPixels(mx, my);
-                glm::vec3 ro, rd;
-                mouseRay(mx, my, ro, rd);
-                wg::RayHit h;
-                if (voxels.raycast(ro, rd, 900.f, h) && h.normal.y >= 0) {
-                    const glm::ivec3 col = h.normal.y > 0 ? h.block : h.block + h.normal;
-                    startTeleport([&, col] {
-                        placeAt((f32)col.x + 0.5f, (f32)col.z + 0.5f, player.heading());
-                        player.applyCamera(camera, world, origin);
-                    });
-                }
-            }
+            // Reisen nur über Karte und Minikarte (kein Doppelklick in die Welt)
             if (control && !player.airborne() && !player.swimming() && player.speed() > 0.5f) {
                 double fla, flo; origin.toLatLon(player.position(), fla, flo);
                 footpaths.step(fla, flo, dt);
@@ -840,6 +834,14 @@ int main(int /*argc*/, char** /*argv*/) {
                 const glm::vec3 fp = flying ? camera.position() : player.position();
                 double la, lo; origin.toLatLon(fp, la, lo);
                 settle.update(la, lo);
+                coastMask.update(la, lo);
+                {   // neue Küstenkacheln geladen: die Gegend mit der feinen Küste neu bauen
+                    static u32 seenCoast = 0;
+                    if (coastMask.version() != seenCoast) {
+                        seenCoast = coastMask.version();
+                        voxels.invalidateArea({ fp.x - 60000.f, fp.z - 60000.f, fp.x + 60000.f, fp.z + 60000.f });
+                    }
+                }
                 std::vector<wg::Place> pl;
                 settle.near({ fp.x, fp.z }, 4500.f, pl);
                 std::sort(pl.begin(), pl.end(), [&](const wg::Place& a, const wg::Place& b) {

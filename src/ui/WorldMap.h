@@ -47,7 +47,7 @@ public:
     void resetMinimap() { m_miniValid = false; }
 
     // Mausrad über der Minikarte zoomt sie (und verbraucht das Rad)
-    void handleMinimapInput(Window& win, u32 sw, u32 sh);
+    bool handleMinimapInput(Window& win, u32 sw, u32 sh, f64 lat, f64 lon, f64& outLat, f64& outLon);   // Rad = Zoom, Doppelklick = dorthin reisen (true)
 
     // mapAngle: Blickrichtung der Figur, 0 = Norden, im Uhrzeigersinn (rad)
     void drawMinimap(UiRenderer& ui, u32 sw, u32 sh, f64 lat, f64 lon, f32 mapAngle);

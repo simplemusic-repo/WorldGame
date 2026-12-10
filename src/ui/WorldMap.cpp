@@ -476,14 +476,25 @@ void WorldMap::minimapRect(u32 sw, u32 sh, f32& x, f32& y, f32& size) const {
     y = m;
 }
 
-void WorldMap::handleMinimapInput(Window& win, u32 sw, u32 sh) {
-    if (win.mouseWheel() == 0.f) return;
+bool WorldMap::handleMinimapInput(Window& win, u32 sw, u32 sh, f64 lat, f64 lon, f64& outLat, f64& outLon) {
     f32 mx, my, x, y, size;
     win.mousePosPixels(mx, my);
     minimapRect(sw, sh, x, y, size);
-    if (mx < x || mx > x + size || my < y || my > y + size) return;
-    m_miniKmTarget = std::clamp(m_miniKmTarget * std::pow(0.8, (f64)win.mouseWheel()), 0.6, 400.0);
-    win.consumeWheel();
+    if (mx < x || mx > x + size || my < y || my > y + size) return false;
+    if (win.mouseWheel() != 0.f) {
+        m_miniKmTarget = std::clamp(m_miniKmTarget * std::pow(0.8, (f64)win.mouseWheel()), 0.6, 400.0);
+        win.consumeWheel();
+    }
+    // Doppelklick: dorthin reisen (Norden oben, die Figur in der Mitte)
+    if (win.doubleClicked()) {
+        const f64 kmLon = 111.32 * std::max(std::cos(lat * 3.14159265 / 180.0), 0.05);
+        const f64 ex = ((f64)mx - (f64)(x + size * 0.5f)) / (f64)size * m_miniKm;   // km nach Osten
+        const f64 ey = ((f64)my - (f64)(y + size * 0.5f)) / (f64)size * m_miniKm;   // km nach Süden
+        outLat = std::clamp(lat - ey / 111.32, -89.0, 89.0);
+        outLon = lon + ex / kmLon;
+        return true;
+    }
+    return false;
 }
 
 void WorldMap::drawMinimap(UiRenderer& ui, u32 sw, u32 sh, f64 lat, f64 lon, f32 ang) {

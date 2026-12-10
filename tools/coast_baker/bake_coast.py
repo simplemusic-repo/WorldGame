@@ -19,7 +19,6 @@ coastmask.bin:
   --merge        alle cm_*.bin → out/coastmask.bin
 """
 import argparse, glob, json, os, struct, subprocess, urllib.request
-import numpy as np
 
 PPD = 360
 
@@ -37,6 +36,7 @@ def latest_release():
 
 def bake_band(a):
     import zstandard
+    import numpy as np
     x0, x1 = map(int, a.band.split(","))
     W, H = (x1 - x0) * PPD, 180 * PPD
     land = a.land   # Shapefile der OSM-Landflächen (land_polygons.shp)

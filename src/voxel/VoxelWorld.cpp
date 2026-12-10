@@ -4,6 +4,7 @@
 #include "terrain/DetailPatch.h"
 #include "vegetation/Trees.h"
 #include "world/WorldData.h"
+#include "world/CoastMask.h"
 
 #include <SDL.h>
 #include <algorithm>
@@ -68,16 +69,27 @@ struct Col {
 struct Gen {
     WorldData* W;
     WorldOrigin o;
+    const CoastMask* coast = nullptr;   // feine Land-/Wasser-Karte (Küsten, Seen); darf fehlen
 
     Col column(i32 bx, i32 bz, i32 S, i32 L) const {
         const f32 x = ((f32)bx + 0.5f) * (f32)S, z = ((f32)bz + 0.5f) * (f32)S;
         bool wf = false;
-        const f32 h = detailedHeight(*W, o, x, z, 1.f, &wf);
+        f32 h = detailedHeight(*W, o, x, z, 1.f, &wf);
         f64 lat, lon;
         o.toLatLon({ x, 0.f, z }, lat, lon);
         Col c;
+        f32 lv = waterLevelAt(*W, lat, lon);
+        // feine Küste: Land liegt immer über dem Wasser (sanft ansteigender Strand), Wasser darunter
+        f32 land = 0.f; u8 wkind = 0;
+        if (coast && coast->sample(lat, lon, land, wkind)) {
+            if (lv == kNoWater && wkind == CoastMask::Sea) lv = 0.f;                 // Meer ohne Spiegel in den groben Daten
+            if (lv != kNoWater) {
+                const f32 lvM = lv * o.heightScale;
+                if (land >= 0.5f) h = std::max(h, lvM + 1.1f + (land - 0.5f) * 3.f);   // Land: Strand, dann Ufer
+                else h = std::min(h, lvM - 0.6f - (0.5f - land) * 6.f);              // Wasser: wird zur Mitte tiefer
+            }
+        }
         c.top = (i32)std::floor(h / (f32)S);
-        const f32 lv = waterLevelAt(*W, lat, lon);
         c.level = lv == kNoWater ? kNoWater : lv * o.heightScale;
         // Wasser überall, wo der Boden unter dem Wasserspiegel der Umgebung liegt (wie die alte
         // Landschaft: das Ufer entsteht, wo das Gelände die Wasserfläche schneidet)
@@ -751,7 +763,7 @@ VoxelWorld::Built VoxelWorld::build(const Job& job) const {
     Built out;
     out.L = job.L; out.cx = job.cx; out.cz = job.cz; out.version = job.version;
     const i32 L = job.L, S = 1 << L;
-    const Gen g{ m_world, m_origin };
+    const Gen g{ m_world, m_origin, m_coast };
     const i32 bx0 = job.cx * C, bz0 = job.cz * C;
 
     // Säulen mit Rand
@@ -1149,13 +1161,13 @@ void VoxelWorld::drawShadow(bgfx::ViewId view, bgfx::ProgramHandle prog, const g
 // ── Abfragen ───────────────────────────────────────────────
 i32 VoxelWorld::groundTop(i32 x, i32 z) const {
     if (!m_world) return 0;
-    const Gen g{ m_world, m_origin };
+    const Gen g{ m_world, m_origin, m_coast };
     const Col c = g.column(x, z, 1, 0);
     return c.top;
 }
 
 void VoxelWorld::debugColumn(i32 x, i32 z) const {
-    const Gen g{ m_world, m_origin };
+    const Gen g{ m_world, m_origin, m_coast };
     const f32 fx = (f32)x + 0.5f, fz = (f32)z + 0.5f;
     bool wf = false;
     const f32 h = detailedHeight(*m_world, m_origin, fx, fz, 1.f, &wf);
@@ -1175,7 +1187,7 @@ u8 VoxelWorld::blockAt(i32 x, i32 y, i32 z) const {
     auto it = m_vol.find(ck);
     if (it != m_vol.end()) return it->second->get(x - cx * C, y, z - cz * C);
     if (!m_world) return BAir;
-    const Gen g{ m_world, m_origin };
+    const Gen g{ m_world, m_origin, m_coast };
     const Col c = g.column(x, z, 1, 0);
     if (y <= c.top) return BStone;
     if (y < c.wtop) return BWater;
