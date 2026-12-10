@@ -1,4 +1,5 @@
 #pragma once
+#include <functional>
 #include "core/Types.h"
 
 #include <atomic>
@@ -34,6 +35,8 @@ public:
     void init(WorldData* world);
     // Straßen und Gleise auf Karte und Minikarte (geladene Kacheln um den Spieler)
     void setRoads(const class RoadNet* roads) { m_roads = roads; }
+    // Draufsicht der geladenen Welt (Blöcke, Wasser, Bäume): Farbe an (Breite, Länge), falls dort schon gebaut
+    std::function<bool(f64 lat, f64 lon, u32& rgba)> liveSample;
     void shutdown();
 
     // jedes Frame: fertige Bilder hochladen, Minikarte bei Bedarf neu malen
@@ -80,6 +83,12 @@ private:
     f64  m_miniLat = 0, m_miniLon = 0;          // Mitte des aktuellen Minikarten-Bildes
     const class RoadNet* m_roads = nullptr;
     void drawRoads(UiRenderer& ui, f32 x, f32 y, f32 w, f32 h, f64 lon0, f64 lat0, f64 lon1, f64 lat1, f32 s) const;
+    // Draufsicht aus der Blockwelt (über den gemalten Karten)
+    struct Live { bgfx::TextureHandle tex = BGFX_INVALID_HANDLE; int n = 0; f64 lat0 = 0, lon0 = 0, lat1 = 0, lon1 = 0; f64 t = 0; bool any = false; };
+    Live m_liveMini, m_liveMap;
+    void paintLive(Live& lv, int n, f64 lat0, f64 lon0, f64 lat1, f64 lon1);
+    void drawLive(UiRenderer& ui, const Live& lv, f32 x, f32 y, f32 w, f32 h, f64 vLon0, f64 vLat0, f64 vLon1, f64 vLat1) const;
+    f64  m_clockLive = 0.0;
     f64  m_miniKm = 1.0;                       // angezeigter Ausschnitt (km)
     f64  m_miniKmTarget = 1.0;                 // Ziel beim weichen Zoomen
     f64  m_miniPaintKm = 0.0;                   // Ausschnitt des gemalten Bildes (km)

@@ -297,6 +297,11 @@ int main(int /*argc*/, char** /*argv*/) {
             layerFiles.push_back(p);
         }
         blockTex = wg::loadTextureArray(layerFiles, 0, 256);   // 256 px je Ebene (eine Geländetextur deckt 2 m)
+        {   // mittlere Farbe je Ebene für die Draufsicht auf der Karte
+            std::vector<glm::vec3> lc;
+            for (const std::string& f : layerFiles) lc.push_back(wg::averageColor(f));
+            voxels.setLayerColors(std::move(lc));
+        }
         for (int i = 0; i < wg::LCount; ++i) {
             if (bgfx::isValid(layerIcon[i])) bgfx::destroy(layerIcon[i]);
             layerIcon[i] = wg::loadTextureMipmapped(layerFiles[(size_t)i]);
@@ -635,6 +640,10 @@ int main(int /*argc*/, char** /*argv*/) {
             if (world.load(downloader.path())) {
                 worldMap.init(&world);
                 worldMap.setRoads(&roads);
+                worldMap.liveSample = [&](f64 la, f64 lo, u32& c) {
+                    const glm::vec3 pl = origin.toLocal(la, lo, 0.0);
+                    return voxels.sampleTop(pl.x, pl.z, c);
+                };
                 if (world.hasOceanDepth()) {   // Meerestiefe als Textur für das Wasser
                     const auto& d = world.oceanDepthRaw();
                     depthTex = bgfx::createTexture2D((u16)world.oceanDepthW(), (u16)world.oceanDepthH(), false, 1,

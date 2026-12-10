@@ -16,6 +16,20 @@ namespace {
 bgfx::TextureHandle uploadMipmapped(std::vector<u8> all, int w, int h, u64 samplerFlags);
 }
 
+glm::vec3 averageColor(const std::string& path) {
+    int w = 0, h = 0, n = 0;
+    stbi_uc* px = stbi_load(path.c_str(), &w, &h, &n, 4);
+    if (!px) return glm::vec3(0.5f);
+    f64 r = 0, g = 0, b = 0, wsum = 0;
+    for (int i = 0; i < w * h; ++i) {
+        const f64 a = px[i * 4 + 3] / 255.0;
+        r += px[i * 4] * a; g += px[i * 4 + 1] * a; b += px[i * 4 + 2] * a; wsum += a;
+    }
+    stbi_image_free(px);
+    if (wsum <= 0) return glm::vec3(0.5f);
+    return glm::vec3((f32)(r / wsum / 255.0), (f32)(g / wsum / 255.0), (f32)(b / wsum / 255.0));
+}
+
 bgfx::TextureHandle loadTextureMipmapped(const std::string& path, u64 samplerFlags) {
     std::vector<u8> file;
     if (FILE* f = std::fopen(path.c_str(), "rb")) {

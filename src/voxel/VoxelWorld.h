@@ -88,6 +88,9 @@ public:
     // Standhöhe (Welt-y) an einer Stelle: oberster fester Block unter yFrom
     // Oberfläche einer Straße/eines Gleises an (x, z), falls dort eine liegt (Fläche über den Blöcken)
     bool roadSurfaceAt(f32 x, f32 z, f32& h) const;
+    // Karte: mittlere Farbe je Texturebene setzen; Farbe der Welt von oben an (x, z) aus dem feinsten fertigen Stück
+    void setLayerColors(std::vector<glm::vec3> c) { m_layerCol = std::move(c); }
+    bool sampleTop(f32 x, f32 z, u32& rgba) const;
     [[nodiscard]] f32 standY(f32 x, f32 z, f32 yFrom) const;
     bool setBlock(i32 x, i32 y, i32 z, u8 b);
     bool raycast(const glm::vec3& o, const glm::vec3& d, f32 maxD, RayHit& hit) const;
@@ -147,6 +150,7 @@ private:
         u32 version = 0;         // erhöht bei Änderungen (Abbauen/Setzen)
         u32 meshVersion = 0;
         f64 lastUsed = 0.0;
+        std::vector<u32> top;    // Farbe jeder Säule von oben (Karte), C×C, RGBA
     };
     struct Job {
         i32 L = 0, cx = 0, cz = 0;
@@ -162,6 +166,7 @@ private:
         std::vector<u32> idx, widx;
         glm::vec3 mn{ 0.f }, mx{ 0.f };
         std::shared_ptr<Volume> vol;
+        std::vector<u32> top;
     };
     struct EditRec { f64 lat, lon; i32 y; u8 b; };
 
@@ -190,7 +195,8 @@ private:
     WorldData* m_world = nullptr;
     WorldOrigin m_origin;
     f32 m_lod0 = 128.f, m_maxDist = 20000.f;
-    f32 m_alt = 0.f;   // Höhe des Blickpunkts über dem Boden (Fliegen)
+    f32 m_alt = 0.f;
+    std::vector<glm::vec3> m_layerCol;   // Höhe des Blickpunkts über dem Boden (Fliegen)
 
     std::unordered_map<u64, Chunk> m_chunks;
     std::unordered_map<u64, std::shared_ptr<Volume>> m_vol;   // 1-m-Stücke (Kollision, Abbauen)

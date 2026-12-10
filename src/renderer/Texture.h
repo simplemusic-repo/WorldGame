@@ -1,4 +1,5 @@
 #pragma once
+#include <glm/glm.hpp>
 #include "core/Types.h"
 
 #include <bgfx/bgfx.h>
@@ -9,6 +10,8 @@ namespace wg {
 // Bild (JPEG/PNG) laden und mit allen Mipmap-Stufen auf die GPU legen.
 // Ungültiges Handle, wenn die Datei fehlt.
 bgfx::TextureHandle loadTextureMipmapped(const std::string& path, u64 samplerFlags = 0);
+// mittlere Farbe eines Bildes (Karte: Farbe eines Blocks von oben)
+glm::vec3 averageColor(const std::string& path);
 
 #include <vector>
 // mehrere gleich große Bilder als Texturliste (2D-Array) mit Mipmaps;

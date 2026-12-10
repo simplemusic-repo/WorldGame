@@ -241,6 +241,22 @@ f64 wrapLon(f64 l) { return l - 360.0 * std::floor((l + 180.0) / 360.0); }
 } // namespace
 
 void WorldMap::update(f64 lat, f64 lon, f32 dt) {
+    m_clockLive += dt;
+    if (liveSample) {
+        // Minikarte: etwas größer als der Ausschnitt malen, damit sie beim Laufen nicht leer an den Rändern wird
+        if (m_clockLive - m_liveMini.t > 0.3) {
+            m_liveMini.t = m_clockLive;
+            const f64 kmLon = 111.32 * std::max(std::cos(lat * 3.14159265 / 180.0), 0.05);
+            const f64 hLat = 0.7 * m_miniKm / 111.32, hLon = 0.7 * m_miniKm / kmLon;
+            paintLive(m_liveMini, 192, lat + hLat, lon - hLon, lat - hLat, lon + hLon);
+        }
+        // große Karte (nah herangezoomt): sichtbaren Ausschnitt malen
+        const f64 hl = 180.0 / m_zoom, hb = 90.0 / m_zoom;
+        if (m_open && hl < 0.25 && m_clockLive - m_liveMap.t > 0.6) {
+            m_liveMap.t = m_clockLive;
+            paintLive(m_liveMap, 256, m_cLat + hb, m_cLon - hl, m_cLat - hb, m_cLon + hl);
+        }
+    }
     if (ready(m_worldJob)) {
         Image img = m_worldJob.get();
         // Ost-West wiederholt sich (die Erde ist rund), Nord-Süd nicht
@@ -483,8 +499,9 @@ void WorldMap::drawMinimap(UiRenderer& ui, u32 sw, u32 sh, f64 lat, f64 lon, f32
         const f32 half = (f32)(0.5 * m_miniKm / m_miniPaintKm);   // angezeigter Teil des gemalten Bildes
         ui.rect(x, y, size, size, { 1, 1, 1, 1 }, m_miniTex,
                 { 0.5f + du - half, 0.5f + dv - half }, { 0.5f + du + half, 0.5f + dv + half });
-        {   // Straßen und Gleise darüber
+        {   // Draufsicht der Blockwelt, darüber Straßen und Gleise
             const f64 hLat = 0.5 * m_miniKm / 111.32, hLon = 0.5 * m_miniKm / kmLon;
+            drawLive(ui, m_liveMini, x, y, size, size, lon - hLon, lat + hLat, lon + hLon, lat - hLat);
             drawRoads(ui, x, y, size, size, lon - hLon, lat + hLat, lon + hLon, lat - hLat, s);
         }
     } else {
@@ -494,6 +511,42 @@ void WorldMap::drawMinimap(UiRenderer& ui, u32 sw, u32 sh, f64 lat, f64 lon, f32
     // Norden-Markierung
     ui.triangle({ x + size * 0.5f, y + 4 * s }, { x + size * 0.5f - 6 * s, y + 14 * s },
                 { x + size * 0.5f + 6 * s, y + 14 * s }, { 0.85f, 0.2f, 0.15f, 1 });
+}
+
+void WorldMap::paintLive(Live& lv, int n, f64 lat0, f64 lon0, f64 lat1, f64 lon1) {
+    if (!liveSample) return;
+    std::vector<u32> px((size_t)n * n, 0u);
+    bool any = false;
+    for (int j = 0; j < n; ++j) {
+        const f64 la = lat0 + (lat1 - lat0) * ((j + 0.5) / n);
+        for (int i = 0; i < n; ++i) {
+            const f64 lo = lon0 + (lon1 - lon0) * ((i + 0.5) / n);
+            u32 c;
+            if (liveSample(la, lo, c)) { px[(size_t)j * n + i] = c; any = true; }
+        }
+    }
+    if (!bgfx::isValid(lv.tex) || lv.n != n) {
+        if (bgfx::isValid(lv.tex)) bgfx::destroy(lv.tex);
+        lv.tex = bgfx::createTexture2D((u16)n, (u16)n, false, 1, bgfx::TextureFormat::RGBA8,
+                                       BGFX_SAMPLER_U_CLAMP | BGFX_SAMPLER_V_CLAMP | BGFX_SAMPLER_POINT);
+        lv.n = n;
+    }
+    bgfx::updateTexture2D(lv.tex, 0, 0, 0, 0, (u16)n, (u16)n, bgfx::copy(px.data(), (u32)(px.size() * 4)));
+    lv.lat0 = lat0; lv.lon0 = lon0; lv.lat1 = lat1; lv.lon1 = lon1;
+    lv.any = any;
+}
+
+void WorldMap::drawLive(UiRenderer& ui, const Live& lv, f32 x, f32 y, f32 w, f32 h, f64 vLon0, f64 vLat0, f64 vLon1, f64 vLat1) const {
+    if (!bgfx::isValid(lv.tex) || !lv.any) return;
+    // gemaltes Gebiet → Bildschirm, am Rahmen abschneiden (über UV)
+    const f64 c0 = std::max(lv.lon0, vLon0), c1 = std::min(lv.lon1, vLon1);
+    const f64 d0 = std::min(lv.lat0, vLat0), d1 = std::max(lv.lat1, vLat1);
+    if (c1 <= c0 || d0 <= d1) return;
+    const f32 sx0 = x + (f32)((c0 - vLon0) / (vLon1 - vLon0)) * w, sx1 = x + (f32)((c1 - vLon0) / (vLon1 - vLon0)) * w;
+    const f32 sy0 = y + (f32)((vLat0 - d0) / (vLat0 - vLat1)) * h, sy1 = y + (f32)((vLat0 - d1) / (vLat0 - vLat1)) * h;
+    const glm::vec2 t0((f32)((c0 - lv.lon0) / (lv.lon1 - lv.lon0)), (f32)((d0 - lv.lat0) / (lv.lat1 - lv.lat0)));
+    const glm::vec2 t1((f32)((c1 - lv.lon0) / (lv.lon1 - lv.lon0)), (f32)((d1 - lv.lat0) / (lv.lat1 - lv.lat0)));
+    ui.rect(sx0, sy0, sx1 - sx0, sy1 - sy0, { 1, 1, 1, 1 }, lv.tex, t0, t1);
 }
 
 void WorldMap::drawRoads(UiRenderer& ui, f32 x, f32 y, f32 w, f32 h, f64 lon0, f64 lat0, f64 lon1, f64 lat1, f32 s) const {
@@ -684,6 +737,7 @@ void WorldMap::drawMap(UiRenderer& ui, u32 sw, u32 sh, f64 lat, f64 lon, f32 ang
     }
     if (worldReady()) {   // Straßen und Gleise (nur wo sie schon geladen sind, ab mittlerem Zoom)
         const f64 hl3 = 180.0 / m_zoom, hb3 = 90.0 / m_zoom;
+        if (hl3 < 0.25) drawLive(ui, m_liveMap, x, y, w, h, m_cLon - hl3, m_cLat + hb3, m_cLon + hl3, m_cLat - hb3);
         if (hl3 < 2.5) drawRoads(ui, x, y, w, h, m_cLon - hl3, m_cLat + hb3, m_cLon + hl3, m_cLat - hb3, s);
     }
     // Figur auf der Karte

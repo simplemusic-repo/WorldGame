@@ -865,6 +865,7 @@ void VoxelWorld::upload(Built& b) {
         c.mesh.wib = bgfx::createIndexBuffer(bgfx::copy(b.widx.data(), (u32)(b.widx.size() * sizeof(u32))), BGFX_BUFFER_INDEX32);
     }
     c.mesh.mn = b.mn; c.mesh.mx = b.mx;
+    c.top = std::move(b.top);
     c.mesh.tris = (u32)(b.idx.size() / 3);
     c.ready = true;
     c.meshVersion = b.version;
@@ -1663,6 +1664,45 @@ VoxelWorld::Built VoxelWorld::build(const Job& job) const {
             });
         }
     }
+    // Farbe von oben je Säule (für Karte und Minikarte): oberster Block, Gras/Laub in der Farbe der Gegend,
+    // Wasser nach Tiefe, Straßen/Gleise, leichte Schattierung nach dem Hang (Licht von Nordwesten)
+    if (!m_layerCol.empty()) {
+        out.top.resize((size_t)C * C);
+        auto colOf = [&](u8 b, const Col& c) {
+            if (b >= BCount) return glm::vec3(0.4f);
+            glm::vec3 col = m_layerCol[std::min<size_t>(kBlocks[b].top, m_layerCol.size() - 1)];
+            if (b == BGrass || b == BForest || isLeaf(b)) col *= c.tint;
+            return col;
+        };
+        for (i32 lz = 0; lz < C; ++lz)
+            for (i32 lx = 0; lx < C; ++lx) {
+                const Col& c = cols[(size_t)(lz + 1) * CP + (lx + 1)];
+                glm::vec3 col;
+                i32 topY = c.top;
+                if (L == 0) {
+                    u8 b = BAir; i32 y = vol->ymax;
+                    for (; y >= vol->ymin; --y) { b = vol->at(lx, y, lz); if (b != BAir) break; }
+                    topY = y;
+                    if (b == BWater) {
+                        const f32 depth = (f32)(y - c.top);
+                        col = glm::mix(glm::vec3(0.30f, 0.55f, 0.75f), glm::vec3(0.08f, 0.22f, 0.45f), std::clamp(depth / 12.f, 0.f, 1.f));
+                    } else col = colOf(b, c);
+                } else if (c.wtop > c.top + 1) {
+                    const f32 depth = (f32)((c.wtop - c.top) * S);
+                    col = glm::mix(glm::vec3(0.30f, 0.55f, 0.75f), glm::vec3(0.08f, 0.22f, 0.45f), std::clamp(depth / 12.f, 0.f, 1.f));
+                } else if (c.canopyH > 0 && c.canopyLeaf) {
+                    col = colOf(c.canopyLeaf, c) * 0.85f;
+                } else col = colOf(c.surf, c);
+                if (c.paved == 2) col = glm::vec3(0.42f, 0.38f, 0.35f);              // Schotterbett
+                else if (c.paved) col = glm::vec3(0.30f, 0.30f, 0.32f);              // Fahrbahn
+                const Col& nw = cols[(size_t)(lz) * CP + (lx)];                       // Nachbar nordwestlich
+                (void)topY;
+                const f32 dh = (f32)(c.top - nw.top);   // Stufe zum Nachbarn (gleiche Steigung bei jeder Blockgröße)
+                col *= std::clamp(1.f + dh * 0.08f, 0.72f, 1.25f);
+                const glm::uvec3 u = glm::uvec3(glm::clamp(col, 0.f, 1.f) * 255.f + 0.5f);
+                out.top[(size_t)lz * C + lx] = u.x | (u.y << 8) | (u.z << 16) | 0xFF000000u;
+            }
+    }
     out.mn = mn; out.mx = mx;
     if (L == 0) out.vol = vol;
     return out;
@@ -1759,6 +1799,20 @@ u8 VoxelWorld::blockAt(i32 x, i32 y, i32 z) const {
     if (y <= c.top) return BStone;
     if (y < c.wtop) return BWater;
     return BAir;
+}
+
+bool VoxelWorld::sampleTop(f32 x, f32 z, u32& rgba) const {
+    for (i32 L = 0; L <= kMaxLevel; ++L) {
+        const f32 S = (f32)(1 << L), size = (f32)(C << L);
+        const i32 cx = (i32)std::floor(x / size), cz = (i32)std::floor(z / size);
+        auto it = m_chunks.find(key(L, cx, cz));
+        if (it == m_chunks.end() || !it->second.ready || it->second.top.empty()) continue;
+        const i32 lx = std::clamp((i32)std::floor((x - (f32)cx * size) / S), 0, C - 1);
+        const i32 lz = std::clamp((i32)std::floor((z - (f32)cz * size) / S), 0, C - 1);
+        rgba = it->second.top[(size_t)lz * C + lx];
+        return true;
+    }
+    return false;
 }
 
 bool VoxelWorld::roadSurfaceAt(f32 x, f32 z, f32& h) const {
