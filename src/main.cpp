@@ -116,9 +116,8 @@ int main(int /*argc*/, char** /*argv*/) {
     SDL_Cursor* handCursor = nullptr;
     {
         static const char* kHand[] = {
-            "OO..............",
-            "OHO.............",
-            "OLHO............",
+            "OO..............",   // Zeigefinger: kurz und an der Spitze leicht gekrümmt
+            "OHOO............",
             ".OLHO...........",
             "..OLMO..........",
             "...OLMO.OO......",
@@ -134,7 +133,7 @@ int main(int /*argc*/, char** /*argv*/) {
             "......OOBBBBBO..",
             "........OOOOO...",
         };
-        constexpr int W = 16, H = 17, S = 8, T = 33;   // Kunstpixel, Unterteilung, Zielbreite
+        constexpr int W = 16, H = 16, S = 8, T = 33;   // Kunstpixel, Unterteilung, Zielbreite
         auto cell = [&](int x, int y) -> char {
             if (x < 0 || y < 0 || x >= W * S || y >= H * S) return '.';
             const char* r = kHand[y / S];
