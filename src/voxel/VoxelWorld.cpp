@@ -8,6 +8,7 @@
 #include <SDL.h>
 #include <algorithm>
 #include <climits>
+#include <unordered_set>
 #include <cmath>
 #include <cstdio>
 #include <cstring>
@@ -425,17 +426,26 @@ template <class SetFn, class GroundFn>
 void buildHouse(const VoxelWorld::House& h, SetFn&& set, GroundFn&& ground) {
     Rng r(h.seed);
     const i32 W = h.W, D = h.D, base = h.base;
-    auto P = [&](i32 u, i32 v) {   // Hauskoordinaten (u entlang der Straße, v nach hinten) → Welt
-        return h.flip ? glm::ivec2(h.x0 + (W - 1 - u), h.z0 + (D - 1 - v)) : glm::ivec2(h.x0 + u, h.z0 + v);
+    const u8 rot = h.flip ? 2 : (h.rot & 3);
+    auto P = [&](i32 u, i32 v) {   // Hauskoordinaten (u entlang der Straße, v nach hinten; Vorderseite bei v = 0) → Welt
+        switch (rot) {
+        case 1:  return glm::ivec2(h.x0 + v, h.z0 + (W - 1 - u));             // Vorderseite nach −x
+        case 2:  return glm::ivec2(h.x0 + (W - 1 - u), h.z0 + (D - 1 - v));   // nach +z
+        case 3:  return glm::ivec2(h.x0 + (D - 1 - v), h.z0 + u);             // nach +x
+        default: return glm::ivec2(h.x0 + u, h.z0 + v);                       // nach −z
+        }
     };
     auto put = [&](i32 u, i32 y, i32 v, u8 b, int mode = 0) { const glm::ivec2 w = P(u, v); set(w.x, y, w.y, b, mode); };
-    const i32 wallH = h.floors == 2 ? 7 : 4;
-    const u8 roofB = h.roof ? BRoofSlate : BRoofRed;
-    u8 wallB = BPlaster, cornerB = BLogOak, gableB = BPlaster, bandB = BLogOak;
+    const i32 wallH = h.floors >= 3 ? 10 : h.floors == 2 ? 7 : 4;
+    static const u8 kRoofs[6] = { BRoofRed, BRoofSlate, BRoofTileOrange, BShingleBlue, BShingleGreen, BCopperPatina };
+    u8 roofB = kRoofs[std::min<u8>(h.roof, 5)];
+    u8 wallB = BPlaster, cornerB = BLogOak, gableB = BPlaster, bandB = BLogOak, winB = BWindow;
     switch (h.style) {
         case 1: wallB = BStoneBrick; cornerB = BCobble; gableB = BPlanks; bandB = BStoneBrick; break;
         case 2: wallB = BLogOak; cornerB = BLogSpruce; gableB = BPlanks; bandB = BLogOak; break;
         case 3: wallB = BPlanks; cornerB = BLogOak; gableB = BPlanks; bandB = BPlanks; break;
+        case 4: wallB = BCopper; cornerB = BSteelFrame; gableB = BSteelPlate; bandB = BCopperPipe; winB = BPorthole; break;   // Gnomen-Tüftler
+        case 5: wallB = BBrickCracked; cornerB = BMossBrick; gableB = BBrickBroken; bandB = BStoneMoss; break;               // Ruine
         default: break;
     }
     const i32 pd = h.porch ? 2 : 0;                  // Tiefe der Veranda
@@ -462,19 +472,19 @@ void buildHouse(const VoxelWorld::House& h, SetFn&& set, GroundFn&& ground) {
                 if (corner) b = cornerB;
                 else if (h.style == 0) {   // Fachwerk: Balken oben, in der Mitte (2 Stockwerke) und senkrecht alle 3
                     const i32 along = edgeV ? u : v;
-                    if (y == base + wallH || (h.floors == 2 && y == base + 4) || along % 3 == 0) b = bandB;
+                    if (y == base + wallH || (h.floors >= 2 && (y - base) % 3 == 1 && y > base + 1) || along % 3 == 0) b = bandB;
                 }
                 put(u, y, v, b);
             }
         }
     // Fenster
-    auto windowRows = [&](auto&& fn) { fn(base + 2); if (h.floors == 2) fn(base + 5); };
+    auto windowRows = [&](auto&& fn) { fn(base + 2); if (h.floors >= 2) fn(base + 5); if (h.floors >= 3) fn(base + 8); };
     windowRows([&](i32 y) {
         for (i32 u = 1; u < W - 1; ++u) {
-            if (std::abs(u - dw) >= 2 && (u - dw) % 2 == 0) put(u, y, 0, BWindow);
-            if (u % 3 == 1 || (W <= 6 && u == dw)) put(u, y, D - 1, BWindow);
+            if (std::abs(u - dw) >= 2 && (u - dw) % 2 == 0) put(u, y, 0, winB);
+            if (u % 3 == 1 || (W <= 6 && u == dw)) put(u, y, D - 1, winB);
         }
-        if (D >= 5) { put(0, y, D / 2, BWindow); put(W - 1, y, D / 2, BWindow); }
+        if (D >= 5) { put(0, y, D / 2, winB); put(W - 1, y, D / 2, winB); }
     });
     // Tür
     put(dw, base + 1, 0, BDoorBottom);
@@ -493,7 +503,27 @@ void buildHouse(const VoxelWorld::House& h, SetFn&& set, GroundFn&& ground) {
     }
     // Kamin
     if (h.chimney)
-        for (i32 y = base + 1; y <= roofTop + 2; ++y) put(W - 2, y, D - 2, BStoneBrick);
+        for (i32 y = base + 1; y <= roofTop + 2; ++y) put(W - 2, y, D - 2, h.style == 4 ? BCopperPipe2 : BStoneBrick);
+    if (h.style == 4) {
+        // Tüftlerhaus: Zahnräder an den Giebeln, Rohr an der Seite, Messanzeige neben der Tür, Schornstein aus Kupfer
+        put(0, base + wallH + 1, D / 2, BGearBrass);
+        put(W - 1, base + wallH + 1, D / 2, BGearRune);
+        for (i32 y = base + 1; y <= base + wallH; ++y) put(-1, y, D - 1, BCopperPipe);
+        put(dw + 1, base + 2, 0, BGauge);
+        put(dw - 1, base + 1, -1, BCrate);
+    }
+    if (h.style == 5) {
+        // Ruine: Mauern stellenweise eingestürzt, Dach weitgehend eingefallen, Moos und Efeu, Schutt
+        for (i32 v = -1; v <= D; ++v)
+            for (i32 u = -1; u <= W; ++u) {
+                const u32 hv = (u32)(u * 73856093) ^ (u32)(v * 19349663) ^ h.seed;
+                const f32 q = (f32)((hv >> 8) & 1023) / 1023.f;
+                const i32 keep = base + 1 + (i32)(q * q * (f32)(wallH + kTop));   // Mauerhöhe hier
+                for (i32 y = keep; y <= roofTop + 1; ++y) put(u, y, v, BAir);
+                if (q > 0.55f && keep > base + 1) put(u, keep - 1, v, q > 0.8f ? BIvyStone : BMossStone);
+                if (u > 0 && u < W - 1 && v > 0 && v < D - 1 && q < 0.25f) put(u, base + 1, v, BRubble);
+            }
+    }
     // Veranda: Pfosten, Geländer, Dach als verlängerte Traufe
     if (h.porch) {
         for (i32 y = base + 1; y < base + wallH; ++y) { put(0, y, -pd, BLogOak); put(W - 1, y, -pd, BLogOak); }
@@ -542,59 +572,242 @@ void VoxelWorld::start(WorldData* world, const WorldOrigin& origin) {
     m_lastFocus = glm::vec2(1e30f);
     m_lastFocusY = 1e30f;
     m_forceDesired = true;
+    { std::lock_guard<std::mutex> lk(m_villMutex); m_villages = std::make_shared<std::vector<Village>>(); }   // neuer Ort: neu planen
     loadEdits();
-    planVillages();
     const u32 hw = std::max(2u, std::thread::hardware_concurrency());
     const u32 n = std::clamp(hw - 1u, 2u, 6u);
     for (u32 i = 0; i < n; ++i) m_threads.emplace_back([this] { worker(); });
 }
 
-// Dörfer: vorerst das Startdorf (Entwürfe) direkt vor dem Startpunkt am Bodensee
-void VoxelWorld::planVillages() {
-    m_villages.clear();
-    const glm::vec3 c = m_origin.toLocal(47.75 - 45.0 / 111320.0, 9.60, 0.0);
-    if (std::abs(c.x) > 30000.f || std::abs(c.z) > 30000.f) return;
-    const Gen g{ m_world, m_origin };
-    Village vg;
-    const i32 cx = (i32)std::floor(c.x), cz = (i32)std::floor(c.z);
-    vg.streetZ = cz; vg.streetX0 = cx - 52; vg.streetX1 = cx + 52;
-    // Entwürfe: verschiedene Stile nebeneinander (Stil, Breite, Tiefe, Stockwerke, Dach, Veranda, Kamin)
-    struct Draft { u8 style; i32 W, D; u8 floors, roof; bool porch, chimney; };
-    const Draft drafts[] = {
-        { 0, 7, 6, 1, 0, false, true },   // Fachwerkhaus, Ziegel
-        { 1, 7, 5, 1, 1, true,  false },  // Steinhaus mit Veranda, Schiefer
-        { 2, 8, 6, 1, 0, true,  true },   // Holzhaus (Stämme) mit Veranda
-        { 0, 9, 7, 2, 0, false, true },   // großes Fachwerkhaus, zwei Stockwerke
-        { 3, 5, 5, 1, 1, false, false },  // kleine Bretterhütte
-        { 1, 8, 6, 1, 0, true,  true },   // Steinhaus mit Veranda und Kamin
-        { 0, 6, 6, 1, 1, false, false },  // Fachwerk mit Schiefer
-        { 2, 7, 5, 1, 1, false, true },   // Holzhaus, Schiefer
-    };
-    i32 xN = cx - 44, xS = cx - 40;
-    for (int i = 0; i < 8; ++i) {
-        const Draft& d = drafts[i];
-        House hs;
-        hs.W = d.W; hs.D = d.D; hs.style = d.style; hs.floors = d.floors; hs.roof = d.roof;
-        hs.porch = d.porch; hs.chimney = d.chimney; hs.seed = 0x5eedu + (u32)i * 7919u;
-        const i32 pd = d.porch ? 2 : 0, gap = 4 + (i % 3);
-        if (i % 2 == 0) {   // nördlich der Straße, Vorderseite nach +z
-            hs.flip = true;
-            hs.x0 = xN; xN += d.W + gap;
-            const i32 front = cz - 2 - 4 - pd;            // Straße (3 breit) + Vorgarten (4)
-            hs.z0 = front - d.D + 1;
-        } else {            // südlich, Vorderseite nach −z
-            hs.flip = false;
-            hs.x0 = xS; xS += d.W + gap;
-            hs.z0 = cz + 2 + 4 + pd;
-        }
-        const Col cc = g.column(hs.x0 + hs.W / 2, hs.z0 + hs.D / 2, 1, 0);
-        hs.base = cc.top;
-        vg.houses.push_back(hs);
+// ── Dörfer und Städte an echten Orten ─────────────────────
+// Lage, Art und Größe kommen aus den Siedlungsdaten; Ortsstraßen und Häuser erzeugt das Spiel:
+// Weiler: eine Gasse; Dorf: Hauptstraße mit Seitenstraßen; Stadt: Raster um die Mitte.
+// Die Hauptrichtung folgt einer echten Straße am Ort (falls eine da ist), Häuser stehen an beiden
+// Seiten der Straßen mit Vorgarten, die Vorderseite zur Straße.
+
+f32 VoxelWorld::smoothGround(f32 x, f32 z, f32 radius) const {
+    f32 sum = 0.f; int n = 0;
+    for (int k = 0; k <= 8; ++k) {
+        const f32 an = (f32)k * 0.785398f;
+        const f32 rr = k == 0 ? 0.f : radius;
+        bool w = false;
+        sum += detailedHeight(*m_world, m_origin, x + std::cos(an) * rr, z + std::sin(an) * rr, 1.f, &w);
+        ++n;
     }
-    vg.x0 = vg.streetX0 - 4; vg.x1 = vg.streetX1 + 4;
-    vg.z0 = cz - 24; vg.z1 = cz + 24;
-    m_villages.push_back(std::move(vg));
+    return sum / (f32)n;
 }
+
+bool VoxelWorld::hasVillage(u64 id) const {
+    const auto v = villages();
+    for (const Village& vg : *v) if (vg.id == id) return true;
+    return false;
+}
+
+void VoxelWorld::addVillages(std::vector<Village> add) {
+    if (add.empty()) return;
+    std::vector<glm::vec4> areas;
+    {
+        std::lock_guard<std::mutex> lk(m_villMutex);
+        auto next = std::make_shared<std::vector<Village>>(*m_villages);
+        for (Village& vg : add) {
+            areas.push_back({ (f32)vg.x0 - 20.f, (f32)vg.z0 - 20.f, (f32)vg.x1 + 20.f, (f32)vg.z1 + 20.f });
+            next->push_back(std::move(vg));
+        }
+        m_villages = next;
+    }
+    for (const glm::vec4& a : areas) invalidateArea(a);
+}
+
+VoxelWorld::Village VoxelWorld::planVillage(glm::vec2 center, u8 cls, u32 population, u64 id) const {
+    Village vg;
+    vg.id = id;
+    Rng r((u32)(id ^ (id >> 32)) * 2654435761u + 17u);
+    const Gen g{ m_world, m_origin };
+    // Größe nach Art und Einwohnern (Städte nur um die Mitte, sonst würde es zu viel)
+    f32 R = 45.f; i32 maxHouses = 9;
+    switch (cls) {
+        case 0: R = 45.f;  maxHouses = 8;   break;
+        case 1: R = 115.f; maxHouses = 40;  break;
+        case 2: R = 230.f; maxHouses = 200; break;
+        default: R = 360.f; maxHouses = 300; break;
+    }
+    if (population > 0 && cls <= 1) {
+        const f32 k = std::clamp(std::sqrt((f32)population / 400.f), 0.6f, 1.6f);
+        R *= k; maxHouses = (i32)((f32)maxHouses * k);
+    }
+    // echte Straßen am Ort: Hauptrichtung und Häuser auch an ihnen entlang
+    std::vector<RoadSeg> real;
+    if (m_roads) {
+        std::vector<RoadSeg> q;
+        m_roads->query(center.x - R, center.y - R, center.x + R, center.y + R, q);
+        for (const RoadSeg& sg : q) if (!isRail(sg.type) || true) real.push_back(sg);
+    }
+    glm::vec2 dir(std::cos(r.f() * 6.2832f), std::sin(r.f() * 6.2832f));
+    {
+        f32 bestL = 0.f;
+        for (const RoadSeg& sg : real) {
+            if (isRail(sg.type)) continue;
+            const glm::vec2 ab = sg.b - sg.a;
+            const f32 l2 = glm::dot(ab, ab);
+            if (l2 < 1.f) continue;
+            const f32 t = std::clamp(glm::dot(center - sg.a, ab) / l2, 0.f, 1.f);
+            const f32 d = glm::length(center - (sg.a + ab * t));
+            if (d < 80.f && std::sqrt(l2) / (1.f + d * 0.05f) > bestL) { bestL = std::sqrt(l2) / (1.f + d * 0.05f); dir = ab / std::sqrt(l2); }
+        }
+    }
+    const glm::vec2 nrm(-dir.y, dir.x);
+    // Ortsstraßen als Linien (Mitte, Richtung, halbe Länge)
+    struct Line { glm::vec2 a, b; };
+    std::vector<Line> lines;
+    auto clipCircle = [&](glm::vec2 a, glm::vec2 b) {   // auf den Kreis R um die Mitte kürzen
+        const glm::vec2 d = b - a; const f32 L = glm::length(d);
+        if (L < 1.f) return;
+        const glm::vec2 u = d / L, f = a - center;
+        const f32 bq = glm::dot(f, u), cq = glm::dot(f, f) - R * R, disc = bq * bq - cq;
+        if (disc <= 0.f) return;
+        const f32 t0 = std::max(0.f, -bq - std::sqrt(disc)), t1 = std::min(L, -bq + std::sqrt(disc));
+        if (t1 - t0 > 20.f) lines.push_back({ a + u * t0, a + u * t1 });
+    };
+    if (cls == 0) {
+        clipCircle(center - dir * R, center + dir * R);
+    } else if (cls == 1) {
+        clipCircle(center - dir * R, center + dir * R);
+        const i32 sides = 2 + r.i(0, 2);
+        for (i32 k = 0; k < sides; ++k) {
+            const f32 t = ((f32)k + 0.5f) / (f32)sides * 1.6f - 0.8f;
+            const glm::vec2 c = center + dir * (t * R);
+            const f32 len = R * (0.45f + 0.25f * r.f());
+            if (r.f() < 0.5f) clipCircle(c, c + nrm * len); else clipCircle(c - nrm * len, c);
+        }
+    } else {
+        const f32 sp = 46.f + 8.f * r.f();
+        for (f32 o = -R; o <= R; o += sp) {
+            clipCircle(center + nrm * o - dir * R, center + nrm * o + dir * R);
+            clipCircle(center + dir * o - nrm * R, center + dir * o + nrm * R);
+        }
+    }
+    // Ortsstraßen in Stücke von ~6 m mit sanfter Höhe
+    for (const Line& ln : lines) {
+        const f32 L = glm::length(ln.b - ln.a);
+        const i32 n = std::max(1, (i32)std::ceil(L / 6.f));
+        f32 hPrev = smoothGround(ln.a.x, ln.a.y, 14.f);
+        for (i32 i = 1; i <= n; ++i) {
+            const glm::vec2 a = ln.a + (ln.b - ln.a) * ((f32)(i - 1) / (f32)n), b = ln.a + (ln.b - ln.a) * ((f32)i / (f32)n);
+            const f32 h = smoothGround(b.x, b.y, 14.f);
+            RoadSeg sg{ a, b, hPrev, h, (u8)RLocal };
+            vg.streets.push_back(sg);
+            hPrev = h;
+        }
+    }
+    // Abstand zu allen Fahrbahnen (Ortsstraßen und echte Straßen/Gleise)
+    auto clearOf = [&](glm::vec2 p, f32 extra) {
+        for (const std::vector<RoadSeg>* v : { &vg.streets, &real })
+            for (const RoadSeg& sg : *v) {
+                const glm::vec2 ab = sg.b - sg.a;
+                const f32 l2 = glm::dot(ab, ab);
+                const f32 t = l2 > 1e-6f ? std::clamp(glm::dot(p - sg.a, ab) / l2, 0.f, 1.f) : 0.f;
+                if (glm::length(p - (sg.a + ab * t)) < roadHalfWidth(sg.type) + extra) return false;
+            }
+        return true;
+    };
+    // Häuser an beiden Seiten jeder Straße (Ortsstraßen zuerst, dann echte Straßen am Ort)
+    std::unordered_set<u64> occ;
+    auto ck = [](i32 x, i32 z) { return ((u64)(u32)x << 32) | (u32)z; };
+    std::vector<std::pair<glm::vec2, glm::vec2>> fronts;
+    for (const Line& ln : lines) fronts.push_back({ ln.a, ln.b });
+    for (const RoadSeg& sg : real)
+        if (!isRail(sg.type) && roadClass(sg.type) >= RPrimary && glm::length((sg.a + sg.b) * 0.5f - center) < R) fronts.push_back({ sg.a, sg.b });
+    const size_t nLines = lines.size();
+    {   // Straßen nahe der Mitte zuerst (dort ist der Ort dicht), echte Straßen zuletzt
+        std::vector<size_t> ord(nLines);
+        for (size_t i = 0; i < nLines; ++i) ord[i] = i;
+        std::sort(ord.begin(), ord.end(), [&](size_t x, size_t y) {
+            auto dist = [&](size_t i) { const glm::vec2 a = fronts[i].first, b = fronts[i].second, ab = b - a;
+                const f32 t = std::clamp(glm::dot(center - a, ab) / std::max(glm::dot(ab, ab), 1.f), 0.f, 1.f);
+                return glm::length(center - (a + ab * t)); };
+            return dist(x) < dist(y); });
+        std::vector<std::pair<glm::vec2, glm::vec2>> f2;
+        for (size_t i : ord) f2.push_back(fronts[i]);
+        for (size_t i = nLines; i < fronts.size(); ++i) f2.push_back(fronts[i]);
+        fronts.swap(f2);
+    }
+    i32 placed = 0;
+    for (size_t fi = 0; fi < fronts.size() && placed < maxHouses; ++fi) {
+        const glm::vec2 a = fronts[fi].first, b = fronts[fi].second;
+        const f32 L = glm::length(b - a);
+        if (L < 8.f) continue;
+        const glm::vec2 d = (b - a) / L, n(-d.y, d.x);
+        const bool realRoad = fi >= nLines;
+        f32 hwS = roadHalfWidth(RLocal);
+        if (realRoad) for (const RoadSeg& sg : real) if (sg.a == a && sg.b == b) hwS = roadHalfWidth(sg.type);
+        for (const f32 side : { -1.f, 1.f }) {
+            f32 t = 4.f + r.f() * 4.f;
+            while (t < L - 4.f && placed < maxHouses) {
+                House hs;
+                const bool town = cls >= 2;
+                const f32 cdist = glm::length(a + d * t - center);
+                hs.W = r.i(6, town ? 11 : 9);
+                hs.D = std::min(hs.W, r.i(5, 8));
+                hs.floors = (u8)(town && cdist < R * 0.5f ? r.i(2, 3) : r.i(1, 2) == 2 && r.f() < 0.35f ? 2 : 1);
+                const f32 st = r.f();
+                hs.style = st < 0.10f ? 4 : st < 0.16f ? 5 : (u8)r.i(0, 3);
+                hs.roof = hs.style == 4 ? (r.f() < 0.5f ? 5 : 2) : (u8)r.i(0, 4);
+                hs.porch = hs.style != 5 && r.f() < 0.3f;
+                hs.chimney = r.f() < 0.5f;
+                hs.seed = r.next();
+                const i32 pd = hs.porch ? 2 : 0;
+                const f32 setback = hwS + 1.2f + 4.f + (f32)pd;   // Gehweg, Vorgarten, Veranda
+                const glm::vec2 f = -n * side;                     // Vorderseite zeigt zur Straße
+                hs.rot = std::abs(f.x) > std::abs(f.y) ? (f.x < 0.f ? 1 : 3) : (f.y < 0.f ? 0 : 2);
+                const i32 dx = (hs.rot == 1 || hs.rot == 3) ? hs.D : hs.W, dz = (hs.rot == 1 || hs.rot == 3) ? hs.W : hs.D;
+                const glm::vec2 c = a + d * (t + (f32)hs.W * 0.5f) + n * side * (setback + (f32)hs.D * 0.5f);
+                hs.x0 = (i32)std::floor(c.x - (f32)dx * 0.5f);
+                hs.z0 = (i32)std::floor(c.y - (f32)dz * 0.5f);
+                t += (f32)hs.W + 2.f + r.f() * 4.f;
+                // Platz: frei, nicht auf Straßen, nicht im Wasser, nicht zu steil
+                bool ok = glm::length(c - center) < R + 10.f;
+                for (i32 z = hs.z0 - 2; ok && z <= hs.z0 + dz + 1; ++z)
+                    for (i32 x = hs.x0 - 2; ok && x <= hs.x0 + dx + 1; ++x)
+                        if (occ.count(ck(x, z))) ok = false;
+                if (!ok) continue;
+                for (i32 z = hs.z0; ok && z < hs.z0 + dz; z += 2)
+                    for (i32 x = hs.x0; ok && x < hs.x0 + dx; x += 2)
+                        if (!clearOf({ (f32)x + 0.5f, (f32)z + 0.5f }, 1.0f)) ok = false;
+                if (!ok) continue;
+                const Col cc = g.column((i32)c.x, (i32)c.y, 1, 0);
+                if (cc.wtop > cc.top + 1) continue;
+                i32 lo = INT_MAX, hi = INT_MIN;
+                for (const glm::ivec2 q : { glm::ivec2(hs.x0, hs.z0), glm::ivec2(hs.x0 + dx - 1, hs.z0), glm::ivec2(hs.x0, hs.z0 + dz - 1), glm::ivec2(hs.x0 + dx - 1, hs.z0 + dz - 1) }) {
+                    const i32 gt = groundTop(q.x, q.y);
+                    lo = std::min(lo, gt); hi = std::max(hi, gt);
+                }
+                if (hi - lo > 3) continue;
+                hs.base = (lo + hi + 1) / 2;
+                for (i32 z = hs.z0 - 1; z <= hs.z0 + dz; ++z)
+                    for (i32 x = hs.x0 - 1; x <= hs.x0 + dx; ++x) occ.insert(ck(x, z));
+                // Vorgarten freihalten
+                const glm::vec2 yardC = c + f * ((f32)hs.D * 0.5f + 2.5f + (f32)pd);
+                for (i32 z = (i32)yardC.y - 3; z <= (i32)yardC.y + 3; ++z)
+                    for (i32 x = (i32)yardC.x - 3; x <= (i32)yardC.x + 3; ++x) occ.insert(ck(x, z));
+                vg.houses.push_back(hs);
+                ++placed;
+            }
+        }
+    }
+    // Umriss
+    f32 x0 = center.x - 20.f, x1 = center.x + 20.f, z0 = center.y - 20.f, z1 = center.y + 20.f;
+    for (const House& hs : vg.houses) {
+        x0 = std::min(x0, (f32)hs.x0 - 8.f); x1 = std::max(x1, (f32)(hs.x0 + 14) + 8.f);
+        z0 = std::min(z0, (f32)hs.z0 - 8.f); z1 = std::max(z1, (f32)(hs.z0 + 14) + 8.f);
+    }
+    for (const RoadSeg& sg : vg.streets) {
+        x0 = std::min({ x0, sg.a.x, sg.b.x }); x1 = std::max({ x1, sg.a.x, sg.b.x });
+        z0 = std::min({ z0, sg.a.y, sg.b.y }); z1 = std::max({ z1, sg.a.y, sg.b.y });
+    }
+    vg.x0 = (i32)x0; vg.x1 = (i32)x1; vg.z0 = (i32)z0; vg.z1 = (i32)z1;
+    return vg;
+}
+
 
 void VoxelWorld::shutdown() {
     m_stop = true;
@@ -893,6 +1106,8 @@ void VoxelWorld::worker() {
 
 // ── Bauen: Säulen → Blöcke → Bäume → Änderungen → Netz ─────
 VoxelWorld::Built VoxelWorld::build(const Job& job) const {
+    const auto villSnap = villages();
+    const std::vector<Village>& vills = *villSnap;
     Built out;
     out.L = job.L; out.cx = job.cx; out.cz = job.cz; out.version = job.version;
     const i32 L = job.L, S = 1 << L;
@@ -929,6 +1144,16 @@ VoxelWorld::Built VoxelWorld::build(const Job& job) const {
         const f32 fS0 = (f32)S, pad = 40.f + fS0;
         std::vector<RoadSeg> rs;
         m_roads->query((f32)bx0 * fS0 - pad, (f32)bz0 * fS0 - pad, (f32)(bx0 + C) * fS0 + pad, (f32)(bz0 + C) * fS0 + pad, rs);
+        if (L <= 2)   // Ortsstraßen der Dörfer und Städte
+            for (const Village& vg : vills) {
+                if ((f32)vg.x1 + 40.f < (f32)bx0 * fS0 - pad || (f32)vg.x0 - 40.f > (f32)(bx0 + C) * fS0 + pad ||
+                    (f32)vg.z1 + 40.f < (f32)bz0 * fS0 - pad || (f32)vg.z0 - 40.f > (f32)(bz0 + C) * fS0 + pad) continue;
+                for (const RoadSeg& st : vg.streets) {
+                    if (std::max(st.a.x, st.b.x) + pad < (f32)bx0 * fS0 || std::min(st.a.x, st.b.x) - pad > (f32)(bx0 + C) * fS0 ||
+                        std::max(st.a.y, st.b.y) + pad < (f32)bz0 * fS0 || std::min(st.a.y, st.b.y) - pad > (f32)(bz0 + C) * fS0) continue;
+                    rs.push_back(st);
+                }
+            }
         if (L >= 3)   // fern: große Straßen (mit Auffahrten) und alle Eisenbahngleise
             rs.erase(std::remove_if(rs.begin(), rs.end(), [](const RoadSeg& r) {
                 const u8 c = roadClass(r.type);
@@ -1082,7 +1307,7 @@ VoxelWorld::Built VoxelWorld::build(const Job& job) const {
     }
     std::vector<TreeSpec> trees;
     if (L == 0) {
-        collectTrees(g, bx0, bz0, trees, m_villages);
+        collectTrees(g, bx0, bz0, trees, vills);
         // keine Bäume auf Straßen, Gleisen und Böschungen
         trees.erase(std::remove_if(trees.begin(), trees.end(), [&](const TreeSpec& t) {
             const i32 lx = t.x - bx0, lz = t.z - bz0;
@@ -1101,7 +1326,7 @@ VoxelWorld::Built VoxelWorld::build(const Job& job) const {
             return cols[(size_t)(lz + 1) * CP + (lx + 1)].noTree;
         }), trees.end());
         if (!trees.empty()) ymax += kTreeTall;
-        for (const Village& vg : m_villages)
+        for (const Village& vg : vills)
             for (const House& hs : vg.houses) {
                 if (hs.x0 - 8 > bx0 + C || hs.x0 + hs.W + 8 < bx0 - 1 || hs.z0 - 10 > bz0 + C || hs.z0 + hs.D + 10 < bz0 - 1) continue;
                 ymin = std::min(ymin, hs.base - 9);
@@ -1150,15 +1375,11 @@ VoxelWorld::Built VoxelWorld::build(const Job& job) const {
             if (mode == 1 && v != BAir && v != BWater) return;
             v = b;
         };
-        for (const Village& vg : m_villages) {
-            if (vg.x1 < bx0 - 1 || vg.x0 > bx0 + C || vg.z1 < bz0 - 1 || vg.z0 > bz0 + C) continue;
-            for (i32 x = vg.streetX0; x <= vg.streetX1; ++x)
-                for (i32 z = vg.streetZ - 1; z <= vg.streetZ + 1; ++z) {
-                    const i32 gy = groundAt(x, z);
-                    if (gy != INT_MIN) setV(x, gy, z, (x + z) % 5 == 0 ? BCobble : BGravel, 0);
-                }
+        for (const Village& vg : vills) {
+            if (vg.x1 < bx0 - 12 || vg.x0 > bx0 + C + 12 || vg.z1 < bz0 - 12 || vg.z0 > bz0 + C + 12) continue;
             for (const House& hs : vg.houses) {
-                if (hs.x0 - 8 > bx0 + C || hs.x0 + hs.W + 8 < bx0 - 1 || hs.z0 - 10 > bz0 + C || hs.z0 + hs.D + 10 < bz0 - 1) continue;
+                const i32 ext = std::max(hs.W, hs.D) + 10;
+                if (hs.x0 - ext > bx0 + C || hs.x0 + ext < bx0 - 1 || hs.z0 - ext > bz0 + C || hs.z0 + ext < bz0 - 1) continue;
                 buildHouse(hs, setV, groundAt);
             }
         }
@@ -1668,6 +1889,8 @@ VoxelWorld::Built VoxelWorld::build(const Job& job) const {
                 marks = { { -(hw - 0.6f), false, 0.15f }, { hw - 0.6f, false, 0.15f }, { 0.f, true, 0.15f } };
             } else if (cls == RPrimary || cls == RSecondary) {
                 marks = { { 0.f, true, 0.12f }, { -(hw - 0.35f), false, 0.10f }, { hw - 0.35f, false, 0.10f } };
+            } else if (cls == RLocal) {
+                // Ortsstraße: ohne Markierungen
             } else marks = { { 0.f, true, 0.10f } };
             const f32 s0 = glm::dot(r.a, d0);
             const u8 lay = TAsphaltSmooth;

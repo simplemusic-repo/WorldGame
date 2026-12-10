@@ -26,6 +26,8 @@
 #include "game/Inventory.h"
 #include "ui/Font.h"
 #include "world/WorldData.h"
+#include "world/SettleNet.h"
+#include <unordered_set>
 #include "world/WorldDownloader.h"
 
 #include <bgfx/bgfx.h>
@@ -235,6 +237,9 @@ int main(int /*argc*/, char** /*argv*/) {
     wg::CharVertex::initLayout();
     wg::VoxelWorld voxels;
     wg::RoadNet roads;   // echtes Straßennetz und Gleise (lädt Kacheln bei Bedarf)
+    wg::SettleNet settle;   // echte Orte: daraus baut das Spiel Dörfer und Städte
+    std::unordered_set<u64> villagesPlanned;
+    f64 villageT = 0.0;
     bgfx::ProgramHandle blockProgram       = wg::createBlockProgram();
     bgfx::ProgramHandle blockWaterProgram  = wg::createBlockWaterProgram();
     bgfx::ProgramHandle shadowBlockProgram = wg::createShadowBlockProgram();
@@ -503,6 +508,7 @@ int main(int /*argc*/, char** /*argv*/) {
         origin.set(lat, lon);
         voxels.start(&world, origin);
         roads.start(&world, origin);
+        settle.start(origin); villagesPlanned.clear();
         voxels.setRoads(&roads);
         applyView();
         footpaths.invalidate();
@@ -652,6 +658,8 @@ int main(int /*argc*/, char** /*argv*/) {
                 }
                 voxels.start(&world, origin);
                 roads.start(&world, origin);
+                settle.start(origin); villagesPlanned.clear();
+        settle.start(origin); villagesPlanned.clear();
                 voxels.setRoads(&roads);
                 applyView();
                 worldReady = true;
@@ -817,6 +825,25 @@ int main(int /*argc*/, char** /*argv*/) {
                 std::vector<glm::vec4> areas;
                 if (roads.takeChanged(areas))
                     for (const glm::vec4& a : areas) voxels.invalidateArea(a);   // dort jetzt mit Straßen neu bauen
+            }
+            // Dörfer und Städte: Orte in der Nähe planen (nächste zuerst, wenige je Durchgang – kein Ruckeln)
+            if ((villageT += dt) > 0.7) {
+                villageT = 0.0;
+                const glm::vec3 fp = flying ? camera.position() : player.position();
+                double la, lo; origin.toLatLon(fp, la, lo);
+                settle.update(la, lo);
+                std::vector<wg::Place> pl;
+                settle.near({ fp.x, fp.z }, 4500.f, pl);
+                std::sort(pl.begin(), pl.end(), [&](const wg::Place& a, const wg::Place& b) {
+                    return glm::length(a.pos - glm::vec2(fp.x, fp.z)) < glm::length(b.pos - glm::vec2(fp.x, fp.z)); });
+                std::vector<wg::VoxelWorld::Village> add;
+                for (const wg::Place& p : pl) {
+                    if (villagesPlanned.count(p.id)) continue;
+                    villagesPlanned.insert(p.id);
+                    add.push_back(voxels.planVillage(p.pos, p.cls, p.population, p.id));
+                    if (add.size() >= 2) break;
+                }
+                voxels.addVillages(std::move(add));
             }
             voxels.update(flying ? camera.position() : player.position());
             editSaveT += dt;
@@ -1217,6 +1244,7 @@ int main(int /*argc*/, char** /*argv*/) {
     // Reihenfolge wichtig: erst alle Grafikdaten freigeben, dann die Grafik abschalten
     voxels.shutdown();
     roads.shutdown();
+    settle.shutdown();
     footpaths.release();
     bgfx::destroy(u_wearRect);
     clouds.release();

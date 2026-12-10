@@ -121,19 +121,25 @@ public:
     struct House {
         i32 x0 = 0, z0 = 0;        // Ecke der Grundfläche (Welt-Blockkoordinaten)
         i32 W = 7, D = 6;          // Breite (entlang der Straße) und Tiefe, W ≥ D (First entlang W)
-        bool flip = false;         // Vorderseite zeigt nach +z (Häuser nördlich der Straße)
-        u8  style = 0;             // 0 Fachwerk, 1 Stein, 2 Holz (Stämme), 3 Hütte (Bretter)
+        bool flip = false;         // (alt) Vorderseite nach +z – gleichbedeutend mit rot = 2
+        u8  rot = 0;               // Vorderseite zeigt nach 0: −z, 1: −x, 2: +z, 3: +x (Grundfläche bei 1/3: D × W)
+        u8  style = 0;             // 0 Fachwerk, 1 Stein, 2 Holz (Stämme), 3 Hütte (Bretter), 4 Gnomen-Tüftlerhaus, 5 Ruine
         u8  floors = 1;
-        u8  roof = 0;              // 0 Ziegel rot, 1 Schiefer
+        u8  roof = 0;              // 0 Ziegel rot, 1 Schiefer, 2 Ziegel orange, 3 Schindeln blau, 4 Schindeln grün, 5 Kupfer
         bool porch = false, chimney = false;
         i32 base = 0;              // Höhe des Bodens (Oberkante Fundament)
         u32 seed = 1;
     };
     struct Village {
         i32 x0 = 0, x1 = 0, z0 = 0, z1 = 0;   // Umriss (für Bäume: dort keine)
-        i32 streetZ = 0, streetX0 = 0, streetX1 = 0;
+        u64 id = 0;                           // Ort (aus den Siedlungsdaten)
+        std::vector<RoadSeg> streets;         // Ortsstraßen (wie echte Straßen gezeichnet)
         std::vector<House> houses;
     };
+    // Dorf/Stadt an einem echten Ort planen (Ortsstraßen, Häuser) und in die Welt setzen
+    Village planVillage(glm::vec2 center, u8 cls, u32 population, u64 id) const;
+    void addVillages(std::vector<Village> v);
+    [[nodiscard]] bool hasVillage(u64 id) const;
 
 private:
     struct Mesh {
@@ -187,9 +193,12 @@ private:
     void destroyMesh(Mesh& m);
     void markDirty(i32 bx, i32 bz);
     void loadEdits();
-    void planVillages();
     const RoadNet* m_roads = nullptr;  // echtes Straßennetz (darf fehlen)
-    std::vector<Village> m_villages;   // nach start() nur noch gelesen (auch von den Threads)
+    // Dörfer: Schnappschuss (die Bau-Fäden lesen ihn, der Hauptfaden ersetzt ihn beim Hinzufügen)
+    std::shared_ptr<const std::vector<Village>> m_villages = std::make_shared<std::vector<Village>>();
+    mutable std::mutex m_villMutex;
+    std::shared_ptr<const std::vector<Village>> villages() const { std::lock_guard<std::mutex> lk(m_villMutex); return m_villages; }
+    f32 smoothGround(f32 x, f32 z, f32 radius) const;
     std::vector<EditPt> editsAround(i32 cx, i32 cz) const;
 
     WorldData* m_world = nullptr;

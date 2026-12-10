@@ -34,7 +34,7 @@ namespace wg {
 class WorldData;
 
 enum RoadClass : u8 {
-    RMotorway = 0, RTrunk = 1, RPrimary = 2, RSecondary = 3, RTertiary = 4,
+    RMotorway = 0, RTrunk = 1, RPrimary = 2, RSecondary = 3, RTertiary = 4, RLocal = 5,   // RLocal: vom Spiel erzeugte Ortsstraße
     RRail = 16, RNarrowGauge = 17, RLightRail = 18, RTram = 19, RSubway = 20, ROtherRail = 21,
 };
 constexpr u8 kRoadBridge = 32, kRoadTunnel = 64, kRoadLink = 128;
@@ -49,6 +49,7 @@ inline f32 roadHalfWidth(u8 t) {
     case RPrimary:   return 4.0f;
     case RSecondary: return 3.6f;
     case RTertiary:  return 3.0f;
+    case RLocal:     return 2.6f;
     case RTram:      return 1.0f;
     default:         return 1.5f;                             // Gleise: Schotterbett 3 m
     }
