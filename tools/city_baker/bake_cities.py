@@ -149,8 +149,8 @@ def merge(a):
             # gröber stufen (sieht im Spiel gleich aus, packt sich viel besser): Dichte 32 Stufen,
             # Stockwerke in halben, Hausgröße in √2-Schritten, Gewerbe 8 Stufen – Format bleibt gleich
             d = min(255, round(round(d / 255 * 31) / 31 * 255))
-            f = 0 if f == 0 else max(4, round(f / 4) * 4)
-            s = round(s / 8) * 8
+            f = 0 if f == 0 else min(252, max(4, round(f / 4) * 4))
+            s = min(248, round(s / 8) * 8)
             g = min(255, round(round(g / 255 * 7) / 7 * 255))
             ty, tx = cy // CPD, cx // CPD
             tiles[(tx, ty)].append(((cy - ty * CPD) * CPD + (cx - tx * CPD), d, f, s, g))
