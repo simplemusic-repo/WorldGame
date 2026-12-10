@@ -1,5 +1,6 @@
 #include "WorldMap.h"
 #include "world/RoadNet.h"
+#include "world/PlaceSearch.h"
 #include "ui/Font.h"
 #include "UiRenderer.h"
 #include "renderer/Shaders.h"
@@ -255,7 +256,7 @@ void WorldMap::update(f64 lat, f64 lon, f32 dt) {
         const f64 hl = 180.0 / m_zoom, hb = 90.0 / m_zoom;
         if (m_open && hl < 0.25 && m_clockLive - m_liveMap.t > 0.6) {
             m_liveMap.t = m_clockLive;
-            paintLive(m_liveMap, 256, m_cLat + hb, m_cLon - hl, m_cLat - hb, m_cLon + hl);
+            paintLive(m_liveMap, 320, m_cLat + hb, m_cLon - hl, m_cLat - hb, m_cLon + hl);
         }
     }
     if (ready(m_worldJob)) {
@@ -657,7 +658,7 @@ void WorldMap::mapRect(u32 sw, u32 sh, f32& x, f32& y, f32& w, f32& h) const {
 f64 WorldMap::unitPx() const { return m_rw / (360.0 / m_zoom) * 57.29577951; }   // Pixel pro Radiant (für die Detailgröße)
 
 // höchstens so weit heraus, dass gut 100 Längengrade zu sehen sind (nie die ganze Erde)
-constexpr f64 kMinZoom = 3.4, kMaxZoom = 3000.0;
+constexpr f64 kMinZoom = 3.4, kMaxZoom = 120000.0;   // ganz nah: ca. 250 m Ausschnitt (Blöcke einzeln sichtbar)
 
 void WorldMap::clampView() {
     m_zoomTarget = std::clamp(m_zoomTarget, kMinZoom, kMaxZoom);
@@ -683,6 +684,7 @@ bool WorldMap::latLonToScreen(f64 lat, f64 lon, f32& px, f32& py) const {
 
 bool WorldMap::handleInput(Window& win, u32 sw, u32 sh, f64& outLat, f64& outLon) {
     mapRect(sw, sh, m_rx, m_ry, m_rw, m_rh);
+    if (searchInput(win, sw, sh, outLat, outLon)) return true;
     f32 mx, my;
     win.mousePosPixels(mx, my);
     f64 lat, lon;
@@ -706,17 +708,159 @@ bool WorldMap::handleInput(Window& win, u32 sw, u32 sh, f64& outLat, f64& outLon
         m_cLat += (my - m_lastY) / m_rh * 180.0 / m_zoom;
         clampView();
     }
-    m_dragging = down && (m_dragging || inRect);
+    m_dragging = down && (m_dragging || (inRect && !m_searchHover));
     m_lastX = mx; m_lastY = my;
     i32 dx, dy;
     win.mouseRelMotion(dx, dy);   // Bewegung verbrauchen
 
-    if (win.doubleClicked() && inRect && onGlobe) {
+    if (win.doubleClicked() && inRect && onGlobe && !m_searchHover) {
         outLat = std::clamp(lat, -89.0, 89.0);
         outLon = lon;
         return true;
     }
     return false;
+}
+
+// ── Ortssuche ────────────────────────────────────────────────
+namespace {
+std::string popText(u32 pop) {
+    if (pop >= 1000000) { char b[32]; std::snprintf(b, sizeof b, "%.1f Mio. Einwohner", pop / 1e6); for (char& c : b) if (c == '.') { c = ','; break; } return b; }
+    if (pop >= 1000) { char b[32]; std::snprintf(b, sizeof b, "%u.%03u Einwohner", pop / 1000, pop % 1000); return b; }
+    if (pop > 0) return std::to_string(pop) + " Einwohner";
+    return "";
+}
+const char* clsText(u8 c) { return c >= 3 ? "Großstadt" : c == 2 ? "Stadt" : c == 1 ? "Dorf" : "Weiler"; }
+void popUtf8(std::string& s) {   // letztes Zeichen (UTF-8) löschen
+    if (s.empty()) return;
+    size_t i = s.size() - 1;
+    while (i > 0 && ((u8)s[i] & 0xC0) == 0x80) --i;
+    s.erase(i);
+}
+} // namespace
+
+void WorldMap::searchLayout(u32 sw, u32 sh, f32& bx, f32& by, f32& bw, f32& bh, f32& rowH) const {
+    (void)sw;
+    const f32 s = (f32)sh / 1080.f;
+    bw = std::min(560.f * s, m_rw * 0.7f);
+    bh = (m_searchOpen ? 62.f : 50.f) * s;
+    bx = m_rx + (m_rw - bw) * 0.5f;
+    by = m_ry + 26.f * s;
+    rowH = 44.f * s;
+}
+
+bool WorldMap::searchInput(Window& win, u32 sw, u32 sh, f64& outLat, f64& outLon) {
+    f32 bx, by, bw, bh, rowH;
+    searchLayout(sw, sh, bx, by, bw, bh, rowH);
+    f32 mx, my;
+    win.mousePosPixels(mx, my);
+    const bool overBox = mx >= bx && mx <= bx + bw && my >= by && my <= by + bh;
+    const f32 ly = by + bh + 8.f * (f32)sh / 1080.f;
+    const bool overList = m_searchOpen && !m_hits.empty() && mx >= bx && mx <= bx + bw && my >= ly && my <= ly + rowH * (f32)m_hits.size();
+    m_searchHover = overBox || overList;
+    // öffnen: Klick aufs Feld oder Strg+F (Buchstaben wie M bleiben sonst Tasten der Karte)
+    if (!m_searchOpen) {
+        const bool ctrl = (SDL_GetModState() & KMOD_CTRL) != 0;
+        if ((overBox && win.leftClicked()) || (ctrl && win.keyPressed(SDL_SCANCODE_F))) {
+            m_searchOpen = true; m_query.clear(); m_sel = 0; m_hitsFor = "\x01";
+        }
+        if (!m_searchOpen) return false;
+    } else {
+        if (!(SDL_GetModState() & KMOD_CTRL)) m_query += win.typedText();
+        if (win.keyPressed(SDL_SCANCODE_BACKSPACE)) popUtf8(m_query);
+        if (m_query.size() > 60) m_query.resize(60);
+    }
+    // live suchen, sobald sich die Eingabe ändert (und die Liste geladen ist)
+    if (m_search && m_search->ready() && m_query != m_hitsFor) {
+        m_hitsFor = m_query;
+        m_hits.clear();
+        for (const PlaceHit& h : m_search->find(m_query, 10)) m_hits.push_back({ h.name, h.lat, h.lon, h.cls, h.population });
+        m_sel = 0;
+    }
+    if (!m_hits.empty()) {
+        if (win.keyPressed(SDL_SCANCODE_DOWN)) m_sel = (m_sel + 1) % (int)m_hits.size();
+        if (win.keyPressed(SDL_SCANCODE_UP))   m_sel = (m_sel + (int)m_hits.size() - 1) % (int)m_hits.size();
+        if (overList) m_sel = std::clamp((int)((my - ly) / rowH), 0, (int)m_hits.size() - 1);
+        const bool pick = win.keyPressed(SDL_SCANCODE_RETURN) || win.keyPressed(SDL_SCANCODE_KP_ENTER) || (overList && win.leftClicked());
+        if (pick) {
+            const Hit& h = m_hits[(size_t)std::clamp(m_sel, 0, (int)m_hits.size() - 1)];
+            outLat = h.lat; outLon = h.lon;
+            closeSearch();
+            return true;
+        }
+    }
+    return false;
+}
+
+void WorldMap::drawSearch(UiRenderer& ui, u32 sw, u32 sh) {
+    if (!m_stFont || !bgfx::isValid(m_stPanel)) return;
+    const f32 s = (f32)sh / 1080.f;
+    f32 bx, by, bw, bh, rowH;
+    searchLayout(sw, sh, bx, by, bw, bh, rowH);
+    m_caretT += 1.0 / 60.0;
+    TextStyle title;
+    title.color = { 1.f, 0.93f, 0.80f, 1.f };
+    title.outline = { 0.18f, 0.08f, 0.03f, 0.95f };
+    title.outlineWidth = 0.16f;
+    // Feld: Steinrahmen wie das Menü, innen dunkel eingelassen, Zahnräder an den Seiten
+    if (bgfx::isValid(m_stGear)) {
+        ui.image({ bx + 4.f * s, by + bh * 0.5f }, glm::vec2(44.f * s), (f32)m_caretT * 0.4f, m_stGear, { 1, 1, 1, 1 });
+        ui.image({ bx + bw - 4.f * s, by + bh * 0.5f }, glm::vec2(44.f * s), -(f32)m_caretT * 0.4f, m_stGear, { 1, 1, 1, 1 });
+    }
+    ui.nineSlice(bx, by, bw, bh, m_stPanel, { 256, 256 }, 72.f, 22.f * s, { 1, 1, 1, 1 });
+    const f32 ix = bx + 24.f * s, iy = by + 12.f * s, iw = bw - 48.f * s, ih = bh - 24.f * s;
+    ui.rect(ix, iy, iw, ih, { 0.06f, 0.05f, 0.04f, m_searchOpen ? 0.88f : 0.70f });
+    ui.rect(ix, iy + ih - 2.f * s, iw, 2.f * s, { 0.78f, 0.47f, 0.22f, m_searchOpen ? 1.f : 0.5f });   // Kupferkante
+    const f32 fs = (m_searchOpen ? 24.f : 21.f) * s;
+    if (!m_searchOpen) {
+        TextStyle hint = title; hint.color = { 0.86f, 0.80f, 0.70f, 0.9f };
+        m_stFont->drawCentered(ui, ix + iw * 0.5f, iy + ih * 0.5f, fs, "Ort suchen …   (Klick oder Strg+F)", hint);
+        return;
+    }
+    const f32 tx = ix + 12.f * s, ty = iy + ih * 0.5f - m_stFont->lineHeight(fs) * 0.5f;
+    if (m_query.empty()) {
+        TextStyle hint = title; hint.color = { 0.75f, 0.70f, 0.62f, 0.7f };
+        m_stFont->draw(ui, tx, ty, fs, "Ortsname eingeben …", hint);
+    } else m_stFont->draw(ui, tx, ty, fs, m_query, title);
+    if (std::fmod(m_caretT, 1.0) < 0.55) {   // blinkender Strich
+        const f32 cx = tx + (m_query.empty() ? 0.f : m_stFont->measure(m_query, fs)) + 2.f * s;
+        ui.rect(cx, iy + ih * 0.18f, 2.f * s, ih * 0.64f, { 1.f, 0.85f, 0.6f, 1.f });
+    }
+    // Trefferliste
+    const f32 ly = by + bh + 8.f * s;
+    if (m_search && !m_search->ready()) {
+        TextStyle hint = title; hint.color = { 0.9f, 0.85f, 0.75f, 0.9f };
+        ui.nineSlice(bx, ly, bw, rowH + 20.f * s, m_stPanel, { 256, 256 }, 72.f, 18.f * s, { 1, 1, 1, 0.95f });
+        m_stFont->drawCentered(ui, bx + bw * 0.5f, ly + (rowH + 20.f * s) * 0.5f, 19.f * s, "Ortsliste wird geladen …", hint);
+        return;
+    }
+    if (m_hits.empty()) {
+        if (m_query.size() >= 2) {
+            TextStyle hint = title; hint.color = { 0.9f, 0.85f, 0.75f, 0.9f };
+            ui.nineSlice(bx, ly, bw, rowH + 20.f * s, m_stPanel, { 256, 256 }, 72.f, 18.f * s, { 1, 1, 1, 0.95f });
+            m_stFont->drawCentered(ui, bx + bw * 0.5f, ly + (rowH + 20.f * s) * 0.5f, 19.f * s, "Kein Ort gefunden", hint);
+        }
+        return;
+    }
+    const f32 lh = rowH * (f32)m_hits.size();
+    ui.nineSlice(bx, ly - 10.f * s, bw, lh + 20.f * s, m_stPanel, { 256, 256 }, 72.f, 18.f * s, { 1, 1, 1, 0.97f });
+    ui.rect(bx + 14.f * s, ly, bw - 28.f * s, lh, { 0.07f, 0.06f, 0.05f, 0.82f });
+    for (size_t i = 0; i < m_hits.size(); ++i) {
+        const Hit& h = m_hits[i];
+        const f32 ry = ly + rowH * (f32)i;
+        if ((int)i == m_sel) {
+            ui.rect(bx + 14.f * s, ry, bw - 28.f * s, rowH, { 0.55f, 0.32f, 0.14f, 0.55f });
+            ui.rect(bx + 14.f * s, ry, 4.f * s, rowH, { 0.95f, 0.65f, 0.30f, 1.f });
+        } else if (i > 0) ui.rect(bx + 24.f * s, ry, bw - 48.f * s, 1.f * s, { 0.6f, 0.45f, 0.3f, 0.25f });
+        const f32 nfs = 21.f * s;
+        m_stFont->draw(ui, bx + 30.f * s, ry + rowH * 0.5f - m_stFont->lineHeight(nfs) * 0.5f, nfs, h.name, title);
+        std::string info = clsText(h.cls);
+        const std::string pt = popText(h.pop);
+        if (!pt.empty()) info += " · " + pt;
+        TextStyle sub = title; sub.color = { 0.80f, 0.74f, 0.64f, 0.95f }; sub.outlineWidth = 0.12f;
+        const f32 ifs = 15.f * s;
+        const f32 iw2 = m_stFont->measure(info, ifs);
+        m_stFont->draw(ui, bx + bw - 30.f * s - iw2, ry + rowH * 0.5f - m_stFont->lineHeight(ifs) * 0.5f, ifs, info, sub);
+    }
 }
 
 void WorldMap::drawMap(UiRenderer& ui, u32 sw, u32 sh, f64 lat, f64 lon, f32 ang) {
@@ -784,6 +928,7 @@ void WorldMap::drawMap(UiRenderer& ui, u32 sw, u32 sh, f64 lat, f64 lon, f32 ang
     f32 px, py;
     if (latLonToScreen(lat, lon, px, py) && px >= x && px <= x + w && py >= y && py <= y + h)
         ui.arrow({ px, py }, ang, 10.f * s, { 1.f, 0.30f, 0.32f, 1 }, { 0.20f, 0.02f, 0.05f, 1 });
+    drawSearch(ui, sw, sh);
 }
 
 } // namespace wg

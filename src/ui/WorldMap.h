@@ -63,6 +63,10 @@ public:
     void drawMap(UiRenderer& ui, u32 sw, u32 sh, f64 lat, f64 lon, f32 mapAngle);
     // Koordinate unter dem Mauszeiger (für die Infozeile)
     [[nodiscard]] glm::dvec2 cursorLatLon() const { return m_cursor; }
+    // Ortssuche (Feld oben auf der großen Karte): Tippen sucht live, Auswahl reist dorthin
+    void setSearch(class PlaceSearch* ps) { m_search = ps; }
+    [[nodiscard]] bool searchActive() const { return m_open && m_searchOpen; }
+    void closeSearch() { m_searchOpen = false; m_query.clear(); m_hits.clear(); m_hitsFor.clear(); }
 
 private:
     struct Image {
@@ -138,6 +142,19 @@ private:
     void serviceTiles(f32 dt);
     f32  m_lastX = 0, m_lastY = 0;
     glm::dvec2 m_cursor{ 0.0 };
+    // Ortssuche
+    class PlaceSearch* m_search = nullptr;
+    bool m_searchOpen = false;
+    std::string m_query, m_hitsFor;
+    struct Hit { std::string name; f64 lat, lon; u8 cls; u32 pop; };
+    std::vector<Hit> m_hits;
+    int  m_sel = 0;
+    f64  m_caretT = 0.0;
+    bool m_searchHover = false;   // Maus über Suchfeld/Liste: Karte nicht ziehen
+    // Lage der Suchelemente am Bildschirm (für Klicks)
+    void searchLayout(u32 sw, u32 sh, f32& bx, f32& by, f32& bw, f32& bh, f32& rowH) const;
+    bool searchInput(Window& win, u32 sw, u32 sh, f64& outLat, f64& outLon);
+    void drawSearch(UiRenderer& ui, u32 sw, u32 sh);
 };
 
 } // namespace wg

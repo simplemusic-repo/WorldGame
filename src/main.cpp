@@ -1,3 +1,4 @@
+#include "world/PlaceSearch.h"
 #include "core/Window.h"
 #include "core/Log.h"
 #include "core/Platform.h"
@@ -240,6 +241,8 @@ int main(int /*argc*/, char** /*argv*/) {
     wg::CharVertex::initLayout();
     wg::VoxelWorld voxels;
     wg::RoadNet roads;   // echtes Straßennetz und Gleise (lädt Kacheln bei Bedarf)
+    wg::PlaceSearch placeSearch;   // Ortssuche auf der großen Karte (Liste lädt im Hintergrund)
+    placeSearch.start();
     wg::SettleNet settle;   // echte Orte: daraus baut das Spiel Dörfer und Städte
     std::unordered_set<u64> villagesPlanned;
     std::vector<std::future<wg::VoxelWorld::Village>> villageJobs;
@@ -369,6 +372,7 @@ int main(int /*argc*/, char** /*argv*/) {
     auto u_wearRect = bgfx::createUniform("u_wearRect", bgfx::UniformType::Vec4);
     wg::UiRenderer  ui;
     wg::WorldMap    worldMap;
+    worldMap.setSearch(&placeSearch);
     wg::Clouds      clouds;
     ui.init();
     clouds.init();
@@ -603,6 +607,7 @@ int main(int /*argc*/, char** /*argv*/) {
         if (!fe && worldReady && (charSaveT += dt) > 20.f) { charSaveT = 0.f; saveCharPos(); }
         if (!fe && window.keyPressed(SDL_SCANCODE_ESCAPE)) {
             if (bagOpen) { bagOpen = false; inv.returnHeld(); }
+            else if (worldMap.searchActive()) worldMap.closeSearch();   // erst die Suche, dann die Karte
             else if (worldMap.isOpen()) worldMap.setOpen(false, 0, 0);
             else if (menu.isOpen()) menu.close();
             else { menu.open(); SDL_SetRelativeMouseMode(SDL_FALSE); }
@@ -733,7 +738,7 @@ int main(int /*argc*/, char** /*argv*/) {
         // ── Steuerung ────────────────────────────────────────
         double pLat = 0, pLon = 0;
         origin.toLatLon(player.position(), pLat, pLon);
-        if (worldReady && !uiBlocks && window.keyPressed(SDL_SCANCODE_M)) {
+        if (worldReady && !uiBlocks && !worldMap.searchActive() && window.keyPressed(SDL_SCANCODE_M)) {
             worldMap.setOpen(!worldMap.isOpen(), pLat, pLon);
             SDL_SetRelativeMouseMode(SDL_FALSE);
         }
