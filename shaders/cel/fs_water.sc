@@ -189,8 +189,10 @@ void main()
     float near = 1.0 - smoothstep(0.6, 3.0, dS);
     // unregelmäßige Wellenzüge: Tempo und Form schwanken entlang der Küste
     float sv   = vnoise(p * 0.045 + vec2(t * 0.02, 0.0));
-    float wave = fract(dS * 0.85 - t * (0.20 + 0.08 * sv) + vnoise(p * 0.11) * 0.9 + sv * 1.7);
+    // Wellenkämme laufen nach außen zum Ufer (Phase wächst mit der Zeit → Richtung geringere Tiefe)
+    float wave = fract(dS * 0.85 + t * (0.20 + 0.08 * sv) + vnoise(p * 0.11) * 0.9 + sv * 1.7);
     float crest = smoothstep(0.70, 0.92, wave) * (1.0 - smoothstep(0.92, 1.0, wave));
+    crest *= 1.0 - smoothstep(0.3, 1.0, dS);   // nur ein schmaler Saum am Ufer, nie mitten im Wasser
     // Schaumnetz, treibt mit den Wellen Richtung Strand und löst sich auf
     vec2  fuv  = p * 0.21 + vec2(t * 0.013, -t * 0.009);
     float lace = wq > 0.5 ? texture2D(s_foamTex, fuv).r * 0.65 + texture2D(s_foamTex, p * 0.37 - vec2(t * 0.02, t * 0.011)).r * 0.5 : 0.5;
