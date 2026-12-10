@@ -63,6 +63,10 @@ jobs:
       - uses: actions/checkout@v4
 
       - name: Werkzeuge (Ninja, ccache)
+        timeout-minutes: 6   # Homebrew hängt manchmal – dann nicht ewig warten
+        env:
+          HOMEBREW_NO_AUTO_UPDATE: "1"
+          HOMEBREW_NO_INSTALL_CLEANUP: "1"
         run: brew install ninja ccache || true
 
       # Quellcode der Bibliotheken (Download sparen)
