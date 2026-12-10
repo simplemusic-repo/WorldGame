@@ -1,4 +1,5 @@
 #include "world/PlaceSearch.h"
+#include "world/CityGrid.h"
 #include "core/Window.h"
 #include "core/Log.h"
 #include "core/Platform.h"
@@ -243,6 +244,9 @@ int main(int /*argc*/, char** /*argv*/) {
     wg::RoadNet roads;   // echtes Straßennetz und Gleise (lädt Kacheln bei Bedarf)
     wg::PlaceSearch placeSearch;   // Ortssuche auf der großen Karte (Liste lädt im Hintergrund)
     placeSearch.start();
+    wg::CityGrid cityGrid;         // Bebauung der Großstädte (Viertel nach echten Daten)
+    cityGrid.start();
+    std::unordered_map<u64, f32> cityAngles;   // Ausrichtung der Ortsstraßen je Großstadt
     wg::SettleNet settle;   // echte Orte: daraus baut das Spiel Dörfer und Städte
     std::unordered_set<u64> villagesPlanned;
     std::vector<std::future<wg::VoxelWorld::Village>> villageJobs;
@@ -890,6 +894,7 @@ int main(int /*argc*/, char** /*argv*/) {
                 const glm::vec3 fp = flying ? camera.position() : player.position();
                 double la, lo; origin.toLatLon(fp, la, lo);
                 settle.update(la, lo);
+                cityGrid.update(la, lo);
                 std::vector<wg::Place> pl;
                 settle.near({ fp.x, fp.z }, 4500.f, pl);
                 std::sort(pl.begin(), pl.end(), [&](const wg::Place& a, const wg::Place& b) {
@@ -916,7 +921,46 @@ int main(int /*argc*/, char** /*argv*/) {
                     worldMap.setPlaceName(here ? here->name : std::string());
                 }
                 for (const wg::Place& p : pl) {
-                    if (villageJobs.size() >= 3) break;
+                    if (villageJobs.size() >= 4) break;
+                    // Großstadt mit echten Bebauungsdaten: Viertel um die Figur planen (statt eines kleinen Dorfs)
+                    if (p.cls >= 2 && p.population >= 20000 && !cityGrid.unavailable()) {
+                        if (!cityGrid.ready(p.lat, p.lon)) continue;   // Daten kommen noch
+                        bool has = false; wg::CityCell cc;
+                        for (int dy = -3; dy <= 3 && !has; ++dy)
+                            for (int dx = -3; dx <= 3 && !has; ++dx) has = cityGrid.sample(p.lat + dy * 0.001, p.lon + dx * 0.001, cc);
+                        if (has) {
+                            villagesPlanned.insert(p.id);   // kein Dorf an dieser Stelle
+                            auto ang = cityAngles.find(p.id);
+                            if (ang == cityAngles.end()) ang = cityAngles.emplace(p.id, voxels.cityAngle(p.pos)).first;
+                            const f32 a = ang->second;
+                            const glm::vec2 dir(std::cos(a), std::sin(a)), nrm(-dir.y, dir.x);
+                            const glm::vec2 rel = glm::vec2(fp.x, fp.z) - p.pos;
+                            const f32 u = glm::dot(rel, dir), v = glm::dot(rel, nrm);
+                            const f32 Dd = wg::VoxelWorld::kDistrict;
+                            const f32 cityR = std::clamp(2000.f * std::pow(std::sqrt((f32)p.population / 20000.f), 0.9f), 1800.f, 28000.f);
+                            const i32 ci = (i32)std::floor(u / Dd), cj = (i32)std::floor(v / Dd);
+                            std::vector<std::pair<f32, glm::ivec2>> want;
+                            for (i32 dj = -3; dj <= 3; ++dj)
+                                for (i32 di = -3; di <= 3; ++di) {
+                                    const i32 i = ci + di, j = cj + dj;
+                                    const glm::vec2 mid((i + 0.5f) * Dd, (j + 0.5f) * Dd);
+                                    const f32 dPl = glm::length(mid - glm::vec2(u, v));
+                                    if (dPl > 1100.f || glm::length(mid) > cityR + Dd) continue;
+                                    want.push_back({ dPl, { i, j } });
+                                }
+                            std::sort(want.begin(), want.end(), [](const auto& x, const auto& y) { return x.first < y.first; });
+                            for (const auto& [dd, ij] : want) {
+                                if (villageJobs.size() >= 4) break;
+                                const u64 key = p.id ^ ((u64)(u32)(ij.x * 73856093) << 20) ^ ((u64)(u32)(ij.y * 19349663) << 1) ^ 0x5bd1e995ull;
+                                if (villagesPlanned.count(key)) continue;
+                                villagesPlanned.insert(key);
+                                const glm::vec2 cpos = p.pos; const u64 cid = p.id; const i32 i = ij.x, j = ij.y;
+                                villageJobs.push_back(std::async(std::launch::async, [&voxels, &cityGrid, cpos, a, cid, i, j] {
+                                    return voxels.planDistrict(cpos, a, cid, i, j, cityGrid); }));
+                            }
+                            continue;
+                        }
+                    }
                     if (villagesPlanned.count(p.id)) continue;
                     villagesPlanned.insert(p.id);
                     villageJobs.push_back(std::async(std::launch::async, [&voxels, p] {

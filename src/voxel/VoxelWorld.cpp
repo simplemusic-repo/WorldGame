@@ -4,6 +4,7 @@
 #include "terrain/DetailPatch.h"
 #include "vegetation/Trees.h"
 #include "world/WorldData.h"
+#include "world/CityGrid.h"
 
 #include <SDL.h>
 #include <algorithm>
@@ -437,7 +438,7 @@ void buildHouse(const VoxelWorld::House& h, SetFn&& set, GroundFn&& ground) {
         }
     };
     auto put = [&](i32 u, i32 y, i32 v, u8 b, int mode = 0) { const glm::ivec2 w = P(u, v); set(w.x, y, w.y, b, mode); };
-    const i32 wallH = h.floors >= 3 ? 10 : h.floors == 2 ? 7 : 4;
+    const i32 wallH = 1 + 3 * std::clamp<i32>(h.floors, 1, 16);   // 1 Stockwerk 4, 2 → 7, 3 → 10 …
     static const u8 kRoofs[6] = { BRoofRed, BRoofSlate, BRoofTileOrange, BShingleBlue, BShingleGreen, BCopperPatina };
     u8 roofB = kRoofs[std::min<u8>(h.roof, 5)];
     u8 wallB = BPlaster, cornerB = BLogOak, gableB = BPlaster, bandB = BLogOak, winB = BWindow;
@@ -479,7 +480,7 @@ void buildHouse(const VoxelWorld::House& h, SetFn&& set, GroundFn&& ground) {
             }
         }
     // Fenster
-    auto windowRows = [&](auto&& fn) { fn(base + 2); if (h.floors >= 2) fn(base + 5); if (h.floors >= 3) fn(base + 8); };
+    auto windowRows = [&](auto&& fn) { for (i32 f = 0; f < std::clamp<i32>(h.floors, 1, 16); ++f) fn(base + 2 + 3 * f); };
     windowRows([&](i32 y) {
         for (i32 u = 1; u < W - 1; ++u) {
             if (std::abs(u - dw) >= 2 && (u - dw) % 2 == 0) put(u, y, 0, winB);
@@ -535,6 +536,7 @@ void buildHouse(const VoxelWorld::House& h, SetFn&& set, GroundFn&& ground) {
             }
     }
     // Vorgarten: Weg zur Straße, Zaun mit Tor, Büsche (folgen dem Gelände)
+    if (!h.garden) return;
     const i32 yard = 4;
     for (i32 v = -1 - pd; v >= -pd - yard; --v) {
         const glm::ivec2 w = P(dw, v);
@@ -812,6 +814,210 @@ VoxelWorld::Village VoxelWorld::planVillage(glm::vec2 center, u8 cls, u32 popula
     return vg;
 }
 
+
+// ── Großstädte: Viertel aus dem Stadtraster (echte Dichte, Höhe, Hausgröße) ─────────────
+f32 VoxelWorld::cityAngle(glm::vec2 center) const {
+    // Richtung der wichtigsten Straße nahe der Mitte (auf 0 … 90° gefaltet): danach richten sich die Ortsstraßen
+    if (!m_roads) return 0.f;
+    std::vector<RoadSeg> q;
+    m_roads->query(center.x - 500.f, center.y - 500.f, center.x + 500.f, center.y + 500.f, q);
+    f32 bins[18] = {};
+    for (const RoadSeg& sg : q) {
+        if (isRail(sg.type)) continue;
+        const glm::vec2 ab = sg.b - sg.a;
+        const f32 len = glm::length(ab);
+        if (len < 1.f) continue;
+        f32 a = std::atan2(ab.y, ab.x);
+        a = std::fmod(a + 6.2831853f * 4.f, 1.5707963f);   // 0 … 90°
+        const f32 d = glm::length((sg.a + sg.b) * 0.5f - center);
+        const f32 w = len * (roadClass(sg.type) <= RPrimary ? 2.f : 1.f) / (1.f + d * 0.01f);
+        bins[std::clamp((i32)(a / 1.5707963f * 18.f), 0, 17)] += w;
+    }
+    i32 best = 0;
+    for (i32 i = 1; i < 18; ++i) if (bins[i] > bins[best]) best = i;
+    return bins[best] > 0.f ? ((f32)best + 0.5f) / 18.f * 1.5707963f : 0.f;
+}
+
+VoxelWorld::Village VoxelWorld::planDistrict(glm::vec2 center, f32 angle, u64 cityId, i32 di, i32 dj, const CityGrid& grid) const {
+    Village vg;
+    vg.id = cityId ^ ((u64)(u32)(di * 73856093) << 20) ^ ((u64)(u32)(dj * 19349663) << 1) ^ 0x5bd1e995ull;
+    Rng r((u32)(vg.id ^ (vg.id >> 32)) * 2654435761u + 7u);
+    const Gen g{ m_world, m_origin };
+    const glm::vec2 dir(std::cos(angle), std::sin(angle)), nrm(-dir.y, dir.x);
+    auto toW = [&](f32 u, f32 v) { return center + dir * u + nrm * v; };
+    auto toUV = [&](glm::vec2 w) { const glm::vec2 d = w - center; return glm::vec2(glm::dot(d, dir), glm::dot(d, nrm)); };
+    const f32 D = kDistrict;
+    const f32 u0 = (f32)di * D, v0 = (f32)dj * D;
+    // Straßenabstand je Stadt (Blöcke von 56 … 72 m)
+    const f32 sp = 56.f + (f32)((cityId >> 7) % 5) * 4.f;
+    auto cellAt = [&](glm::vec2 w, CityCell& c) {
+        f64 la, lo;
+        m_origin.toLatLon(glm::vec3(w.x, 0.f, w.y), la, lo);
+        return grid.sample(la, lo, c);
+    };
+    // echte Straßen im Viertel (Hauptstraßen ersetzen die Ortsstraßen daneben)
+    std::vector<RoadSeg> real;
+    {
+        glm::vec2 mn(1e30f), mx(-1e30f);
+        for (const glm::vec2 q : { toW(u0, v0), toW(u0 + D, v0), toW(u0, v0 + D), toW(u0 + D, v0 + D) }) { mn = glm::min(mn, q); mx = glm::max(mx, q); }
+        if (m_roads) m_roads->query(mn.x - 40.f, mn.y - 40.f, mx.x + 40.f, mx.y + 40.f, real);
+    }
+    auto nearRealParallel = [&](glm::vec2 p, glm::vec2 d, f32 extra) {
+        for (const RoadSeg& sg : real) {
+            const glm::vec2 ab = sg.b - sg.a;
+            const f32 l2 = glm::dot(ab, ab);
+            if (l2 < 1e-6f) continue;
+            const f32 t = std::clamp(glm::dot(p - sg.a, ab) / l2, 0.f, 1.f);
+            if (glm::length(p - (sg.a + ab * t)) > roadHalfWidth(sg.type) + extra) continue;
+            if (std::abs(glm::dot(ab / std::sqrt(l2), d)) > 0.7f || glm::length(p - (sg.a + ab * t)) < roadHalfWidth(sg.type) + 3.f) return true;
+        }
+        return false;
+    };
+    // Ortsstraßen: Rasterlinien der Stadt, nur wo bebaut ist; Stücke ~6 m mit sanfter Höhe
+    struct Run { glm::vec2 a, b; };
+    std::vector<Run> runs;
+    for (int axis = 0; axis < 2; ++axis) {
+        const f32 a0 = axis == 0 ? u0 : v0;           // Lage der Linien quer
+        const f32 s0 = axis == 0 ? v0 : u0;           // Verlauf entlang
+        for (f32 k = std::ceil(a0 / sp) * sp; k < a0 + D; k += sp) {
+            const glm::vec2 ld = axis == 0 ? nrm : dir;
+            constexpr f32 kStep = 6.f;
+            const i32 n = (i32)std::ceil(D / kStep);
+            bool open = false; glm::vec2 ra(0.f), rb(0.f);
+            f32 hPrev = 0.f;
+            for (i32 i = 0; i <= n; ++i) {
+                bool ok = false;
+                glm::vec2 a(0.f), b(0.f);
+                if (i < n) {
+                    const f32 t0 = s0 + (f32)i * kStep, t1 = std::min(s0 + D, t0 + kStep);
+                    a = axis == 0 ? toW(k, t0) : toW(t0, k);
+                    b = axis == 0 ? toW(k, t1) : toW(t1, k);
+                    const glm::vec2 m = (a + b) * 0.5f;
+                    CityCell cc;
+                    ok = cellAt(m, cc) && cc.density >= 0.05f && !nearRealParallel(m, ld, 8.f);
+                    if (ok) {
+                        const Col col = g.column((i32)std::floor(m.x), (i32)std::floor(m.y), 1, 0);
+                        if (col.wtop > col.top + 1) ok = false;   // kein Ort im Wasser
+                    }
+                }
+                if (ok) {
+                    const f32 ha = open ? hPrev : smoothGround(a.x, a.y, 14.f);
+                    const f32 hb = smoothGround(b.x, b.y, 14.f);
+                    vg.streets.push_back(RoadSeg{ a, b, ha, hb, (u8)RLocal });
+                    hPrev = hb;
+                    if (!open) { ra = a; open = true; }
+                    rb = b;
+                } else if (open) {
+                    if (glm::length(rb - ra) > 10.f) runs.push_back({ ra, rb });
+                    open = false;
+                }
+            }
+        }
+    }
+    // Häuser: an beiden Seiten jeder Ortsstraße und an den echten Straßen im Viertel; Mitte des Hauses im Viertel
+    auto clearOf = [&](glm::vec2 p, f32 extra) {
+        for (const std::vector<RoadSeg>* v : { &vg.streets, &real })
+            for (const RoadSeg& sg : *v) {
+                const glm::vec2 ab = sg.b - sg.a;
+                const f32 l2 = glm::dot(ab, ab);
+                const f32 t = l2 > 1e-6f ? std::clamp(glm::dot(p - sg.a, ab) / l2, 0.f, 1.f) : 0.f;
+                if (glm::length(p - (sg.a + ab * t)) < roadHalfWidth(sg.type) + extra) return false;
+            }
+        return true;
+    };
+    std::vector<std::pair<Run, f32>> fronts;   // Straße + halbe Breite
+    for (const Run& rn : runs) fronts.push_back({ rn, roadHalfWidth(RLocal) });
+    for (const RoadSeg& sg : real)
+        if (!isRail(sg.type) && roadClass(sg.type) != RMotorway && !(sg.type & (kRoadLink | kRoadBridge | kRoadTunnel)))
+            fronts.push_back({ Run{ sg.a, sg.b }, roadHalfWidth(sg.type) });
+    std::unordered_set<u64> occ;
+    auto ck = [](i32 x, i32 z) { return ((u64)(u32)x << 32) | (u32)z; };
+    for (const auto& [rn, hwS] : fronts) {
+        const glm::vec2 a = rn.a, b = rn.b;
+        const f32 L = glm::length(b - a);
+        if (L < 8.f) continue;
+        const glm::vec2 d = (b - a) / L, n(-d.y, d.x);
+        for (const f32 side : { -1.f, 1.f }) {
+            f32 t = 2.f + r.f() * 3.f;
+            while (t < L - 4.f) {
+                const glm::vec2 probe = a + d * t + n * side * (hwS + 8.f);
+                CityCell cc;
+                if (!cellAt(probe, cc) || cc.density < 0.03f) { t += 8.f; continue; }
+                const bool dense = cc.density > 0.30f;
+                // freie Plätze in lockerer Bebauung (Gärten, Höfe)
+                if (r.f() > std::clamp(cc.density * 2.6f, 0.12f, 1.f)) { t += 5.f + r.f() * 6.f; continue; }
+                House hs;
+                const bool hall = cc.industry > 0.5f && r.f() < cc.industry;
+                f32 side2 = std::sqrt(std::max(cc.footprint, 30.f));
+                if (hall) side2 *= 1.2f;
+                hs.W = std::clamp((i32)std::lround(side2 * (0.9f + 0.35f * r.f())), 6, hall ? 30 : 22);
+                hs.D = std::clamp((i32)std::lround(side2 * (0.65f + 0.3f * r.f())), 5, std::min(hs.W, hall ? 18 : 14));
+                f32 fl = cc.floors > 0.f ? cc.floors * (0.8f + 0.4f * r.f()) : 1.f + cc.density * 5.f * (0.7f + 0.6f * r.f());
+                if (hall) fl = std::min(fl, 2.f);
+                hs.floors = (u8)std::clamp((i32)std::lround(fl), 1, 12);
+                const f32 st = r.f();
+                if (hall) hs.style = 1;
+                else if (dense) hs.style = st < 0.06f ? 4 : st < 0.08f ? 5 : st < 0.62f ? 1 : 0;
+                else hs.style = st < 0.07f ? 4 : st < 0.10f ? 5 : (u8)r.i(0, 3);
+                hs.roof = hall ? 1 : hs.style == 4 ? (r.f() < 0.5f ? 5 : 2) : (u8)r.i(0, 4);
+                hs.porch = !dense && hs.style != 5 && r.f() < 0.2f;
+                hs.garden = !dense && !hall;
+                hs.chimney = !hall && r.f() < 0.4f;
+                hs.seed = r.next();
+                const i32 pd = hs.porch ? 2 : 0;
+                const f32 setback = hwS + 1.2f + (hs.garden ? 4.f : 0.6f) + (f32)pd;
+                const glm::vec2 f = -n * side;
+                hs.rot = std::abs(f.x) > std::abs(f.y) ? (f.x < 0.f ? 1 : 3) : (f.y < 0.f ? 0 : 2);
+                const i32 dx = (hs.rot == 1 || hs.rot == 3) ? hs.D : hs.W, dz = (hs.rot == 1 || hs.rot == 3) ? hs.W : hs.D;
+                const glm::vec2 c = a + d * (t + (f32)hs.W * 0.5f) + n * side * (setback + (f32)hs.D * 0.5f);
+                hs.x0 = (i32)std::floor(c.x - (f32)dx * 0.5f);
+                hs.z0 = (i32)std::floor(c.y - (f32)dz * 0.5f);
+                t += (f32)hs.W + (dense ? (r.f() < 0.7f ? 0.f : 1.f) : 2.f + r.f() * 4.f);
+                const glm::vec2 uv = toUV(c);
+                if (uv.x < u0 || uv.x >= u0 + D || uv.y < v0 || uv.y >= v0 + D) continue;   // gehört zum Nachbarviertel
+                bool ok = true;
+                for (i32 z = hs.z0 - 1; ok && z <= hs.z0 + dz; ++z)
+                    for (i32 x = hs.x0 - 1; ok && x <= hs.x0 + dx; ++x)
+                        if (occ.count(ck(x, z))) ok = false;
+                if (!ok) continue;
+                for (i32 z = hs.z0; ok && z < hs.z0 + dz; z += 2)
+                    for (i32 x = hs.x0; ok && x < hs.x0 + dx; x += 2)
+                        if (!clearOf({ (f32)x + 0.5f, (f32)z + 0.5f }, 0.8f)) ok = false;
+                if (!ok) continue;
+                const Col col = g.column((i32)c.x, (i32)c.y, 1, 0);
+                if (col.wtop > col.top + 1) continue;
+                i32 lo = INT_MAX, hi = INT_MIN;
+                for (const glm::ivec2 q : { glm::ivec2(hs.x0, hs.z0), glm::ivec2(hs.x0 + dx - 1, hs.z0), glm::ivec2(hs.x0, hs.z0 + dz - 1), glm::ivec2(hs.x0 + dx - 1, hs.z0 + dz - 1) }) {
+                    const i32 gt = groundTop(q.x, q.y);
+                    lo = std::min(lo, gt); hi = std::max(hi, gt);
+                }
+                if (hi - lo > 3) continue;
+                hs.base = (lo + hi + 1) / 2;
+                for (i32 z = hs.z0; z < hs.z0 + dz; ++z)   // eng aneinander erlaubt (Reihenhäuser), nur nicht überlappend
+                    for (i32 x = hs.x0; x < hs.x0 + dx; ++x) occ.insert(ck(x, z));
+                if (hs.garden) {
+                    const glm::vec2 yardC = c + f * ((f32)hs.D * 0.5f + 2.5f + (f32)pd);
+                    for (i32 z = (i32)yardC.y - 3; z <= (i32)yardC.y + 3; ++z)
+                        for (i32 x = (i32)yardC.x - 3; x <= (i32)yardC.x + 3; ++x) occ.insert(ck(x, z));
+                }
+                vg.houses.push_back(hs);
+            }
+        }
+    }
+    // Umriss
+    f32 x0 = 1e30f, x1 = -1e30f, z0 = 1e30f, z1 = -1e30f;
+    for (const House& hs : vg.houses) {
+        x0 = std::min(x0, (f32)hs.x0 - 8.f); x1 = std::max(x1, (f32)(hs.x0 + 30) + 8.f);
+        z0 = std::min(z0, (f32)hs.z0 - 8.f); z1 = std::max(z1, (f32)(hs.z0 + 30) + 8.f);
+    }
+    for (const RoadSeg& sg : vg.streets) {
+        x0 = std::min({ x0, sg.a.x, sg.b.x }); x1 = std::max({ x1, sg.a.x, sg.b.x });
+        z0 = std::min({ z0, sg.a.y, sg.b.y }); z1 = std::max({ z1, sg.a.y, sg.b.y });
+    }
+    if (x0 > x1) { const glm::vec2 c = toW(u0 + D * 0.5f, v0 + D * 0.5f); x0 = x1 = c.x; z0 = z1 = c.y; }
+    vg.x0 = (i32)x0; vg.x1 = (i32)x1; vg.z0 = (i32)z0; vg.z1 = (i32)z1;
+    return vg;
+}
 
 void VoxelWorld::shutdown() {
     m_stop = true;
@@ -1399,7 +1605,7 @@ VoxelWorld::Built VoxelWorld::build(const Job& job) const {
             for (const House& hs : vg.houses) {
                 if (hs.x0 - 8 > bx0 + C || hs.x0 + hs.W + 8 < bx0 - 1 || hs.z0 - 10 > bz0 + C || hs.z0 + hs.D + 10 < bz0 - 1) continue;
                 ymin = std::min(ymin, hs.base - 9);
-                ymax = std::max(ymax, hs.base + 7 + hs.D + 6);
+                ymax = std::max(ymax, hs.base + 1 + 3 * std::max<i32>(hs.floors, 1) + hs.D / 2 + 8);
             }
         for (const EditPt& e : job.edits) { ymin = std::min(ymin, e.y); ymax = std::max(ymax, e.y); }
     }

@@ -129,6 +129,7 @@ public:
         u8  floors = 1;
         u8  roof = 0;              // 0 Ziegel rot, 1 Schiefer, 2 Ziegel orange, 3 Schindeln blau, 4 Schindeln grün, 5 Kupfer
         bool porch = false, chimney = false;
+        bool garden = true;        // Vorgarten mit Zaun und Weg (in dichter Stadt nicht)
         i32 base = 0;              // Höhe des Bodens (Oberkante Fundament)
         u32 seed = 1;
     };
@@ -141,6 +142,10 @@ public:
     // Dorf/Stadt an einem echten Ort planen (Ortsstraßen, Häuser) und in die Welt setzen
     Village planVillage(glm::vec2 center, u8 cls, u32 population, u64 id) const;
     void addVillages(std::vector<Village> v);
+    // Großstadt (echte Bebauung aus dem Stadtraster): Ausrichtung der Straßen und ein Viertel planen
+    static constexpr f32 kDistrict = 384.f;   // Kantenlänge eines Viertels (m, im Straßenraster der Stadt)
+    [[nodiscard]] f32 cityAngle(glm::vec2 center) const;
+    Village planDistrict(glm::vec2 center, f32 angle, u64 cityId, i32 di, i32 dj, const class CityGrid& grid) const;
     [[nodiscard]] bool hasVillage(u64 id) const;
     std::shared_ptr<const std::vector<Village>> villages() const { std::lock_guard<std::mutex> lk(m_villMutex); return m_villages; }
 
