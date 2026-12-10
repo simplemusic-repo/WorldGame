@@ -14,6 +14,7 @@
 #include "ui/LoginGlobe.h"
 #include "world/Animals.h"
 #include "world/Chests.h"
+#include "world/Monsters.h"
 #include "world/RiverNet.h"
 #include "game/Gear.h"
 #include "player/PlayerController.h"
@@ -317,6 +318,7 @@ int main(int /*argc*/, char** /*argv*/) {
     std::pair<bgfx::TextureHandle, bgfx::TextureHandle> frontBackdrops{ BGFX_INVALID_HANDLE, BGFX_INVALID_HANDLE };
     wg::Animals animals;   // Schafe, Pferde, Katzen, Hunde
     wg::Chests chests;     // Kisten, Fackeln, Lagerfeuer
+    wg::Monsters monsters; // Goblins in Höhlen, Wächter an den Stollen
     struct Toast { std::string text; glm::vec3 col; f32 t; };
     std::vector<Toast> toasts;   // Meldungen oben (gefundene Beute)
     int chestNear = -1;
@@ -358,6 +360,7 @@ int main(int /*argc*/, char** /*argv*/) {
         for (size_t i = 0; i < previews.size(); ++i) previews[i]->load(skins, heroes[i].skin, true);
         animals.init(wg::Theme::file("skins/animal_skins.jpg"));
         chests.init(wg::Theme::file("skins/chests.png"));
+        monsters.init(wg::Theme::file("skins/goblin_skins.jpg"), wg::Theme::file("skins/monster_skins.jpg"));
         {   // Kulissen der Charakterauswahl
             static bgfx::TextureHandle bdG = BGFX_INVALID_HANDLE, bdD = BGFX_INVALID_HANDLE;
             if (bgfx::isValid(bdG)) bgfx::destroy(bdG);
@@ -880,7 +883,7 @@ int main(int /*argc*/, char** /*argv*/) {
             if (!fe) {   // Tiere sind fest: nicht hindurchlaufen, sie weichen zur Seite aus
                 const glm::vec2 push = animals.collide(player.position(), 0.3f);
                 if (push.x != 0.f || push.y != 0.f) player.nudge(push);
-                const glm::vec2 push2 = chests.collide(player.position(), 0.3f);   // Kisten und Feuer sind fest
+                const glm::vec2 push2 = chests.collide(player.position(), 0.3f) + monsters.collide(player.position(), 0.3f);   // Kisten, Feuer, Wächter sind fest
                 if (push2.x != 0.f || push2.y != 0.f) player.nudge(push2);
             }
             // kein Bauspiel: Blöcke werden weder abgebaut noch gesetzt
@@ -895,19 +898,43 @@ int main(int /*argc*/, char** /*argv*/) {
                 animals.update(dt, player.position(), voxels, origin.lat0 * 1000.0 + origin.lon0);
                 chests.update((f32)dt, player.position(), voxels, origin, origin.lat0 * 1000.0 + origin.lon0);
                 chestNear = control ? chests.nearby(player.position(), player.heading()) : -1;
+                {
+                    const glm::vec3 pp = player.position();
+                    const i32 gt = voxels.groundTop((i32)std::floor(pp.x), (i32)std::floor(pp.z));
+                    monsters.update((f32)dt, pp, std::clamp(1.f - ((f32)gt - pp.y) / 6.f, 0.f, 1.f), voxels, origin.lat0 * 1000.0 + origin.lon0);
+                }
                 if (showcasePending && voxels.nearReady(player.position()) && trans.mode == 0) {
                     showcasePending = false;
                     animals.spawnShowcase(player.position(), voxels);
                     chests.spawnShowcase(player.position(), player.heading(), voxels, origin);
+                    monsters.spawnShowcase(player.position(), player.heading(), voxels);
                     if (std::getenv("WG_OPENCHESTS"))   // Test: jede zweite Kiste offen
                         for (int ci = 0; ci < (int)chests.count(); ci += 2) (void)chests.open(ci);
                 }
                 static bool caveTest = false;   // Test: WG_CAVETEST=entrance|inside – zur nächsten Höhle
                 if (!caveTest && std::getenv("WG_CAVETEST") && voxels.nearReady(player.position())) {
                     caveTest = true;
+                    if (!std::strcmp(std::getenv("WG_CAVETEST"), "adit")) {   // vor einen Stollen stellen
+                        glm::vec3 m; glm::vec2 d;
+                        if (voxels.findAdit(player.position(), m, d)) {
+                            const glm::vec3 at = m - glm::vec3(d.x, 0.f, d.y) * 7.f;
+                            const i32 t = voxels.groundTop((i32)std::floor(at.x), (i32)std::floor(at.z));
+                            player.place({ at.x, (f32)t + 1.f, at.z }, std::atan2(d.x, d.y));
+                            std::printf("Stollen bei %.0f %.0f %.0f  Spieler top %d\n", m.x, m.y, m.z, t);
+                            for (int l = -2; l <= 12; l += 2) {
+                                const i32 bx = (i32)std::floor(m.x + d.x * (f32)l), bz = (i32)std::floor(m.z + d.y * (f32)l);
+                                std::printf("  l=%d top %d  y0 %d y1 %d y2 %d caveAir %d\n", l, voxels.groundTop(bx, bz),
+                                    (int)voxels.solidAt(bx, (i32)m.y, bz), (int)voxels.solidAt(bx, (i32)m.y + 1, bz), (int)voxels.solidAt(bx, (i32)m.y + 2, bz),
+                                    (int)voxels.caveAir(bx, (i32)m.y, bz, voxels.groundTop(bx, bz)));
+                            }
+                            std::fflush(stdout);
+                        }
+                        caveTest = true;
+                    }
                     const bool inside = std::strcmp(std::getenv("WG_CAVETEST"), "entrance") != 0;
                     const glm::vec3 p0 = player.position();
                     bool found = false;
+                    if (!std::strcmp(std::getenv("WG_CAVETEST"), "adit")) found = true;
                     for (i32 rr = 0; rr < 900 && !found; rr += 3)
                         for (i32 k = 0; k < 64 && !found; ++k) {
                             const f32 ang = (f32)k / 64.f * 6.2831853f;
@@ -915,11 +942,11 @@ int main(int /*argc*/, char** /*argv*/) {
                             const wg::VoxelWorld::Surface sf = voxels.surfaceAt(x, z);
                             if (sf.water) continue;
                             if (inside) {
-                                const i32 fy = wg::VoxelWorld::caveFloor(x, z, sf.top);
-                                if (fy == INT_MIN || !wg::VoxelWorld::caveAir(x, fy + 2, z, sf.top)) continue;
+                                const i32 fy = voxels.caveFloor(x, z, sf.top);
+                                if (fy == INT_MIN || !voxels.caveAir(x, fy + 2, z, sf.top)) continue;
                                 player.place({ (f32)x + 0.5f, (f32)fy, (f32)z + 0.5f }, ang);
                                 found = true;
-                            } else if (wg::VoxelWorld::caveAir(x, sf.top, z, sf.top) && wg::VoxelWorld::caveAir(x, sf.top - 2, z, sf.top)) {
+                            } else if (voxels.caveAir(x, sf.top, z, sf.top) && voxels.caveAir(x, sf.top - 2, z, sf.top)) {
                                 const f32 bx = (f32)x - std::cos(ang) * 9.f, bz = (f32)z - std::sin(ang) * 9.f;
                                 const wg::VoxelWorld::Surface s2 = voxels.surfaceAt((i32)std::floor(bx), (i32)std::floor(bz));
                                 player.place({ bx, (f32)s2.top + 1.f, bz }, std::atan2((f32)x - bx, (f32)z - bz));
@@ -1178,6 +1205,7 @@ int main(int /*argc*/, char** /*argv*/) {
                     if (!std::getenv("WG_NOSH2")) figure.drawDepth(VIEW_SHADOW, shadowFigureProgram, figMat);
                     if (!fe) animals.drawDepth(VIEW_SHADOW, shadowFigureProgram, player.position(), 45.f);
                     if (!fe) chests.drawDepth(VIEW_SHADOW, shadowFigureProgram, player.position(), 45.f);
+                    if (!fe) monsters.drawDepth(VIEW_SHADOW, shadowFigureProgram, player.position(), 45.f);
                     if (!std::getenv("WG_NOSH2")) voxels.drawShadow(VIEW_SHADOW, shadowBlockProgram, pp, kShadowHalf * 1.2f);
                     wg::enableShadowBinding(true);
                 }
@@ -1261,6 +1289,7 @@ int main(int /*argc*/, char** /*argv*/) {
             if (!skipped("fig") && !player.firstPerson && !fe) figure.draw(VIEW_NEAR, figureProgram, figMat);   // Ich-Sicht: Figur unsichtbar (Schatten bleibt)
             if (!skipped("fig") && !fe) animals.draw(VIEW_NEAR, figureProgram, cp, 160.f);
             if (!skipped("fig") && !fe) chests.draw(VIEW_NEAR, figureProgram, cp, 140.f);
+            if (!skipped("fig") && !fe) monsters.draw(VIEW_NEAR, figureProgram, cp, 120.f);
             if (!skipped("water")) voxels.drawWater(VIEW_NEAR, waterProgram, frNear, cp, 0.f, kSplit);   // durchsichtig: zuletzt
         }
 
@@ -1819,6 +1848,7 @@ int main(int /*argc*/, char** /*argv*/) {
     figure.release();
     animals.release();
     chests.release();
+    monsters.release();
     loginGlobe.release();
     for (auto& p : previews) p->release();
     worldMap.shutdown();

@@ -314,8 +314,8 @@ void Chests::genCell(i32 cx, i32 cz, const VoxelWorld& vox, const WorldOrigin& o
         for (i32 x = x0 + 2; x < x0 + N; x += 4) {
             const VoxelWorld::Surface s = vox.surfaceAt(x, z);
             if (s.water) continue;
-            const i32 f = VoxelWorld::caveFloor(x, z, s.top);
-            if (f == INT_MIN || !VoxelWorld::caveAir(x, f + 2, z, s.top)) continue;
+            const i32 f = vox.caveFloor(x, z, s.top);
+            if (f == INT_MIN || !vox.caveAir(x, f + 2, z, s.top)) continue;
             floors.push_back({ x, f, z });
         }
     if (floors.empty()) return;
@@ -323,7 +323,7 @@ void Chests::genCell(i32 cx, i32 cz, const VoxelWorld& vox, const WorldOrigin& o
 
     auto solidAt = [&](i32 x, i32 y, i32 z) {
         const i32 t = vox.surfaceAt(x, z).top;
-        return y <= t && !VoxelWorld::caveAir(x, y, z, t);
+        return y <= t && !vox.caveAir(x, y, z, t);
     };
     // Fackeln an den Wänden entlang der Gänge (Abstand ≥ 9 m)
     int placed = 0;
@@ -370,7 +370,7 @@ void Chests::genCell(i32 cx, i32 cz, const VoxelWorld& vox, const WorldOrigin& o
             if (wide) {   // nur, wenn daneben Boden auf gleicher Höhe und Platz ist
                 const i32 nx = f.x + (i32)std::lround(std::cos(yaw)), nz = f.z - (i32)std::lround(std::sin(yaw));
                 const i32 nt = vox.surfaceAt(nx, nz).top;
-                wide = VoxelWorld::caveAir(nx, f.y, nz, nt) && VoxelWorld::caveAir(nx, f.y + 1, nz, nt) && !VoxelWorld::caveAir(nx, f.y - 1, nz, nt);
+                wide = vox.caveAir(nx, f.y, nz, nt) && vox.caveAir(nx, f.y + 1, nz, nt) && !vox.caveAir(nx, f.y - 1, nz, nt);
             }
             glm::vec3 p((f32)f.x + 0.5f, (f32)f.y, (f32)f.z + 0.5f);
             if (wide) { p.x += 0.5f * std::cos(yaw); p.z -= 0.5f * std::sin(yaw); }
@@ -379,7 +379,7 @@ void Chests::genCell(i32 cx, i32 cz, const VoxelWorld& vox, const WorldOrigin& o
                 const glm::vec2 od = glm::normalize(openDir);
                 const i32 fx = (i32)std::floor(p.x + od.x * 2.4f), fz = (i32)std::floor(p.z + od.y * 2.4f);
                 const i32 t = vox.surfaceAt(fx, fz).top;
-                const i32 ff = VoxelWorld::caveFloor(fx, fz, t);
+                const i32 ff = vox.caveFloor(fx, fz, t);
                 if (ff != INT_MIN && std::abs(ff - f.y) <= 1) {
                     Fire fi; fi.pos = { (f32)fx + 0.5f, (f32)ff, (f32)fz + 0.5f }; fi.seed = rnd(r) * 10.f; fi.cell = key;
                     m_fires.push_back(fi);

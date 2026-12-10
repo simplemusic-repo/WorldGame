@@ -790,6 +790,60 @@ bool BlockFigure::load(const std::string& skinFile, const Look& lookIn, bool rel
     return valid();
 }
 
+bool BlockFigure::loadCreature(const std::string& skinFile, bool female, int ears, bool glowEyes, f32 scale) {
+    std::vector<u8> img; int w = 0, h = 0;
+    if (!loadImageFilled(skinFile, 244, 245, 239, 40, img, w, h) || w != 1024 || h != 1024) return false;
+    const int ox = female ? 512 : 0;
+    if (glowEyes)   // gelb-orange Augen im Gesicht: Alpha 0 = leuchtet (Figuren-Shader ohne Licht)
+        for (int y = 225; y < 290; ++y)
+            for (int x = 195 + ox; x < 318 + ox; ++x) {
+                u8* q = &img[((size_t)y * w + x) * 4];
+                if (q[0] > 165 && q[1] > 105 && q[2] < 90 && q[0] > q[1] + 30) {
+                    q[0] = 255; q[1] = (u8)std::min(255, q[1] + 60); q[2] = 70; q[3] = 0;
+                }
+            }
+    if (bgfx::isValid(m_tex)) bgfx::destroy(m_tex);
+    m_tex = createTextureRGBA(std::move(img), w, h, BGFX_SAMPLER_U_CLAMP | BGFX_SAMPLER_V_CLAMP);
+    for (auto& vb : m_vb) { if (bgfx::isValid(vb)) bgfx::destroy(vb); vb = BGFX_INVALID_HANDLE; }
+    if (!bgfx::isValid(m_sampler)) m_sampler = bgfx::createUniform("s_skin", bgfx::UniformType::Sampler);
+    for (int p = 0; p < Count; ++p) {
+        std::vector<FigVertex> v;
+        const PartDef& pd = kSkinParts[female ? 1 : 0][p];
+        addBox(v, pd, 0.f);
+        if (p == Head && ears > 0) {
+            // Ohren als 3D-Teile, bemalt mit dem gemalten Ohr von der Kopfseite
+            const Rect er = { 80.f + (f32)ox, 212.f, 180.f + (f32)ox, 300.f };
+            auto box = [&](glm::vec3 a, glm::vec3 b) {
+                PartDef d = pd; d.mn = glm::min(a, b); d.mx = glm::max(a, b);
+                for (Rect& r : d.face) r = er;
+                addBox(v, d, 0.f);
+            };
+            for (const f32 sx : { -1.f, 1.f }) {
+                if (ears == 1) {   // Goblin: groß, spitz, fast waagerecht nach außen und leicht nach oben
+                    box({ sx * 4.2f, 3.2f, -0.6f }, { sx * 5.9f, 7.0f, 1.6f });
+                    box({ sx * 5.9f, 3.9f, -0.4f }, { sx * 7.6f, 6.7f, 1.2f });
+                    box({ sx * 7.6f, 4.7f, -0.2f }, { sx * 9.1f, 6.6f, 0.8f });
+                    box({ sx * 9.1f, 5.5f, 0.0f }, { sx * 10.2f, 6.6f, 0.5f });
+                } else {           // Monster: runde Ohren
+                    box({ sx * 4.2f, 4.0f, -0.4f }, { sx * 5.5f, 7.2f, 1.6f });
+                    box({ sx * 5.5f, 4.5f, -0.2f }, { sx * 6.3f, 6.7f, 1.2f });
+                }
+            }
+        }
+        m_quads[p] = (u32)(v.size() / 4);
+        m_vb[p] = bgfx::createVertexBuffer(bgfx::copy(v.data(), (u32)(v.size() * sizeof(FigVertex))), FigVertex::layout);
+    }
+    if (!bgfx::isValid(m_ib)) {
+        std::vector<u16> idx;
+        for (u16 f = 0; f < 6 * 128; ++f) for (u16 k : { 0, 1, 2, 0, 2, 3 }) idx.push_back((u16)(f * 4 + k));
+        m_ib = bgfx::createIndexBuffer(bgfx::copy(idx.data(), (u32)(idx.size() * sizeof(u16))));
+    }
+    m_look = Look{ -2 };
+    m_loaded = true;
+    m_scale = glm::vec3(scale);
+    return valid();
+}
+
 void BlockFigure::update(f32 dt, f32 fwd, f32 side, f32 runSpeed, bool airborne, bool swimming) {
     m_time += dt;
     const f32 speed = std::sqrt(fwd * fwd + side * side);

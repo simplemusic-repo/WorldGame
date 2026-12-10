@@ -35,6 +35,11 @@ public:
     bool load(const std::string& skinFile, const Look& look, bool reloadTexture = false);
     bool load(const std::string& skinFile, int skin, bool reloadTexture = false) { return load(skinFile, Look::defaults(skin), reloadTexture); }
     [[nodiscard]] bool valid() const { return bgfx::isValid(m_tex) && bgfx::isValid(m_vb[0]); }
+    // Wesen mit eigenem Tileset in der Anordnung der Spielfiguren (links Mann, rechts Frau), ohne Frisur und Kleidung:
+    // ears 0 keine, 1 große spitze Ohren waagerecht (Goblin), 2 runde Ohren (Monster); glowEyes: gelbe Augen leuchten
+    bool loadCreature(const std::string& skinFile, bool female, int ears, bool glowEyes, f32 scale);
+    // Bewegung von außen setzen (mehrere Wesen teilen sich ein Modell)
+    void setAnim(f32 phase, f32 amp, f32 time, f32 run, f32 air) { m_phase = phase; m_amp = amp; m_time = time; m_run = run; m_air = air; m_swim = 0.f; m_swingT = 10.f; }
 
     // fwd/side: Geschwindigkeit (m/s) relativ zur Körperrichtung
     void update(f32 dt, f32 fwd, f32 side, f32 runSpeed, bool airborne, bool swimming);

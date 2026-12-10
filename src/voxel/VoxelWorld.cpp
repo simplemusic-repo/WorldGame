@@ -93,9 +93,8 @@ inline f32 cvNoise3(f32 x, f32 y, f32 z, u32 s) {
 }
 inline f32 cvNoise2(f32 x, f32 z, u32 s) { return cvNoise3(x, 0.5f, z, s); }
 
-} // namespace
-
-bool VoxelWorld::caveAir(i32 x, i32 y, i32 z, i32 top) {
+// Höhlen ohne Stollen und ohne Höhenbegrenzung (Rauschen, Kammern, Eingangsrampen)
+bool caveRaw(i32 x, i32 y, i32 z, i32 top) {
     if (y > top) return false;
     const i32 depth = top - y;
     if (depth > 52) return false;
@@ -119,9 +118,10 @@ bool VoxelWorld::caveAir(i32 x, i32 y, i32 z, i32 top) {
                 if (along < -1.f || along > 30.f) continue;
                 const f32 w = 1.6f + 0.5f * std::sin(along * 0.4f + (f32)cx);   // Breite schwankt
                 if (perp > w) continue;
-                const f32 want = along * 0.8f;   // etwa 40° hinab
-                const f32 lo = along < 6.f ? -1.f : want - 1.0f;   // vorn ein offener Einschnitt, dann Decke darüber
-                if ((f32)depth >= lo && (f32)depth <= want + 2.6f) return true;
+                // Rampe: der Boden fällt gleichmäßig (unter einem Block je Schritt), vorn offen, dann mit Decke
+                const f32 floorD = along * 0.8f + 0.6f;
+                const f32 lo = along < 6.f ? -1.f : floorD - 3.4f;
+                if ((f32)depth >= lo && (f32)depth <= floorD) return true;
             }
     }
     if (depth < 3) return false;
@@ -141,13 +141,7 @@ bool VoxelWorld::caveAir(i32 x, i32 y, i32 z, i32 top) {
     return false;
 }
 
-i32 VoxelWorld::caveFloor(i32 x, i32 z, i32 top) {
-    for (i32 y = top - 4; y > top - 52; --y)
-        if (caveAir(x, y, z, top) && caveAir(x, y + 1, z, top) && !caveAir(x, y - 1, z, top)) return y;   // Boden: y-1
-    return INT_MIN;
-}
 
-namespace {
 
 struct Gen {
     WorldData* W;
@@ -545,6 +539,79 @@ glm::vec3 leafTint(u8 b) {
 }
 
 } // namespace
+
+// ── Stollen: waagerecht in steile Hänge und Berge (je 96-m-Zelle höchstens einer) ──
+VoxelWorld::Adit VoxelWorld::aditOf(i32 cx, i32 cz) const {
+    struct Cache { f64 lat = 1e9, lon = 1e9; std::unordered_map<i64, Adit> map; };
+    thread_local Cache cache;
+    if (cache.lat != m_origin.lat0 || cache.lon != m_origin.lon0) { cache.map.clear(); cache.lat = m_origin.lat0; cache.lon = m_origin.lon0; }
+    const i64 k = ((i64)cx << 32) ^ (i64)(u32)cz;
+    if (auto it = cache.map.find(k); it != cache.map.end()) return it->second;
+    Adit a;
+    if (m_world && cvHash(cx, 7, cz, 101) < 0.45f) {
+        constexpr f32 kA = (f32)kAditCell;
+        const Gen g{ m_world, m_origin, m_coast, m_rivers };
+        const f32 ex = ((f32)cx + 0.3f + 0.4f * cvHash(cx, 8, cz, 103)) * kA, ez = ((f32)cz + 0.3f + 0.4f * cvHash(cx, 9, cz, 105)) * kA;
+        const i32 mx = (i32)std::floor(ex), mz = (i32)std::floor(ez);
+        const Col c0 = g.column(mx, mz, 1, 0);
+        if (c0.wtop <= c0.top + 1) {
+            // bergauf: die Richtung (von acht), in der das Gelände auf 8 m am stärksten steigt
+            int best = -1; i32 rise = 0;
+            for (int d = 0; d < 8; ++d) {
+                const f32 an = (f32)d * 0.785398f;
+                const i32 t = g.column(mx + (i32)std::lround(std::sin(an) * 8.f), mz + (i32)std::lround(std::cos(an) * 8.f), 1, 0).top;
+                if (t - c0.top > rise) { rise = t - c0.top; best = d; }
+            }
+            if (best >= 0 && rise >= 5) {
+                const f32 an = (f32)best * 0.785398f;
+                a.ux = std::sin(an); a.uz = std::cos(an);
+                // vor dem Mund frei (man kommt von unten heran)
+                const i32 tb = g.column(mx - (i32)std::lround(a.ux * 2.f), mz - (i32)std::lround(a.uz * 2.f), 1, 0).top;
+                if (tb <= c0.top + 1) {
+                    a.has = true; a.ex = (f32)mx + 0.5f; a.ez = (f32)mz + 0.5f; a.floorY = c0.top + 1;
+                    // Länge: in der eigenen Zelle bleiben (bis 34 m)
+                    f32 len = 34.f;
+                    const f32 x0 = (f32)cx * kA + 2.f, x1 = (f32)(cx + 1) * kA - 2.f, z0 = (f32)cz * kA + 2.f, z1 = (f32)(cz + 1) * kA - 2.f;
+                    for (f32 l = 0.f; l <= 34.f; l += 1.f) {
+                        const f32 px = a.ex + a.ux * l, pz = a.ez + a.uz * l;
+                        if (px < x0 + 3.f || px > x1 - 3.f || pz < z0 + 3.f || pz > z1 - 3.f) { len = l - 1.f; break; }
+                    }
+                    a.len = std::max(len, 8.f);
+                }
+            }
+        }
+    }
+    cache.map.emplace(k, a);
+    return a;
+}
+
+bool VoxelWorld::caveAirRaw(i32 x, i32 y, i32 z, i32 top) const {
+    if (y > top) return false;
+    if (caveRaw(x, y, z, top)) return true;
+    // Stollen (nur die eigene Zelle: er bleibt darin)
+    const Adit a = aditOf((i32)std::floor((f32)x / (f32)kAditCell), (i32)std::floor((f32)z / (f32)kAditCell));
+    if (!a.has || y < a.floorY || y > a.floorY + 3) return false;
+    const f32 rx = (f32)x + 0.5f - a.ex, rz = (f32)z + 0.5f - a.ez;
+    const f32 along = rx * a.ux + rz * a.uz, perp = std::abs(rx * a.uz - rz * a.ux);
+    if (along < -2.f || along > a.len) return false;
+    const bool hall = along > a.len - 6.f;   // am Ende eine kleine Halle
+    if (perp > (hall ? 3.2f : 1.4f)) return false;
+    return y <= a.floorY + (hall ? 3 : 2);
+}
+
+// Höhlenluft mit Sicherheit: in jeder Säule höchstens 3 Blöcke Luft übereinander (der Rest ist Boden).
+// Wer seitlich in einen Nachbarraum tritt, fällt so höchstens einen Block und kommt immer wieder hinauf.
+bool VoxelWorld::caveAir(i32 x, i32 y, i32 z, i32 top) const {
+    if (!caveAirRaw(x, y, z, top)) return false;
+    for (i32 k = 1; k <= 3; ++k) if (!caveAirRaw(x, y + k, z, top)) return true;
+    return false;
+}
+
+i32 VoxelWorld::caveFloor(i32 x, i32 z, i32 top) const {
+    for (i32 y = top - 2; y > top - 54; --y)
+        if (caveAir(x, y, z, top) && caveAir(x, y + 1, z, top) && !caveAir(x, y - 1, z, top)) return y;   // Boden: y-1
+    return INT_MIN;
+}
 
 // ─────────────────────────────────────────────────────────────
 VoxelWorld::~VoxelWorld() { shutdown(); }

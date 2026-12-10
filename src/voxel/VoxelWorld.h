@@ -90,8 +90,31 @@ public:
     struct Surface { i32 top = 0; bool water = false; u8 surf = 0; f32 forest = 0.f; bool desert = false; };
     [[nodiscard]] Surface surfaceAt(i32 x, i32 z) const;
     // Höhlen: ist der Block (unter der Oberfläche top) ausgehöhlt? Boden einer Höhle in dieser Säule (INT_MIN: keine)
-    static bool caveAir(i32 x, i32 y, i32 z, i32 top);
-    static i32 caveFloor(i32 x, i32 z, i32 top);
+    // (Gänge, Kammern, schräge Eingänge, waagerechte Stollen in Hängen; nie mehr als 3 Blöcke Luft übereinander)
+    [[nodiscard]] bool caveAir(i32 x, i32 y, i32 z, i32 top) const;
+    [[nodiscard]] i32 caveFloor(i32 x, i32 z, i32 top) const;
+    // Stollen einer 96-m-Zelle (Mund: Boden am Eingang, Richtung hinein)
+    static constexpr i32 kAditCellSize = 96;
+    [[nodiscard]] bool aditInCell(i32 cx, i32 cz, glm::vec3& mouth, glm::vec2& dir) const {
+        const Adit a = aditOf(cx, cz);
+        if (!a.has) return false;
+        mouth = { a.ex, (f32)a.floorY, a.ez }; dir = { a.ux, a.uz };
+        return true;
+    }
+    // Test: Mund eines Stollens in der Nähe (Boden am Eingang, Richtung hinein)
+    [[nodiscard]] bool findAdit(const glm::vec3& near, glm::vec3& mouth, glm::vec2& dir) const {
+        const i32 cx0 = (i32)std::floor(near.x / (f32)kAditCell), cz0 = (i32)std::floor(near.z / (f32)kAditCell);
+        for (i32 r = 0; r < 6; ++r)
+            for (i32 cz = cz0 - r; cz <= cz0 + r; ++cz)
+                for (i32 cx = cx0 - r; cx <= cx0 + r; ++cx) {
+                    if (std::max(std::abs(cx - cx0), std::abs(cz - cz0)) != r) continue;
+                    const Adit a = aditOf(cx, cz);
+                    if (!a.has) continue;
+                    mouth = { a.ex, (f32)a.floorY, a.ez }; dir = { a.ux, a.uz };
+                    return true;
+                }
+        return false;
+    }
     // Standhöhe (Welt-y) an einer Stelle: oberster fester Block unter yFrom
     // Ladefortschritt der Sicht: Anteil der gewünschten Stücke in der Nähe, die fertig sind (0…1)
     [[nodiscard]] f32 viewReady() const { return m_viewReady.load(); }
@@ -182,6 +205,10 @@ private:
     WorldData* m_world = nullptr;
     WorldOrigin m_origin;
     f32 m_lod0 = 128.f, m_maxDist = 20000.f;
+    static constexpr i32 kAditCell = 96;
+    struct Adit { bool has = false; f32 ex = 0.f, ez = 0.f, ux = 0.f, uz = 1.f, len = 0.f; i32 floorY = 0; };
+    [[nodiscard]] Adit aditOf(i32 cx, i32 cz) const;
+    [[nodiscard]] bool caveAirRaw(i32 x, i32 y, i32 z, i32 top) const;
     f32 m_alt = 0.f;
     std::atomic<f32> m_viewReady{ 0.f };
     std::vector<glm::vec3> m_layerCol;   // Höhe des Blickpunkts über dem Boden (Fliegen)
