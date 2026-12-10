@@ -1,5 +1,6 @@
 #pragma once
 #include "core/Types.h"
+#include "character/Look.h"
 
 #include <glm/glm.hpp>
 #include <string>
@@ -7,7 +8,8 @@
 
 // ─────────────────────────────────────────────────────────────
 //  FrontEnd.h  –  Vorbau wie in WoW: Einloggen → Charakterauswahl
-//  (bis zu 7 Charaktere) → Welt betreten; dazu „Charakter erstellen“.
+//  (bis zu 7 Charaktere) → Welt betreten; dazu „Charakter erstellen“
+//  (Volk und Name, danach Aussehen: Frisur, Haarfarbe, Bart, Bartfarbe).
 //
 //  Die Welt läuft dahinter weiter: beim Einloggen fährt die Kamera
 //  langsam um den Startort, in der Auswahl steht die gewählte Figur
@@ -25,21 +27,22 @@ class Characters;
 
 class FrontEnd {
 public:
-    enum class Screen { Login, Select, Create, InGame };
+    enum class Screen { Login, Select, Create, Appearance, InGame };
     enum class Action { None, EnterWorld, Quit };
 
     void init(GameMenu* menu, Characters* chars);
 
     [[nodiscard]] bool active() const { return screen != Screen::InGame; }
     void backToSelect();
+    void setNewLook(const Look& l, const std::string& name) { m_newLook = l; m_name = name; }   // Tests
 
     Action handleInput(Window& win, u32 sw, u32 sh, bool worldReady);
     void update(f32 dt);
     void draw(UiRenderer& ui, u32 sw, u32 sh, bool worldReady, f32 loadProgress);
 
-    // Haut der Figur, die gerade zu sehen ist (−1 = keine Figur zeigen)
-    [[nodiscard]] int previewSkin() const;
-    [[nodiscard]] bool showFigure() const { return screen == Screen::Select || screen == Screen::Create; }
+    // Aussehen der Figur, die gerade zu sehen ist (skin −1 = keine Figur zeigen)
+    [[nodiscard]] Look previewLook() const;
+    [[nodiscard]] bool showFigure() const { return screen == Screen::Select || screen == Screen::Create || screen == Screen::Appearance; }
 
     Screen screen = Screen::Login;
     f32 turn = 0.f;          // Drehung der Figur in der Auswahl (Knöpfe ◀ ▶ bzw. Ziehen)
@@ -48,6 +51,15 @@ private:
     bool button(int id, const glm::vec4& r, bool enabled = true);
     void drawButton(UiRenderer& ui, int id, const glm::vec4& r, const std::string& label, f32 px, bool enabled = true, bool primary = false);
     glm::vec4 slotRect(int i, u32 sw, u32 sh) const;
+    // Seite „Aussehen“: Felder (Auswahl mit Pfeilen, Farbfelder, Knöpfe)
+    struct LookLayout {
+        glm::vec4 panel, hairL, hairR, hairName, beardL, beardR, beardName, random, finish;
+        glm::vec4 hairSw[looks::kCount], beardSw[looks::kCount];
+        f32 hairLabelY, hairColLabelY, beardLabelY, beardColLabelY;
+    };
+    LookLayout lookLayout(u32 sw, u32 sh) const;
+    void turnInput(Window& win, u32 sw, u32 sh);   // Figur drehen (Knöpfe halten oder in der Mitte ziehen)
+    void drawSwatches(UiRenderer& ui, const glm::vec4* r, int sel, int idBase);
 
     GameMenu*   m_menu = nullptr;
     Characters* m_chars = nullptr;
@@ -58,7 +70,7 @@ private:
     int  m_hot = -1;
     // Erstellen
     std::string m_name;
-    int  m_newSkin = 0;
+    Look m_newLook = Look::defaults(0);
     std::string m_error;
     // Löschen bestätigen
     bool m_confirmDelete = false;

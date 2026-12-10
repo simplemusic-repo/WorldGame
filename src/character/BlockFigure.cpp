@@ -7,6 +7,7 @@
 #include <algorithm>
 #include <cmath>
 #include <vector>
+#include <string>
 
 namespace wg {
 
@@ -125,49 +126,197 @@ void BlockFigure::release() {
     if (bgfx::isValid(m_tex)) bgfx::destroy(m_tex);
     if (bgfx::isValid(m_sampler)) bgfx::destroy(m_sampler);
     m_ib = BGFX_INVALID_HANDLE; m_tex = BGFX_INVALID_HANDLE; m_sampler = BGFX_INVALID_HANDLE;
-    m_skin = -1;
+    m_loaded = false;
 }
 
-bool BlockFigure::load(const std::string& skinFile, int skin, bool reloadTexture) {
-    if (reloadTexture && bgfx::isValid(m_tex)) { bgfx::destroy(m_tex); m_tex = BGFX_INVALID_HANDLE; }
-    if (skin == m_skin && valid()) return true;
-    for (auto& vb : m_vb) { if (bgfx::isValid(vb)) bgfx::destroy(vb); vb = BGFX_INVALID_HANDLE; }
-    if (!bgfx::isValid(m_tex))
+namespace {
+// gefülltes Tileset im RAM (für jedes Aussehen wird eine bemalte Kopie hochgeladen)
+struct SkinCache { std::string path; std::vector<u8> rgba; int w = 0, h = 0; } g_skin;
+
+// Frisur und Bart als zusätzliche Quader am Kopf (Einheiten relativ zum Halsgelenk:
+// Kopf x ±4,25, y 0…10, z ±4,25, Gesicht vorn bei +z)
+void addLookParts(std::vector<FigVertex>& v, const PartDef& head, const Look& lk) {
+    using looks::Patch;
+    auto box = [&](glm::vec3 a, glm::vec3 b, const Patch& pt) {
+        PartDef d = head;
+        d.mn = glm::min(a, b);
+        d.mx = glm::max(a, b);
+        for (Rect& r : d.face) r = { pt.x0, pt.y0, pt.x1, pt.y1 };
+        addBox(v, d, 0.f);
+    };
+    const Patch& H = looks::kHairPatch;
+    const Patch& B = looks::kBeardPatch;
+    const Patch& T = looks::kTiePatch;
+    // Zopf/Strähne mit Band; x0..x1, y0..y1, z0..z1
+    auto tail = [&](f32 x0, f32 x1, f32 y0, f32 y1, f32 z0, f32 z1, f32 bandY) {
+        box({ x0, y0, z0 }, { x1, y1, z1 }, H);
+        if (bandY > -90.f) box({ x0 - 0.2f, bandY, z0 - 0.2f }, { x1 + 0.2f, bandY + 0.9f, z1 + 0.2f }, T);
+    };
+    if (lk.skin == 0) {
+        switch (lk.hair) {
+        case 2:   // Zopf
+            tail(-0.75f, 0.75f, -2.5f, 5.6f, -5.5f, -4.3f, 4.6f);
+            box({ -0.55f, -3.6f, -5.4f }, { 0.55f, -2.5f, -4.6f }, H);
+            break;
+        case 3:   // Dutt
+            box({ -1.9f, 9.6f, -3.6f }, { 1.9f, 12.0f, -0.4f }, H);
+            box({ -2.0f, 9.6f, -3.7f }, { 2.0f, 10.2f, -0.3f }, T);
+            break;
+        case 4:   // Irokese (vorn am höchsten)
+            box({ -0.8f, 9.8f, -4.5f }, { 0.8f, 11.4f, -1.5f }, H);
+            box({ -0.8f, 9.8f, -1.5f }, { 0.8f, 12.4f, 1.5f }, H);
+            box({ -0.8f, 9.8f, 1.5f }, { 0.8f, 13.0f, 4.5f }, H);
+            break;
+        case 5:   // lange Haare
+            box({ -4.55f, -3.5f, -4.8f }, { 4.55f, 9.8f, -3.0f }, H);
+            for (const f32 sx : { -1.f, 1.f }) box({ sx * 3.9f, 0.5f, -4.5f }, { sx * 4.65f, 9.6f, -1.0f }, H);
+            break;
+        case 6: {   // Stachelkopf
+            const glm::vec3 sp[6] = { { -2.6f, 2.1f, -2.6f }, { 2.6f, 1.9f, -2.4f }, { 0.f, 2.8f, 0.f },
+                                      { -2.6f, 1.7f, 2.3f }, { 2.6f, 2.0f, 2.2f }, { 0.f, 2.2f, -3.2f } };
+            for (const glm::vec3& q : sp) box({ q.x - 0.8f, 9.8f, q.z - 0.8f }, { q.x + 0.8f, 10.f + q.y, q.z + 0.8f }, H);
+            break;
+        }
+        case 7:   // Wikingerzöpfe vor den Ohren
+            for (const f32 sx : { -1.f, 1.f }) {
+                const f32 cx = sx * 4.85f;
+                tail(cx - 0.65f, cx + 0.65f, -4.5f, 5.5f, 0.9f, 2.2f, -1.2f);
+                box({ cx - 0.85f, 2.0f, 0.7f }, { cx + 0.85f, 2.8f, 2.4f }, T);
+            }
+            break;
+        case 8:   // Wuschelkopf
+            box({ -4.8f, 6.0f, -4.8f }, { 4.8f, 11.2f, 3.4f }, H);
+            box({ -4.5f, 8.2f, 3.6f }, { 4.5f, 10.6f, 4.85f }, H);
+            break;
+        case 9:   // Tolle
+            box({ -3.4f, 9.7f, 0.0f }, { 3.4f, 11.4f, 5.0f }, H);
+            box({ -2.8f, 11.4f, 1.5f }, { 2.8f, 12.4f, 5.4f }, H);
+            break;
+        default: break;   // 0 klassisch, 1 Haarkranz (nur gemalt)
+        }
+        switch (lk.beard) {
+        case 3:   // Spitzbart
+            box({ -1.0f, -1.6f, 3.5f }, { 1.0f, 0.4f, 4.6f }, B);
+            box({ -0.6f, -2.6f, 3.7f }, { 0.6f, -1.6f, 4.4f }, B);
+            break;
+        case 4:   // langer Bart
+            box({ -3.4f, -4.5f, 3.0f }, { 3.4f, 0.6f, 4.9f }, B);
+            box({ -2.4f, -6.5f, 3.3f }, { 2.4f, -4.5f, 4.7f }, B);
+            box({ -1.2f, -7.8f, 3.6f }, { 1.2f, -6.5f, 4.4f }, B);
+            break;
+        case 5:   // Zwirbelbart: Spitzen nach außen und oben
+            for (const f32 sx : { -1.f, 1.f }) {
+                box({ sx * 2.0f, 3.2f, 4.25f }, { sx * 3.9f, 3.9f, 4.75f }, B);
+                box({ sx * 3.4f, 3.9f, 4.25f }, { sx * 4.2f, 5.0f, 4.7f }, B);
+            }
+            break;
+        case 6:   // geflochtener Bart mit Ringen
+            box({ -0.9f, -6.5f, 3.4f }, { 0.9f, 0.5f, 4.6f }, B);
+            box({ -1.1f, -1.8f, 3.2f }, { 1.1f, -1.1f, 4.8f }, T);
+            box({ -1.1f, -4.0f, 3.2f }, { 1.1f, -3.3f, 4.8f }, T);
+            box({ -0.6f, -7.4f, 3.6f }, { 0.6f, -6.5f, 4.4f }, B);
+            break;
+        case 9:   // Zauberbart, gegabelt
+            box({ -2.6f, -1.5f, 3.1f }, { 2.6f, 0.6f, 4.8f }, B);
+            for (const f32 sx : { -1.f, 1.f }) {
+                box({ sx * 0.3f, -6.0f, 3.2f }, { sx * 2.4f, -1.5f, 4.7f }, B);
+                box({ sx * 0.7f, -7.8f, 3.4f }, { sx * 2.0f, -6.0f, 4.5f }, B);
+            }
+            break;
+        default: break;   // Vollbart, ohne, Schnurrbart, Stoppeln, Backenbart: nur gemalt
+        }
+        return;
+    }
+    // Gnomin
+    switch (lk.hair) {
+    case 0:   // zwei Zöpfe seitlich am Hinterkopf
+        for (const f32 sx : { -1.f, 1.f })
+            tail(sx * 4.25f - 0.8f + sx * 0.8f, sx * 4.25f + 0.8f + sx * 0.8f, -3.0f, 6.0f, -3.4f, -1.8f, 3.0f);
+        break;
+    case 1:   // Pferdeschwanz
+        tail(-0.9f, 0.9f, -4.5f, 6.2f, -5.8f, -4.5f, 5.4f);
+        box({ -0.6f, -5.6f, -5.6f }, { 0.6f, -4.5f, -4.8f }, H);
+        break;
+    case 2:   // lang und offen
+        box({ -4.55f, -5.5f, -4.8f }, { 4.55f, 9.8f, -2.8f }, H);
+        for (const f32 sx : { -1.f, 1.f }) box({ sx * 3.9f, -1.5f, -4.5f }, { sx * 4.7f, 9.5f, -0.8f }, H);
+        break;
+    case 3:   // Dutt
+        box({ -2.0f, 9.6f, -3.8f }, { 2.0f, 12.4f, -0.6f }, H);
+        box({ -2.1f, 9.6f, -3.9f }, { 2.1f, 10.2f, -0.5f }, T);
+        break;
+    case 4:   // zwei Dutts
+        for (const f32 sx : { -1.f, 1.f }) {
+            box({ sx * 1.4f, 9.4f, -1.8f }, { sx * 4.4f, 12.2f, 1.2f }, H);
+            box({ sx * 1.3f, 9.4f, -1.9f }, { sx * 4.5f, 10.0f, 1.3f }, T);
+        }
+        break;
+    case 5:   // Bob
+        box({ -4.75f, 3.0f, -4.75f }, { 4.75f, 10.5f, 2.5f }, H);
+        box({ -4.4f, 8.0f, 3.6f }, { 4.4f, 10.4f, 4.8f }, H);
+        break;
+    case 6:   // Seitenzopf über die Schulter nach vorn
+        box({ 4.25f, 2.6f, 0.4f }, { 5.4f, 6.6f, 1.9f }, H);
+        box({ 3.6f, 0.8f, 1.5f }, { 5.3f, 2.6f, 4.4f }, H);
+        tail(3.0f, 4.3f, -5.0f, 0.8f, 3.1f, 4.4f, -1.6f);
+        box({ 3.2f, -6.0f, 3.3f }, { 4.1f, -5.0f, 4.2f }, H);
+        break;
+    case 7:   // hoher Pferdeschwanz
+        box({ -1.0f, 9.4f, -4.0f }, { 1.0f, 11.0f, -2.2f }, T);
+        box({ -0.9f, 10.2f, -5.6f }, { 0.9f, 11.6f, -3.4f }, H);
+        box({ -0.9f, 1.0f, -6.0f }, { 0.9f, 10.6f, -4.6f }, H);
+        box({ -0.6f, 0.0f, -5.9f }, { 0.6f, 1.0f, -4.9f }, H);
+        break;
+    case 8:   // lange Zöpfe mit mehreren Bändern
+        for (const f32 sx : { -1.f, 1.f }) {
+            const f32 x0 = sx * 4.25f - 0.8f + sx * 0.8f, x1 = sx * 4.25f + 0.8f + sx * 0.8f;
+            tail(x0, x1, -9.0f, 6.0f, -3.4f, -1.8f, 3.0f);
+            box({ x0 - 0.2f, -2.0f, -3.6f }, { x1 + 0.2f, -1.2f, -1.6f }, T);
+            box({ x0 - 0.2f, -7.0f, -3.6f }, { x1 + 0.2f, -6.2f, -1.6f }, T);
+        }
+        break;
+    case 9:   // Lockenmähne
+        box({ -5.2f, -1.5f, -5.3f }, { 5.2f, 11.0f, 2.0f }, H);
+        box({ -4.6f, 8.2f, 3.6f }, { 4.6f, 11.0f, 4.9f }, H);
+        break;
+    default: break;
+    }
+}
+} // namespace
+
+bool BlockFigure::load(const std::string& skinFile, const Look& lookIn, bool reloadTexture) {
+    Look look = lookIn;
+    look.skin = std::clamp(look.skin, 0, 1);
+    if (!reloadTexture && m_loaded && look == m_look && valid()) return true;
+    if (reloadTexture || g_skin.path != skinFile || g_skin.rgba.empty()) {
         // heller Hintergrund des Tilesets (zwischen Fingern, an Rändern) mit Hautfarbe der Nachbarn füllen
-        m_tex = loadTextureFilled(skinFile, 244, 245, 237, 40, BGFX_SAMPLER_U_CLAMP | BGFX_SAMPLER_V_CLAMP);
+        g_skin = {};
+        g_skin.path = skinFile;
+        if (!loadImageFilled(skinFile, 244, 245, 237, 40, g_skin.rgba, g_skin.w, g_skin.h)) g_skin.rgba.clear();
+    }
+    if (bgfx::isValid(m_tex)) { bgfx::destroy(m_tex); m_tex = BGFX_INVALID_HANDLE; }
+    if (!g_skin.rgba.empty()) {
+        std::vector<u8> img = g_skin.rgba;
+        looks::paint(img, g_skin.w, g_skin.h, look);
+        m_tex = createTextureRGBA(std::move(img), g_skin.w, g_skin.h, BGFX_SAMPLER_U_CLAMP | BGFX_SAMPLER_V_CLAMP);
+    }
+    for (auto& vb : m_vb) { if (bgfx::isValid(vb)) bgfx::destroy(vb); vb = BGFX_INVALID_HANDLE; }
     if (!bgfx::isValid(m_sampler)) m_sampler = bgfx::createUniform("s_skin", bgfx::UniformType::Sampler);
     for (int p = 0; p < Count; ++p) {
         std::vector<FigVertex> v;
-        const PartDef& pd = kSkinParts[std::clamp(skin, 0, 1)][p];
+        const PartDef& pd = kSkinParts[look.skin][p];
         addBox(v, pd, 0.f);
-        if (skin == 1 && p == Head) {
-            // Gnomin: zwei Zöpfe seitlich am Hinterkopf (Haarfarbe aus dem Feld oben auf dem Kopf)
-            const Rect hair = pd.face[2];
-            const Rect hairS{ hair.x0 + (hair.x1 - hair.x0) * 0.35f, hair.y0 + (hair.y1 - hair.y0) * 0.1f,
-                              hair.x0 + (hair.x1 - hair.x0) * 0.65f, hair.y0 + (hair.y1 - hair.y0) * 0.4f };
-            for (const f32 sx : { -1.f, 1.f }) {
-                PartDef tail = pd;
-                tail.mn = { sx * 4.25f - 0.8f + sx * 0.8f, -3.0f, -3.4f };
-                tail.mx = { sx * 4.25f + 0.8f + sx * 0.8f, 6.0f, -1.8f };
-                for (Rect& r : tail.face) r = hairS;
-                addBox(v, tail, 0.f);
-                PartDef band = pd;   // Haarband
-                band.mn = { tail.mn.x - 0.2f, 3.0f, tail.mn.z - 0.2f };
-                band.mx = { tail.mx.x + 0.2f, 4.0f, tail.mx.z + 0.2f };
-                const Rect bandR{ hair.x0 + 2.f, hair.y0 + 2.f, hair.x0 + 8.f, hair.y0 + 8.f };   // dunkle Ecke des Haarfelds
-                for (Rect& r : band.face) r = bandR;
-                addBox(v, band, 0.f);
-            }
-        }
+        if (p == Head) addLookParts(v, pd, look);
         m_quads[p] = (u32)(v.size() / 4);
         m_vb[p] = bgfx::createVertexBuffer(bgfx::copy(v.data(), (u32)(v.size() * sizeof(FigVertex))), FigVertex::layout);
     }
     if (!bgfx::isValid(m_ib)) {
         std::vector<u16> idx;
-        for (u16 f = 0; f < 6 * 5; ++f) for (u16 k : { 0, 1, 2, 0, 2, 3 }) idx.push_back((u16)(f * 4 + k));
+        for (u16 f = 0; f < 6 * 40; ++f) for (u16 k : { 0, 1, 2, 0, 2, 3 }) idx.push_back((u16)(f * 4 + k));
         m_ib = bgfx::createIndexBuffer(bgfx::copy(idx.data(), (u32)(idx.size() * sizeof(u16))));
     }
-    m_skin = skin;
+    m_look = look;
+    m_loaded = true;
     return valid();
 }
 

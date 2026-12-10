@@ -8,13 +8,15 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <cstdlib>
 
 namespace wg {
 
 namespace {
 // Knopf-Kennungen
 enum : int { BLogin = 1, BQuit, BBack, BEnter, BCreate, BDelete, BLeft, BRight, BYes, BNo,
-             BGnom, BGnomin, BMake, BCancel, BSlot0 = 100 };
+             BGnom, BGnomin, BMake, BCancel, BHairL, BHairR, BBeardL, BBeardR, BRandom, BFinish, BLookBack,
+             BSlot0 = 100, BHairSw0 = 200, BBeardSw0 = 220 };
 
 const glm::vec4 kTextLight(0.94f, 0.98f, 1.f, 1.f);
 const glm::vec4 kTeal(0.48f, 0.70f, 1.f, 1.f);   // Akzent: leuchtendes Himmelblau
@@ -48,11 +50,65 @@ void FrontEnd::backToSelect() {
     turn = 0.f;
 }
 
-int FrontEnd::previewSkin() const {
-    if (screen == Screen::Create) return m_newSkin;
+Look FrontEnd::previewLook() const {
+    if (screen == Screen::Create || screen == Screen::Appearance) return m_newLook;
     if (screen == Screen::Select && m_chars && !m_chars->list.empty())
-        return m_chars->list[(size_t)std::clamp(m_chars->selected, 0, (int)m_chars->list.size() - 1)].skin;
-    return -1;
+        return m_chars->list[(size_t)std::clamp(m_chars->selected, 0, (int)m_chars->list.size() - 1)].look();
+    Look none;
+    none.skin = -1;
+    return none;
+}
+
+FrontEnd::LookLayout FrontEnd::lookLayout(u32 sw, u32 sh) const {
+    const f32 s = (f32)sh / 1080.f;
+    const f32 H = (f32)sh;
+    (void)sw;
+    LookLayout L{};
+    const bool gnom = m_newLook.skin == 0;
+    const f32 pw = 520.f * s, px = 80.f * s;
+    const f32 ph = (gnom ? 660.f : 460.f) * s;
+    const f32 py = std::max(70.f * s, H * 0.5f - ph * 0.5f - 30.f * s);
+    L.panel = { px, py, pw, ph };
+    const f32 x0 = px + 44.f * s, iw = pw - 88.f * s;
+    auto selector = [&](f32 y, glm::vec4& l, glm::vec4& r, glm::vec4& name) {
+        l = { x0, y, 58.f * s, 54.f * s };
+        r = { x0 + iw - 58.f * s, y, 58.f * s, 54.f * s };
+        name = { x0 + 66.f * s, y, iw - 132.f * s, 54.f * s };
+    };
+    auto swatches = [&](f32 y, glm::vec4* out) {
+        const f32 gap = 8.f * s, sz = (iw - gap * (looks::kCount - 1)) / looks::kCount;
+        for (int i = 0; i < looks::kCount; ++i) out[i] = { x0 + (f32)i * (sz + gap), y, sz, sz };
+    };
+    f32 y = py + 62.f * s;
+    L.hairLabelY = y;            selector(y + 34.f * s, L.hairL, L.hairR, L.hairName);
+    y += 108.f * s;
+    L.hairColLabelY = y;         swatches(y + 34.f * s, L.hairSw);
+    y += 100.f * s;
+    if (gnom) {
+        L.beardLabelY = y;       selector(y + 34.f * s, L.beardL, L.beardR, L.beardName);
+        y += 108.f * s;
+        L.beardColLabelY = y;    swatches(y + 34.f * s, L.beardSw);
+        y += 100.f * s;
+    }
+    L.random = { x0, y + 14.f * s, iw * 0.42f, 58.f * s };
+    L.finish = { x0 + iw * 0.46f, y + 12.f * s, iw * 0.54f, 62.f * s };
+    return L;
+}
+
+void FrontEnd::turnInput(Window& win, u32 sw, u32 sh) {
+    const f32 s = (f32)sh / 1080.f;
+    const f32 W = (f32)sw, H = (f32)sh;
+    const glm::vec4 rL(W * 0.5f - 64.f * s, H - 66.f * s, 56.f * s, 46.f * s), rR(W * 0.5f + 8.f * s, H - 66.f * s, 56.f * s, 46.f * s);
+    const bool holdL = win.mouseButtonDown(SDL_BUTTON_LEFT) && inside(rL, m_mx, m_my);
+    const bool holdR = win.mouseButtonDown(SDL_BUTTON_LEFT) && inside(rR, m_mx, m_my);
+    if (inside(rL, m_mx, m_my)) m_hot = BLeft;
+    if (inside(rR, m_mx, m_my)) m_hot = BRight;
+    m_turnVel = holdL ? -2.2f : holdR ? 2.2f : 0.f;
+    if (win.mouseButtonDown(SDL_BUTTON_LEFT) && m_mx > W * 0.3f && m_mx < W * 0.65f && m_my < H - 170.f * s) {
+        i32 dx = 0, dy = 0;
+        win.mouseRelMotion(dx, dy);
+        turn += (f32)dx * 0.012f;
+    }
 }
 
 bool FrontEnd::button(int id, const glm::vec4& r, bool enabled) {
@@ -112,19 +168,8 @@ FrontEnd::Action FrontEnd::handleInput(Window& win, u32 sw, u32 sh, bool worldRe
         if (button(BCreate, rCreate, !ch.full())) { screen = Screen::Create; m_screenFade = 0.f; m_name.clear(); m_error.clear(); }
         if (button(BDelete, rDelete, n > 0)) m_confirmDelete = true;
         const glm::vec4 rEnter(W * 0.5f - 180.f * s, H - 150.f * s, 360.f * s, 70.f * s);
-        const glm::vec4 rL(W * 0.5f - 64.f * s, H - 66.f * s, 56.f * s, 46.f * s), rR(W * 0.5f + 8.f * s, H - 66.f * s, 56.f * s, 46.f * s);
         if ((button(BEnter, rEnter, n > 0 && worldReady) || (enter && n > 0 && worldReady))) return Action::EnterWorld;
-        // drehen: Knöpfe gedrückt halten oder mit der Maus in der Bildmitte ziehen
-        const bool holdL = win.mouseButtonDown(SDL_BUTTON_LEFT) && inside(rL, m_mx, m_my);
-        const bool holdR = win.mouseButtonDown(SDL_BUTTON_LEFT) && inside(rR, m_mx, m_my);
-        if (inside(rL, m_mx, m_my)) m_hot = BLeft;
-        if (inside(rR, m_mx, m_my)) m_hot = BRight;
-        m_turnVel = holdL ? -2.2f : holdR ? 2.2f : 0.f;
-        if (win.mouseButtonDown(SDL_BUTTON_LEFT) && m_mx > W * 0.3f && m_mx < W * 0.65f && m_my < H - 170.f * s) {
-            i32 dx = 0, dy = 0;
-            win.mouseRelMotion(dx, dy);
-            turn += (f32)dx * 0.012f;
-        }
+        turnInput(win, sw, sh);   // drehen: Knöpfe gedrückt halten oder mit der Maus in der Bildmitte ziehen
         if (button(BBack, rBack) || esc) { screen = Screen::Login; m_screenFade = 0.f; }
         break;
     }
@@ -140,8 +185,8 @@ FrontEnd::Action FrontEnd::handleInput(Window& win, u32 sw, u32 sh, bool worldRe
         const f32 px = 80.f * s, py = H * 0.24f, pw = 480.f * s;
         const glm::vec4 rGnom(px + 44.f * s, py + 110.f * s, (pw - 108.f * s) * 0.5f, 58.f * s);
         const glm::vec4 rGnomin(rGnom.x + rGnom.z + 20.f * s, rGnom.y, rGnom.z, rGnom.w);
-        if (button(BGnom, rGnom)) m_newSkin = 0;
-        if (button(BGnomin, rGnomin)) m_newSkin = 1;
+        if (button(BGnom, rGnom) && m_newLook.skin != 0) m_newLook = Look::defaults(0);
+        if (button(BGnomin, rGnomin) && m_newLook.skin != 1) m_newLook = Look::defaults(1);
         const glm::vec4 rMake(px + 44.f * s, py + 330.f * s, pw - 88.f * s, 62.f * s);
         if (button(BMake, rMake) || enter) {
             std::string nm = m_name;
@@ -149,9 +194,36 @@ FrontEnd::Action FrontEnd::handleInput(Window& win, u32 sw, u32 sh, bool worldRe
             while (!nm.empty() && nm.front() == ' ') nm.erase(nm.begin());
             if (ch.full()) m_error = "Alle sieben Plätze sind belegt";
             else if (!ch.nameOk(nm)) m_error = utf8Len(nm) < 2 || utf8Len(nm) > 16 ? "Name: 2 bis 16 Zeichen" : "Diesen Namen gibt es schon";
-            else { ch.add(nm, m_newSkin); screen = Screen::Select; m_screenFade = 0.f; turn = 0.f; }
+            else { m_name = nm; screen = Screen::Appearance; m_screenFade = 0.f; turn = 0.f; }   // weiter: Aussehen
         }
         if (button(BCancel, rBack) || esc) { screen = ch.list.empty() ? Screen::Login : Screen::Select; m_screenFade = 0.f; }
+        break;
+    }
+    case Screen::Appearance: {
+        const LookLayout L = lookLayout(sw, sh);
+        Look& lk = m_newLook;
+        const int K = looks::kCount;
+        if (button(BHairL, L.hairL)) lk.hair = (lk.hair + K - 1) % K;
+        if (button(BHairR, L.hairR) || button(BHairL + 1000, L.hairName)) lk.hair = (lk.hair + 1) % K;
+        for (int i = 0; i < K; ++i) if (button(BHairSw0 + i, L.hairSw[i])) lk.hairCol = i;
+        if (lk.skin == 0) {
+            if (button(BBeardL, L.beardL)) lk.beard = (lk.beard + K - 1) % K;
+            if (button(BBeardR, L.beardR) || button(BBeardL + 1000, L.beardName)) lk.beard = (lk.beard + 1) % K;
+            for (int i = 0; i < K; ++i) if (button(BBeardSw0 + i, L.beardSw[i])) lk.beardCol = i;
+        }
+        if (button(BRandom, L.random)) {
+            lk.hair = std::rand() % K; lk.hairCol = std::rand() % K;
+            lk.beard = std::rand() % K; lk.beardCol = std::rand() % 3 == 0 ? std::rand() % K : lk.hairCol;
+        }
+        if (button(BFinish, L.finish) || enter) {
+            if (ch.full()) m_error = "Alle sieben Plätze sind belegt";
+            else if (!ch.nameOk(m_name)) m_error = "Diesen Namen gibt es schon";
+            else { ch.add(m_name, lk); screen = Screen::Select; m_screenFade = 0.f; turn = 0.f; break; }
+            screen = Screen::Create; m_screenFade = 0.f;   // Fehler beim Namen: zurück zum Namen
+            break;
+        }
+        turnInput(win, sw, sh);
+        if (button(BLookBack, rBack) || esc) { screen = Screen::Create; m_screenFade = 0.f; }
         break;
     }
     default: break;
@@ -333,8 +405,8 @@ void FrontEnd::draw(UiRenderer& ui, u32 sw, u32 sh, bool worldReady, f32 loadPro
         xf.draw(ui, px + 44.f * s, py + 66.f * s, 24.f * s, "Volk", label);
         const glm::vec4 rGnom(px + 44.f * s, py + 110.f * s, (pw - 108.f * s) * 0.5f, 58.f * s);
         const glm::vec4 rGnomin(rGnom.x + rGnom.z + 20.f * s, rGnom.y, rGnom.z, rGnom.w);
-        drawButton(ui, BGnom, rGnom, "Gnom", 24.f * s, true, m_newSkin == 0);
-        drawButton(ui, BGnomin, rGnomin, "Gnomin", 24.f * s, true, m_newSkin == 1);
+        drawButton(ui, BGnom, rGnom, "Gnom", 24.f * s, true, m_newLook.skin == 0);
+        drawButton(ui, BGnomin, rGnomin, "Gnomin", 24.f * s, true, m_newLook.skin == 1);
 
         xf.draw(ui, px + 44.f * s, py + 196.f * s, 24.f * s, "Name", label);
         const glm::vec4 box(px + 44.f * s, py + 232.f * s, pw - 88.f * s, 52.f * s);
@@ -350,8 +422,75 @@ void FrontEnd::draw(UiRenderer& ui, u32 sw, u32 sh, bool worldReady, f32 loadPro
         } else xf.draw(ui, box.x, box.y + box.w + 10.f * s, 19.f * s, "2 bis 16 Zeichen", small);
 
         const glm::vec4 rMake(px + 44.f * s, py + 330.f * s, pw - 88.f * s, 62.f * s);
-        drawButton(ui, BMake, rMake, "Erstellen", 28.f * s, true, true);
+        drawButton(ui, BMake, rMake, "Weiter", 28.f * s, true, true);
         drawButton(ui, BCancel, rBack, "Zurück", 26.f * s);
+        return;
+    }
+
+    if (screen == Screen::Appearance) {
+        const LookLayout L = lookLayout(sw, sh);
+        const glm::vec4& P = L.panel;
+        ui.nineSlice(P.x, P.y, P.z, P.w, m_menu->panelTex(), { 256, 256 }, 72.f, 72.f * s, { 1, 1, 1, ca });
+        const f32 tw = 300.f * s, th = 70.f * s;
+        ui.nineSlice(P.x + (P.z - tw) * 0.5f, P.y - th * 0.42f, tw, th, m_menu->plaqueTex(), { 320, 96 }, 44.f, 40.f * s, { 1, 1, 1, ca });
+        TextStyle plq;
+        plq.color = { 0.08f, 0.13f, 0.20f, ca };
+        plq.outline = { 0.92f, 0.97f, 1.f, 0.55f * ca };
+        plq.outlineWidth = 0.06f;
+        tf.drawCentered(ui, P.x + P.z * 0.5f, P.y - th * 0.42f + th * 0.5f, 30.f * s, "Aussehen", plq);
+        const Look& lk = m_newLook;
+        const f32 lx = P.x + 44.f * s;
+        auto selector = [&](int idL, int idR, const glm::vec4& l, const glm::vec4& r, const glm::vec4& nm, const char* text) {
+            drawButton(ui, idL, l, "<", 28.f * s);
+            drawButton(ui, idR, r, ">", 28.f * s);
+            const f32 h = m_hover.count(idL + 1000) ? m_hover[idL + 1000] : 0.f;
+            ui.rect(nm.x, nm.y, nm.z, nm.w, { 0.30f, 0.38f, 0.46f, (0.55f + 0.3f * h) * ca });
+            ui.rect(nm.x + 2 * s, nm.y + 2 * s, nm.z - 4 * s, nm.w - 4 * s, { 0.05f + 0.04f * h, 0.08f + 0.05f * h, 0.12f + 0.06f * h, 0.92f * ca });
+            TextStyle t = label;
+            t.color = kTeal; t.color.a = ca;
+            xf.drawCentered(ui, nm.x + nm.z * 0.5f, nm.y + nm.w * 0.5f, 25.f * s, text, t);
+        };
+        char b[96];
+        std::snprintf(b, sizeof b, "Frisur  (%d/%d)", lk.hair + 1, looks::kCount);
+        xf.draw(ui, lx, L.hairLabelY, 24.f * s, b, label);
+        selector(BHairL, BHairR, L.hairL, L.hairR, L.hairName, looks::hairName(lk.skin, lk.hair));
+        std::snprintf(b, sizeof b, "Haarfarbe: %s", looks::colorName(lk.hairCol));
+        xf.draw(ui, lx, L.hairColLabelY, 24.f * s, b, label);
+        drawSwatches(ui, L.hairSw, lk.hairCol, BHairSw0);
+        if (lk.skin == 0) {
+            std::snprintf(b, sizeof b, "Bart  (%d/%d)", lk.beard + 1, looks::kCount);
+            xf.draw(ui, lx, L.beardLabelY, 24.f * s, b, label);
+            selector(BBeardL, BBeardR, L.beardL, L.beardR, L.beardName, looks::beardName(lk.beard));
+            std::snprintf(b, sizeof b, "Bartfarbe: %s", looks::colorName(lk.beardCol));
+            xf.draw(ui, lx, L.beardColLabelY, 24.f * s, b, label);
+            drawSwatches(ui, L.beardSw, lk.beardCol, BBeardSw0);
+        }
+        drawButton(ui, BRandom, L.random, "Zufällig", 24.f * s);
+        drawButton(ui, BFinish, L.finish, "Erstellen", 28.f * s, true, true);
+        xf.drawCentered(ui, P.x + P.z * 0.5f, P.y + P.w + 26.f * s, 19.f * s, m_name + "  ·  " + (lk.skin == 0 ? "Gnom" : "Gnomin"), small);
+        // drehen wie in der Auswahl
+        const glm::vec4 rL(W * 0.5f - 64.f * s, H - 66.f * s, 56.f * s, 46.f * s), rR(W * 0.5f + 8.f * s, H - 66.f * s, 56.f * s, 46.f * s);
+        drawButton(ui, BLeft, rL, "<", 28.f * s);
+        drawButton(ui, BRight, rR, ">", 28.f * s);
+        drawButton(ui, BLookBack, rBack, "Zurück", 26.f * s);
+    }
+}
+
+void FrontEnd::drawSwatches(UiRenderer& ui, const glm::vec4* r, int sel, int idBase) {
+    const f32 a = m_fade * m_screenFade;
+    for (int i = 0; i < looks::kCount; ++i) {
+        const glm::vec4& q = r[i];
+        const f32 h = m_hover.count(idBase + i) ? m_hover[idBase + i] : 0.f;
+        const f32 g = (q.w * 0.06f) * h;   // beim Überfahren leicht größer
+        const glm::vec4 b(q.x - g, q.y - g, q.z + 2 * g, q.w + 2 * g);
+        const f32 e = q.w * 0.08f;
+        if (i == sel)
+            ui.nineSlice(b.x - 10 * e, b.y - 10 * e, b.z + 20 * e, b.w + 20 * e, m_menu->glowTex(), { 128, 64 }, 30.f, 8.f * e,
+                         { 0.95f, 0.22f, 0.26f, 0.8f * a });
+        ui.rect(b.x, b.y, b.z, b.w, i == sel ? glm::vec4(0.98f, 0.92f, 0.80f, a) : glm::vec4(0.04f, 0.05f, 0.07f, 0.95f * a));
+        const glm::vec3 c = looks::color(i);
+        ui.rect(b.x + e, b.y + e, b.z - 2 * e, b.w - 2 * e, { c, a });
+        ui.rect(b.x + e, b.y + e, b.z - 2 * e, (b.w - 2 * e) * 0.35f, { 1.f, 1.f, 1.f, 0.18f * a });   // Glanz oben
     }
 }
 

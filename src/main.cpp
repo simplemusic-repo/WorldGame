@@ -301,7 +301,9 @@ int main(int /*argc*/, char** /*argv*/) {
     struct Hero { int skin; const char* name; };
     const Hero heroes[] = { { 0, "Gnom Tüftler" }, { 1, "Gnomin Funke" } };
     wg::BlockFigure figure;
-    int heroSkin = std::getenv("WG_SKIN") ? std::atoi(std::getenv("WG_SKIN")) : 0;   // Test: WG_SKIN=1 Gnomin
+    wg::Look heroLook = wg::Look::defaults(std::getenv("WG_SKIN") ? std::clamp(std::atoi(std::getenv("WG_SKIN")), 0, 1) : 0);   // Test: WG_SKIN=1 Gnomin
+    if (const char* lv = std::getenv("WG_LOOK"))   // Test: WG_LOOK=Frisur,Haarfarbe,Bart,Bartfarbe
+        std::sscanf(lv, "%d,%d,%d,%d", &heroLook.hair, &heroLook.hairCol, &heroLook.beard, &heroLook.beardCol);
     std::vector<std::unique_ptr<wg::BlockFigure>> previews;
     for (size_t i = 0; i < sizeof(heroes) / sizeof(heroes[0]); ++i) previews.push_back(std::make_unique<wg::BlockFigure>());
     bgfx::TextureHandle moonTex = BGFX_INVALID_HANDLE, starTex = BGFX_INVALID_HANDLE;
@@ -326,7 +328,7 @@ int main(int /*argc*/, char** /*argv*/) {
             layerIcon[i] = wg::loadTextureMipmapped(layerFiles[(size_t)i]);
         }
         const std::string skins = wg::Theme::file("skins/gnome_skins.jpg");
-        figure.load(skins, heroSkin, true);
+        figure.load(skins, heroLook, true);
         for (size_t i = 0; i < previews.size(); ++i) previews[i]->load(skins, heroes[i].skin, true);
         if (bgfx::isValid(moonTex)) bgfx::destroy(moonTex);
         if (bgfx::isValid(starTex)) bgfx::destroy(starTex);
@@ -362,8 +364,11 @@ int main(int /*argc*/, char** /*argv*/) {
         if (std::getenv(tv)) front.screen = wg::FrontEnd::Screen::InGame;   // Tests: direkt ins Spiel
     if (const char* fs = std::getenv("WG_FRONT"))   // Test: Seite des Vorbaus zeigen (login/select/create)
         front.screen = !std::strcmp(fs, "select") ? wg::FrontEnd::Screen::Select
-                     : !std::strcmp(fs, "create") ? wg::FrontEnd::Screen::Create : wg::FrontEnd::Screen::Login;
-    int shownSkin = heroSkin;
+                     : !std::strcmp(fs, "create") ? wg::FrontEnd::Screen::Create
+                     : !std::strcmp(fs, "look") ? wg::FrontEnd::Screen::Appearance : wg::FrontEnd::Screen::Login;
+    front.setNewLook(heroLook, "Tüftli");
+    if (const char* tt = std::getenv("WG_TURN")) front.turn = (f32)std::atof(tt);   // Test: Figur gedreht zeigen
+    wg::Look shownLook = heroLook;
     f32 charSaveT = 0.f;
 
     wg::Footpaths   footpaths;    // Trampelpfade, die durch Laufen entstehen (gespeichert)
@@ -580,7 +585,7 @@ int main(int /*argc*/, char** /*argv*/) {
             case wg::FrontEnd::Action::Quit: window.requestClose(); break;
             case wg::FrontEnd::Action::EnterWorld:
                 if (wg::CharInfo* c = chars.current()) {
-                    heroSkin = c->skin;
+                    heroLook = c->look();
                     if (c->hasPos) {   // dort weiterspielen, wo der Charakter zuletzt war
                         travelTo(c->lat, c->lon);
                         placeAt(0.5f, 0.5f, c->heading);
@@ -625,9 +630,9 @@ int main(int /*argc*/, char** /*argv*/) {
                 if (worldReady) { double la, lo; origin.toLatLon(player.position(), la, lo); worldMap.setOpen(true, la, lo); }
                 break;
             case wg::GameMenu::Action::SelectCharacter:
-                heroSkin = heroes[std::clamp(menu.selectedCharacter, 0, 1)].skin;
-                figure.load(wg::Theme::file("skins/gnome_skins.jpg"), heroSkin);
-                shownSkin = heroSkin;
+                heroLook = wg::Look::defaults(heroes[std::clamp(menu.selectedCharacter, 0, 1)].skin);
+                figure.load(wg::Theme::file("skins/gnome_skins.jpg"), heroLook);
+                shownLook = heroLook;
                 menu.close();
                 break;
             case wg::GameMenu::Action::GraphicsChanged:
@@ -653,8 +658,8 @@ int main(int /*argc*/, char** /*argv*/) {
         const bool uiBlocks = menu.isOpen() || fe;
 
         {   // Figur: in der Auswahl die markierte, im Spiel die eigene
-            const int want = fe ? front.previewSkin() : heroSkin;
-            if (want >= 0 && want != shownSkin) { figure.load(wg::Theme::file("skins/gnome_skins.jpg"), want); shownSkin = want; }
+            const wg::Look want = fe ? front.previewLook() : heroLook;
+            if (want.skin >= 0 && want != shownLook) { figure.load(wg::Theme::file("skins/gnome_skins.jpg"), want); shownLook = want; }
         }
 
         // ── Welt bereit? ─────────────────────────────────────

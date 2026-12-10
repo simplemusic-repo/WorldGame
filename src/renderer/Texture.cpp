@@ -161,12 +161,13 @@ bgfx::TextureHandle uploadMipmapped(std::vector<u8> all, int w, int h, u64 sampl
 }
 } // namespace
 
-bgfx::TextureHandle loadTextureFilled(const std::string& path, u8 kr, u8 kg, u8 kb, int tol, u64 samplerFlags) {
+bool loadImageFilled(const std::string& path, u8 kr, u8 kg, u8 kb, int tol, std::vector<u8>& img, int& w, int& h) {
     const std::vector<u8> file = readFile(path);
-    int w = 0, h = 0, n = 0;
+    int n = 0;
+    w = h = 0;
     stbi_uc* px = file.empty() ? nullptr : stbi_load_from_memory(file.data(), (int)file.size(), &w, &h, &n, 4);
-    if (!px) { WG_LOG_WARN("Textur fehlt: %s", path.c_str()); return BGFX_INVALID_HANDLE; }
-    std::vector<u8> img(px, px + (size_t)w * h * 4);
+    if (!px) { WG_LOG_WARN("Textur fehlt: %s", path.c_str()); return false; }
+    img.assign(px, px + (size_t)w * h * 4);
     stbi_image_free(px);
     std::vector<u8> hole((size_t)w * h, 0);
     for (size_t i = 0; i < hole.size(); ++i) {
@@ -197,7 +198,18 @@ bgfx::TextureHandle loadTextureFilled(const std::string& path, u8 kr, u8 kg, u8 
         if (done.empty()) break;
         for (size_t i : done) hole[i] = 0;
     }
+    return true;
+}
+
+bgfx::TextureHandle loadTextureFilled(const std::string& path, u8 kr, u8 kg, u8 kb, int tol, u64 samplerFlags) {
+    std::vector<u8> img;
+    int w = 0, h = 0;
+    if (!loadImageFilled(path, kr, kg, kb, tol, img, w, h)) return BGFX_INVALID_HANDLE;
     return uploadMipmapped(std::move(img), w, h, samplerFlags);
+}
+
+bgfx::TextureHandle createTextureRGBA(std::vector<u8> rgba, int w, int h, u64 samplerFlags) {
+    return uploadMipmapped(std::move(rgba), w, h, samplerFlags);
 }
 
 } // namespace wg

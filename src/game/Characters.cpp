@@ -44,6 +44,15 @@ void Characters::load() {
         c.lon = std::atof(p[4].c_str());
         c.heading = (f32)std::atof(p[5].c_str());
         c.hasPos = std::atoi(p[6].c_str()) != 0;
+        if (p.size() >= 11) {   // Aussehen (ältere Dateien: wie gemalt)
+            c.hair = std::clamp(std::atoi(p[7].c_str()), 0, looks::kCount - 1);
+            c.hairCol = std::clamp(std::atoi(p[8].c_str()), 0, looks::kCount - 1);
+            c.beard = std::clamp(std::atoi(p[9].c_str()), 0, looks::kCount - 1);
+            c.beardCol = std::clamp(std::atoi(p[10].c_str()), 0, looks::kCount - 1);
+        } else {
+            const Look d = Look::defaults(c.skin);
+            c.hairCol = d.hairCol; c.beardCol = d.beardCol;
+        }
         if ((int)list.size() < kMax) list.push_back(c);
     }
     std::fclose(f);
@@ -56,7 +65,8 @@ void Characters::save() const {
     if (!f) return;
     std::fprintf(f, "selected %d\n", selected);
     for (const CharInfo& c : list)
-        std::fprintf(f, "%s|%d|%d|%.7f|%.7f|%.4f|%d\n", c.name.c_str(), c.skin, c.level, c.lat, c.lon, c.heading, c.hasPos ? 1 : 0);
+        std::fprintf(f, "%s|%d|%d|%.7f|%.7f|%.4f|%d|%d|%d|%d|%d\n", c.name.c_str(), c.skin, c.level, c.lat, c.lon, c.heading,
+                     c.hasPos ? 1 : 0, c.hair, c.hairCol, c.beard, c.beardCol);
     std::fclose(f);
     std::remove(p.c_str());
     std::rename(part.c_str(), p.c_str());
@@ -70,11 +80,11 @@ bool Characters::nameOk(const std::string& name) const {
     return true;
 }
 
-bool Characters::add(const std::string& name, int skin) {
+bool Characters::add(const std::string& name, const Look& look) {
     if (full() || !nameOk(name)) return false;
     CharInfo c;
     c.name = name;
-    c.skin = skin;
+    c.setLook(look);
     list.push_back(c);
     selected = (int)list.size() - 1;
     save();

@@ -1,5 +1,6 @@
 #pragma once
 #include "core/Types.h"
+#include "character/Look.h"
 
 #include <bgfx/bgfx.h>
 #include <glm/glm.hpp>
@@ -29,9 +30,10 @@ class BlockFigure {
 public:
     ~BlockFigure();
     void release();
-    // skin: 0 = Gnom, 1 = Gnomin
-    // skinFile = Haut-Tileset (Theme), skin: 0 = Gnom (linke Hälfte), 1 = Gnomin (rechte Hälfte)
-    bool load(const std::string& skinFile, int skin, bool reloadTexture = false);
+    // skinFile = Haut-Tileset (Theme), look.skin: 0 = Gnom (linke Hälfte), 1 = Gnomin (rechte Hälfte);
+    // Frisur, Haar- und Bartfarbe, Bart aus look. reloadTexture: Tileset neu von der Platte lesen
+    bool load(const std::string& skinFile, const Look& look, bool reloadTexture = false);
+    bool load(const std::string& skinFile, int skin, bool reloadTexture = false) { return load(skinFile, Look::defaults(skin), reloadTexture); }
     [[nodiscard]] bool valid() const { return bgfx::isValid(m_tex) && bgfx::isValid(m_vb[0]); }
 
     // fwd/side: Geschwindigkeit (m/s) relativ zur Körperrichtung
@@ -45,7 +47,7 @@ public:
 
 private:
     enum Part { Head, Body, ArmR, ArmL, LegR, LegL, Count };
-    u32 m_quads[Count] = { 6, 6, 6, 6, 6, 6 };   // Flächen je Teil (Kopf der Gnomin: mit Zöpfen)
+    u32 m_quads[Count] = { 6, 6, 6, 6, 6, 6 };   // Flächen je Teil (Kopf: mit Frisur und Bart)
     void submit(bgfx::ViewId view, bgfx::ProgramHandle prog, const glm::mat4& world, u64 state) const;
     [[nodiscard]] glm::mat4 partMatrix(int p) const;
 
@@ -54,7 +56,8 @@ private:
     bgfx::IndexBufferHandle  m_ib = BGFX_INVALID_HANDLE;
     bgfx::TextureHandle      m_tex = BGFX_INVALID_HANDLE;
     bgfx::UniformHandle      m_sampler = BGFX_INVALID_HANDLE;
-    int m_skin = -1;
+    Look m_look{ -1 };
+    bool m_loaded = false;
 
     // Animation
     f32 m_phase = 0.f, m_amp = 0.f, m_time = 0.f, m_run = 0.f;
