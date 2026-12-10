@@ -1204,6 +1204,27 @@ VoxelWorld::Built VoxelWorld::build(const Job& job) const {
                         }
                     }
                     if (best > 30.f) continue;
+                    // erhöhte Straße über einem Gleis: das Gleis bestimmt den Boden (nicht zuschütten), die Straße
+                    // darüber bekommt eine Brückenplatte
+                    i32 overDeck = INT_MIN;
+                    if (!isRail(bt) && best <= 0.f) {
+                        for (const RoadSeg& r : rs) {
+                            if (!isRail(r.type) || roadClass(r.type) == RSubway) continue;
+                            const glm::vec2 ab = r.b - r.a;
+                            const f32 l2 = glm::dot(ab, ab);
+                            if (l2 < 1e-6f) continue;
+                            const f32 t = std::clamp(glm::dot(p - r.a, ab) / l2, 0.f, 1.f);
+                            const f32 d = glm::length(p - (r.a + ab * t));
+                            const f32 rh = r.ha + (r.hb - r.ha) * t;
+                            if (d - roadHalfWidth(r.type) > 1.5f || bh - rh < 2.5f) continue;
+                            overDeck = (i32)std::floor((bh - 0.35f) / fS0) - 1;
+                            best = d - roadHalfWidth(r.type); bd = d; bh = rh; bt = r.type;
+                            bdir = ab / std::sqrt(l2); along = glm::dot(p, bdir);
+                            const glm::vec2 off = p - (r.a + ab * t);
+                            blat = bdir.x * off.y - bdir.y * off.x;
+                            break;
+                        }
+                    }
                     // hinter dem Ende einer Sackgasse: die Fläche endet dort – nichts abgraben (sonst eine Grube)
                     if (bover > 0.25f * fS0) {
                         bool joined = false;
@@ -1295,6 +1316,7 @@ VoxelWorld::Built VoxelWorld::build(const Job& job) const {
                             c.paved = rail ? 2 : (mat == BAsphaltCracked ? 3 : 1);
                             c.pdir = bdir;
                             c.between = between;
+                            if (overDeck != INT_MIN && overDeck > c.top + 3) { c.deck = overDeck; c.deckB = BAsphalt; c.pillar = false; }
                         }
                     } else if (!water) {
                         // neben der Fahrbahn bleibt das Gelände, wie es ist (blockig); die gezeichnete Schräge reicht
@@ -2032,7 +2054,11 @@ VoxelWorld::Built VoxelWorld::build(const Job& job) const {
                 if (cls == RLocal && L == 0 && !crossingAt(m, d))   // Bordstein an beiden Seiten der Ortsstraße
                     for (const f32 sd : { -1.f, 1.f })
                         box(m + nrm * (sd * (hw - 0.12f)), d, hl, 0.12f, ha - dBA * sd * hw, hb - dBB * sd * hw, kLift - 0.02f, kLift + 0.12f, TStonebrickLight);
-                if (deckAt(m))   // Brückengeländer: Handlauf, Mittelstab, Pfosten
+                // Brückengeländer: Handlauf, Mittelstab, Pfosten – durchgehend (auch wo einzelne Säulen keine Platte haben)
+                const bool onBridge = deckAt(m) || (deckAt(m - d * 2.f) && deckAt(m + d * 2.f)) ||
+                                      ((deckAt(m - d * 2.f) || deckAt(m + d * 2.f) || deckAt(m - d * 4.f) || deckAt(m + d * 4.f)) &&
+                                       (ha + hb) * 0.5f - groundAt(m) > 2.5f);
+                if (onBridge)
                     for (const f32 side : { -1.f, 1.f }) {
                         const glm::vec2 e = m + nrm * ((hw - 0.1f) * side);
                         const f32 eo = (hw - 0.1f) * side;
