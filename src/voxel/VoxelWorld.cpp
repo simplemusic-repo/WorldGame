@@ -120,7 +120,7 @@ bool caveRaw(i32 x, i32 y, i32 z, i32 top) {
                 if (perp > w) continue;
                 // Rampe: der Boden fällt gleichmäßig (unter einem Block je Schritt), vorn offen, dann mit Decke
                 const f32 floorD = along * 0.8f + 0.6f;
-                const f32 lo = along < 6.f ? -1.f : floorD - 3.4f;
+                const f32 lo = along < 2.5f ? -1.f : floorD - 2.9f;   // ab dem dritten Block mit Decke: ein Höhlenmaul
                 if ((f32)depth >= lo && (f32)depth <= floorD) return true;
             }
     }
@@ -540,6 +540,15 @@ glm::vec3 leafTint(u8 b) {
 
 } // namespace
 
+bool VoxelWorld::rampMouth(i32 cx, i32 cz, glm::vec2& mouth, glm::vec2& dir) {
+    constexpr i32 kE = 80;
+    if (cvHash(cx, 0, cz, 91) > 0.55f) return false;
+    mouth = { ((f32)cx + 0.2f + 0.6f * cvHash(cx, 1, cz, 93)) * (f32)kE, ((f32)cz + 0.2f + 0.6f * cvHash(cx, 2, cz, 95)) * (f32)kE };
+    const f32 a = cvHash(cx, 3, cz, 97) * 6.2831853f;
+    dir = { std::sin(a), std::cos(a) };
+    return cvNoise2(mouth.x / 240.f, mouth.y / 240.f, 71) >= 0.42f;   // nur in Höhlengegenden
+}
+
 // ── Stollen: waagerecht in steile Hänge und Berge (je 96-m-Zelle höchstens einer) ──
 VoxelWorld::Adit VoxelWorld::aditOf(i32 cx, i32 cz) const {
     struct Cache { f64 lat = 1e9, lon = 1e9; std::unordered_map<i64, Adit> map; };
@@ -585,6 +594,93 @@ VoxelWorld::Adit VoxelWorld::aditOf(i32 cx, i32 cz) const {
     return a;
 }
 
+// ── Große Höhlen (Hallen): Kuppel mit Tropfsteinen, begehbarer Boden, Eingangstunnel bergab ──
+VoxelWorld::Cavern VoxelWorld::cavernOf(i32 cx, i32 cz, int layer) const {
+    struct Cache { f64 lat = 1e9, lon = 1e9; std::unordered_map<i64, Cavern> map; };
+    thread_local Cache cache;
+    if (cache.lat != m_origin.lat0 || cache.lon != m_origin.lon0) { cache.map.clear(); cache.lat = m_origin.lat0; cache.lon = m_origin.lon0; }
+    const i64 k = (((i64)cx << 32) ^ (i64)(u32)cz) * 2 + layer;
+    if (auto it = cache.map.find(k); it != cache.map.end()) return it->second;
+    Cavern v;
+    const u32 ls = layer ? 400u : 0u;   // kleine Höhlen: eigene Zufallszahlen
+    if (m_world && cvHash(cx, 11, cz, 201 + ls) < (layer ? 0.45f : 0.55f)) {
+        const f32 kC = (f32)(layer ? kCavernCellSmall : kCavernCell);
+        const Gen g{ m_world, m_origin, m_coast, m_rivers };
+        v.x = ((f32)cx + 0.4f + 0.2f * cvHash(cx, 12, cz, 203 + ls)) * kC;
+        v.z = ((f32)cz + 0.4f + 0.2f * cvHash(cx, 13, cz, 205 + ls)) * kC;
+        const Col c0 = g.column((i32)std::floor(v.x), (i32)std::floor(v.z), 1, 0);
+        if (c0.wtop <= c0.top + 1) {   // nicht unter Meer und Seen
+            if (layer == 0) {   // große Halle
+                v.R = 20.f + 12.f * cvHash(cx, 14, cz, 207);
+                v.H = 8.f + 12.f * cvHash(cx, 15, cz, 209);
+                v.floorY = c0.top - (i32)(26.f + 8.f * cvHash(cx, 16, cz, 211));
+            } else {            // kleine Höhle tief unten, mit langem Gang hinauf
+                v.R = 7.f + 5.f * cvHash(cx, 14, cz, 207 + ls);
+                v.H = 3.f + 4.f * cvHash(cx, 15, cz, 209 + ls);
+                v.floorY = c0.top - (i32)(34.f + 12.f * cvHash(cx, 16, cz, 211 + ls));
+            }
+            // Eingang: dorthin, wo das Gelände am tiefsten liegt (am Hang kommt der Tunnel seitlich heraus)
+            i32 low = INT_MAX; int best = 0;
+            for (int d = 0; d < 8; ++d) {
+                const f32 an = (f32)d * 0.785398f;
+                const i32 t = g.column((i32)std::floor(v.x + std::sin(an) * 45.f), (i32)std::floor(v.z + std::cos(an) * 45.f), 1, 0).top;
+                if (t < low) { low = t; best = d; }
+            }
+            v.ea = (f32)best * 0.785398f + (cvHash(cx, 17, cz, 213 + ls) - 0.5f) * 0.5f;
+            v.has = true;
+        }
+    }
+    cache.map.emplace(k, v);
+    return v;
+}
+
+// 0: Fels, 1: Luft der Halle, 2: Luft des Eingangstunnels
+int VoxelWorld::cavernAt(i32 x, i32 y, i32 z, i32 top) const {
+    if (const int a = cavernAtL(x, y, z, top, 0)) return a;
+    return cavernAtL(x, y, z, top, 1);
+}
+
+int VoxelWorld::cavernAtL(i32 x, i32 y, i32 z, i32 top, int layer) const {
+    const f32 cs = (f32)(layer ? kCavernCellSmall : kCavernCell);
+    const Cavern v = cavernOf((i32)std::floor((f32)x / cs), (i32)std::floor((f32)z / cs), layer);
+    if (!v.has) return 0;
+    const f32 fx = (f32)x + 0.5f, fz = (f32)z + 0.5f;
+    const f32 dx = fx - v.x, dz = fz - v.z;
+    const f32 d = std::sqrt(dx * dx + dz * dz);
+    // Boden: sanft gewellt (höchstens ein Block Unterschied zum Nachbarn)
+    const i32 floorH = v.floorY + (i32)std::lround(3.f * (cvNoise2(fx / 17.f, fz / 17.f, 221) - 0.5f) * 2.f);
+    // Halle: unregelmäßiger Rand, Kuppeldecke mit Tropfsteinen, Säulen und Stalagmiten
+    const f32 ang = std::atan2(dx, dz);
+    const f32 R = v.R * (0.78f + 0.44f * cvNoise2(std::cos(ang) * 2.2f + 9.f, std::sin(ang) * 2.2f + 9.f, 223));
+    if (d < R) {
+        // Lavabecken (nur in großen Hallen): Boden einen Block tiefer, darin glühende Lava
+        if (v.R > 15.f && d < R * 0.8f && cvNoise2(fx / 9.f, fz / 9.f, 241) > 0.70f) {
+            if (y == floorH - 1) return 3;
+            if (y < floorH - 1) return 0;
+        }
+        if (y < floorH) return 0;
+        const f32 dome = std::sqrt(std::max(0.f, 1.f - (d / R) * (d / R)));
+        i32 ceil = v.floorY + 4 + (i32)(v.H * dome * (0.75f + 0.5f * cvNoise2(fx / 11.f, fz / 11.f, 225)));
+        ceil = std::min(ceil, top - 4);   // mindestens vier Blöcke Fels darüber
+        // Säulen: dicke Tropfsteinsäulen vom Boden bis zur Decke
+        if (cvNoise2(fx / 7.f, fz / 7.f, 227) > 0.84f && d < R * 0.85f) return 0;
+        const f32 h = cvHash(x, 21, z, 229);
+        // Tropfsteine an der Decke (in Gruppen), Stalagmiten am Boden
+        const f32 grp = cvNoise2(fx / 9.f, fz / 9.f, 231);
+        if (h < 0.22f * grp) { const i32 len = 1 + (i32)(h / std::max(0.22f * grp, 0.001f) * 6.f); if (y >= ceil - len) return 0; }
+        else if (h > 1.f - 0.06f * grp) { const i32 len = 1 + (i32)((1.f - h) / std::max(0.06f * grp, 0.001f) * 3.f); if (y < floorH + len) return 0; }
+        return y < ceil ? 1 : 0;
+    }
+    // Eingangstunnel: vom Rand der Halle schräg hinauf, bis er an der Oberfläche herauskommt
+    const f32 ux = std::sin(v.ea), uz = std::cos(v.ea);
+    const f32 along = dx * ux + dz * uz - v.R * 0.7f, perp = std::abs(dx * uz - dz * ux);
+    if (along < 0.f || along > 90.f) return 0;
+    const f32 w = 1.7f + 0.4f * std::sin(along * 0.3f);
+    if (perp > w) return 0;
+    const i32 tf = v.floorY + (i32)std::floor(along * 0.6f);   // Boden steigt um 0,6 je Block
+    return (y >= tf && y <= tf + 2 && y <= top) ? 2 : 0;
+}
+
 bool VoxelWorld::caveAirRaw(i32 x, i32 y, i32 z, i32 top) const {
     if (y > top) return false;
     if (caveRaw(x, y, z, top)) return true;
@@ -602,6 +698,8 @@ bool VoxelWorld::caveAirRaw(i32 x, i32 y, i32 z, i32 top) const {
 // Höhlenluft mit Sicherheit: in jeder Säule höchstens 3 Blöcke Luft übereinander (der Rest ist Boden).
 // Wer seitlich in einen Nachbarraum tritt, fällt so höchstens einen Block und kommt immer wieder hinauf.
 bool VoxelWorld::caveAir(i32 x, i32 y, i32 z, i32 top) const {
+    if (y > top) return false;
+    if (const int cv = cavernAt(x, y, z, top)) return cv != 3;   // Hallen: begehbarer Boden, hohe Decke (ohne Begrenzung); Lava ist keine Luft
     if (!caveAirRaw(x, y, z, top)) return false;
     for (i32 k = 1; k <= 3; ++k) if (!caveAirRaw(x, y + k, z, top)) return true;
     return false;
@@ -1023,7 +1121,24 @@ VoxelWorld::Built VoxelWorld::build(const Job& job) const {
                 u8 b = BAir;
                 if (y <= c.top) {
                     b = y == c.top ? c.surf : (y > c.top - c.subN ? c.sub : c.rock);
-                    if (L == 0 && c.wtop <= c.top + 1 && caveAir(bx0 + lx, y, bz0 + lz, c.top)) b = BAir;   // Höhle
+                    if (L == 0 && c.wtop <= c.top + 1) {
+                        const int cav = cavernAt(bx0 + lx, y, bz0 + lz, c.top);
+                        if (cav == 3) b = BLava;
+                        else if (cav || caveAir(bx0 + lx, y, bz0 + lz, c.top)) b = BAir;   // Höhle
+                        else if (y < c.top - 3 && cavernAt(bx0 + lx, y + 1, bz0 + lz, c.top) == 1) {   // Boden einer Halle: Fels, stellenweise Moos
+                            b = cvNoise2((f32)(bx0 + lx) / 6.f, (f32)(bz0 + lz) / 6.f, 233) > 0.62f ? BStoneMoss : c.rock;
+                        }
+                        else if (y > c.top - c.subN - 1) {   // Erde am Rand eines Höhleneingangs: Fels, wie ein Höhlenmaul
+                            static const i32 kN[4][2] = { { 1, 0 }, { -1, 0 }, { 0, 1 }, { 0, -1 } };
+                            for (const auto& nd : kN) {
+                                const i32 nx = lx + nd[0], nz = lz + nd[1];
+                                if (nx < -1 || nx > C || nz < -1 || nz > C) continue;
+                                const Col& nc = cols[(size_t)(nz + 1) * CP + (nx + 1)];
+                                if (y <= nc.top && caveAir(bx0 + nx, y, bz0 + nz, nc.top)) { b = c.rock; break; }
+                            }
+                            if (b != c.rock && y - 1 >= ymin && caveAir(bx0 + lx, y - 1, bz0 + lz, c.top)) b = c.rock;
+                        }
+                    }
                 }
                 else if (y < c.wtop) b = BWater;
                 else if (c.canopyH > 0 && y <= c.top + c.canopyH) {
@@ -1303,6 +1418,7 @@ VoxelWorld::Built VoxelWorld::build(const Job& job) const {
                     // Laub ist an den Rändern durchbrochen: Flächen dahinter (Boden, Nachbarblöcke) zeichnen,
                     // nur Laub an Laub verdeckt sich gegenseitig
                     const u8 nb = V.get(n.x, n.y, n.z);
+                    if (b == BLava && nb == BLava) continue;   // innen zwischen Lava keine Flächen
                     const bool behindLeaf = L <= 1 && isLeaf(nb) && !isLeaf(b);
                     if (solid(n.x, n.y, n.z) && !behindLeaf) {
                         // Schürze am Rand: verdeckt Lücken zu gröberen/feineren Nachbarstücken

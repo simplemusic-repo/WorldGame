@@ -93,6 +93,9 @@ public:
     // (Gänge, Kammern, schräge Eingänge, waagerechte Stollen in Hängen; nie mehr als 3 Blöcke Luft übereinander)
     [[nodiscard]] bool caveAir(i32 x, i32 y, i32 z, i32 top) const;
     [[nodiscard]] i32 caveFloor(i32 x, i32 z, i32 top) const;
+    // schräger Höhleneingang einer 80-m-Zelle (Mund an der Oberfläche, Richtung hinab)
+    static constexpr i32 kRampCellSize = 80;
+    static bool rampMouth(i32 cx, i32 cz, glm::vec2& mouth, glm::vec2& dir);
     // Stollen einer 96-m-Zelle (Mund: Boden am Eingang, Richtung hinein)
     static constexpr i32 kAditCellSize = 96;
     [[nodiscard]] bool aditInCell(i32 cx, i32 cz, glm::vec3& mouth, glm::vec2& dir) const {
@@ -209,6 +212,15 @@ private:
     struct Adit { bool has = false; f32 ex = 0.f, ez = 0.f, ux = 0.f, uz = 1.f, len = 0.f; i32 floorY = 0; };
     [[nodiscard]] Adit aditOf(i32 cx, i32 cz) const;
     [[nodiscard]] bool caveAirRaw(i32 x, i32 y, i32 z, i32 top) const;
+public:
+    static constexpr i32 kCavernCell = 200, kCavernCellSmall = 110;
+    struct Cavern { bool has = false; f32 x = 0.f, z = 0.f, R = 0.f, H = 0.f, ea = 0.f; i32 floorY = 0; };
+    // Halle einer Zelle (layer 0: große Hallen je 200 m, 1: kleine tiefe Höhlen je 110 m)
+    [[nodiscard]] Cavern cavernOf(i32 cx, i32 cz, int layer = 0) const;
+    // 0 Fels, 1 Luft der Halle, 2 Luft des Eingangstunnels, 3 Lava
+    [[nodiscard]] int cavernAt(i32 x, i32 y, i32 z, i32 top) const;
+    [[nodiscard]] int cavernAtL(i32 x, i32 y, i32 z, i32 top, int layer) const;
+private:
     f32 m_alt = 0.f;
     std::atomic<f32> m_viewReady{ 0.f };
     std::vector<glm::vec3> m_layerCol;   // Höhe des Blickpunkts über dem Boden (Fliegen)

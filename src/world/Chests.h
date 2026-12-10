@@ -41,7 +41,7 @@ public:
     ~Chests();
     bool init(const std::string& atlasFile);
     void release();
-    void clear() { m_chests.clear(); m_torches.clear(); m_fires.clear(); m_cells.clear(); }
+    void clear() { m_chests.clear(); m_torches.clear(); m_fires.clear(); m_glows.clear(); m_cells.clear(); }
 
     // Zellen um die Figur erzeugen bzw. vergessen; originKey: wechselt der Ursprung, fängt alles neu an
     void update(f32 dt, const glm::vec3& player, const VoxelWorld& vox, const WorldOrigin& origin, f64 originKey);
@@ -49,13 +49,21 @@ public:
     [[nodiscard]] glm::vec2 collide(const glm::vec3& p, f32 r) const;
     void draw(bgfx::ViewId view, bgfx::ProgramHandle prog, const glm::vec3& cam, f32 maxDist) const;
     void drawDepth(bgfx::ViewId view, bgfx::ProgramHandle prog, const glm::vec3& center, f32 radius) const;
+    // Feuer als Partikel (nach allem Festen zeichnen); ambient: Tageslicht 0…1 für die Farbe des Rauchs
+    void drawParticles(bgfx::ViewId view, const glm::vec3& cam, const glm::vec3& camFwd, f32 ambient) const;
     // Lichter für die Shader: bis kMaxLights nahe Fackeln und Feuer (xyz, Stärke mit Flackern)
     int lights(const glm::vec3& cam, glm::vec4* out) const;
 
-    // Kiste in Reichweite (−1: keine) und öffnen: liefert die Beute (Gegenstands-Nummern)
-    [[nodiscard]] int nearby(const glm::vec3& p, f32 heading) const;
-    std::vector<u8> open(int idx);
+    // Kiste unter dem Mauszeiger (in Reichweite der Figur), −1: keine
+    [[nodiscard]] int pick(f32 mx, f32 my, const glm::mat4& viewProj, f32 sw, f32 sh, const glm::vec3& player) const;
+    [[nodiscard]] bool inReach(int idx, const glm::vec3& player) const;
+    [[nodiscard]] glm::vec3 chestPos(int idx) const { return idx >= 0 && idx < (int)m_chests.size() ? m_chests[(size_t)idx].pos : glm::vec3(0.f); }
+    // öffnen (Deckel klappt auf, Beute liegt drin, bis man sie nimmt)
+    void open(int idx);
     [[nodiscard]] bool isOpened(int idx) const { return idx >= 0 && idx < (int)m_chests.size() && m_chests[(size_t)idx].opened; }
+    [[nodiscard]] const std::vector<u8>& items(int idx) const { static const std::vector<u8> none; return idx >= 0 && idx < (int)m_chests.size() ? m_chests[(size_t)idx].items : none; }
+    u8 take(int idx, int k);   // ein Stück herausnehmen (0: nichts)
+    [[nodiscard]] int materialOf(int idx) const { return idx >= 0 && idx < (int)m_chests.size() ? m_chests[(size_t)idx].mat : 0; }
 
     // vorerst zum Ansehen: alle Kisten im Halbkreis vor dem Startpunkt, dazu Fackeln und ein Lagerfeuer
     void spawnShowcase(const glm::vec3& player, f32 heading, const VoxelWorld& vox, const WorldOrigin& origin);
@@ -75,10 +83,13 @@ private:
         glm::vec3 pos{ 0.f }; f32 yaw = 0.f; int mat = 0; bool wide = false;
         bool opened = false; f32 lid = 0.f;   // 0 zu … 1 offen
         u64 seed = 0; std::string key;        // Schlüssel (Ort) für „schon geöffnet“
+        std::vector<u8> items;                // Inhalt, solange er nicht herausgenommen ist
         i64 cell = 0;
     };
-    struct Torch { glm::vec3 pos{ 0.f }; glm::vec3 dir{ 0.f }; f32 seed = 0.f; i64 cell = 0; };   // dir: weg von der Wand (0: frei stehend)
-    struct Fire  { glm::vec3 pos{ 0.f }; f32 seed = 0.f; i64 cell = 0; };
+    struct Torch { glm::vec3 pos{ 0.f }; glm::vec3 dir{ 0.f }; f32 seed = 0.f; i64 cell = 0; f32 acc = 0.f, acc2 = 0.f; };   // dir: weg von der Wand (0: frei stehend)
+    struct Fire  { glm::vec3 pos{ 0.f }; f32 seed = 0.f; i64 cell = 0; f32 acc = 0.f, acc2 = 0.f, acc3 = 0.f; };
+    struct Particle { glm::vec3 p{ 0.f }, v{ 0.f }; f32 age = 0.f, life = 1.f, size = 0.1f, seed = 0.f; int kind = 0; };   // 0 Flamme, 1 Rauch, 2 Funke
+    void updateParticles(f32 dt, const glm::vec3& cam);
 
     void genCell(i32 cx, i32 cz, const VoxelWorld& vox, const WorldOrigin& origin);
     void addChest(const glm::vec3& pos, f32 yaw, int mat, bool wide, const WorldOrigin& origin, i64 cell);
@@ -97,8 +108,15 @@ private:
     std::vector<Chest> m_chests;
     std::vector<Torch> m_torches;
     std::vector<Fire>  m_fires;
+    struct Glow { glm::vec3 pos{ 0.f }; f32 seed = 0.f; i64 cell = 0; };   // glühende Lava (nur Licht)
+    std::vector<Glow> m_glows;
+    std::vector<Particle> m_parts;
+    u32 m_prng = 0x2F6E2B1u;
+    bgfx::ProgramHandle m_pProg = BGFX_INVALID_HANDLE;
+    bgfx::UniformHandle m_pSampler = BGFX_INVALID_HANDLE;
+    bgfx::TextureHandle m_dotAdd = BGFX_INVALID_HANDLE, m_dotAlpha = BGFX_INVALID_HANDLE;
     std::unordered_set<i64> m_cells;
-    std::unordered_set<std::string> m_opened;
+    std::unordered_map<std::string, std::vector<u8>> m_opened;   // geöffnete Kisten und was noch drin ist
     f64 m_originKey = 0.0;
     f32 m_time = 0.f;
 };

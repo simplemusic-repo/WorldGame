@@ -856,6 +856,7 @@ void BlockFigure::update(f32 dt, f32 fwd, f32 side, f32 runSpeed, bool airborne,
     m_air += ((airborne ? 1.f : 0.f) - m_air) * (1.f - std::exp(-dt * 12.f));
     m_swim += ((swimming ? 1.f : 0.f) - m_swim) * (1.f - std::exp(-dt * 5.f));
     m_swingT += dt;
+    m_roll += ((m_rollOn ? 1.f : 0.f) - m_roll) * (1.f - std::exp(-dt * 8.f));
 }
 
 glm::mat4 BlockFigure::partMatrix(int p) const {
@@ -875,7 +876,7 @@ glm::mat4 BlockFigure::partMatrix(int p) const {
     switch (p) {
     case Head: {
         const f32 look = std::sin(m_time * 0.45f) * 0.10f * (1.f - std::min(m_amp, 1.f));
-        return upper * T(pv + glm::vec3(0.f, breathe, 0.f)) * Ry(look) * Rx(-lean * 0.7f - 0.05f * m_run);
+        return upper * T(pv + glm::vec3(0.f, breathe, 0.f)) * Ry(look) * Rx(-lean * 0.7f - 0.05f * m_run + 0.28f * m_roll);   // beim Öffnen auf die Hände schauen
     }
     case Body:
         return upper * T(pv + glm::vec3(0.f, breathe * 0.5f, 0.f));
@@ -891,6 +892,13 @@ glm::mat4 BlockFigure::partMatrix(int p) const {
         az = az * (1.f - m_swim) - sg * (0.35f + 0.45f * std::sin(swimT)) * m_swim;
         // Abbauen / Setzen: rechter Arm schlägt nach vorn
         if (p == ArmR && m_swingT < 0.32f) ax += -1.9f * std::sin(3.14159f * m_swingT / 0.32f);
+        // Kiste öffnen: Hände vorn zusammen, sie kreisen gegeneinander (wie einen Schneeball rollen)
+        if (m_roll > 0.001f) {
+            const f32 w = m_time * 7.5f + sg * 1.5708f;
+            const f32 rx = -1.05f + 0.24f * std::sin(w), rz = sg * (0.34f + 0.10f * std::cos(w));
+            ax = ax * (1.f - m_roll) + rx * m_roll;
+            az = az * (1.f - m_roll) + rz * m_roll;
+        }
         return upper * T(pv) * Rz(az) * Rx(ax);
     }
     case LegR: case LegL: {

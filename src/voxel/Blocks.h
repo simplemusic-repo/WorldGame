@@ -45,6 +45,7 @@ enum Block : u8 {
     BSignAndreasX, BSignAndreasZ,
     BBridgeStone,   // Brückenpfeiler und -widerlager
     BFlowerA, BFlowerB, BFlowerC, BFlowerD,   // Blumen (gekreuzte Tafeln)
+    BLava,   // Lava in großen Höhlen (glüht, eigene Kachel tiles/lava.png)
     BCount
 };
 
@@ -61,6 +62,7 @@ enum Layer : u8 {
     TBridgeStone, TBridgeStoneLight, TBridgeStoneDark, TBridgeArch, TBridgeSlabs, TBridgeSteelPlate, TBridgeIBeam, TBridgeTruss,
     TBridgeBaluster, TBridgeIronRail, TBridgeTrussX, TBridgePier,
     TFlowerA, TFlowerB, TFlowerC, TFlowerD,   // Blumen (aus plants.png, für Beete und Verkehrsinseln)
+    TLava,   // Lava (selbst gemalt: tools/textures_make_lava.py)
     LCount
 };
 inline constexpr const char* kBlockLayerFiles[LCount] = {
@@ -93,7 +95,8 @@ inline constexpr const char* kBlockLayerFiles[LCount] = {
     "tiles/bridge_stone.png", "tiles/bridge_stone_light.png", "tiles/bridge_stone_dark.png", "tiles/bridge_arch.png",
     "tiles/bridge_slabs.png", "tiles/bridge_steel_plate.png", "tiles/bridge_ibeam.png", "tiles/bridge_truss.png",
     "tiles/bridge_baluster.png", "tiles/bridge_iron_rail.png", "tiles/bridge_truss_x.png", "tiles/bridge_pier.png",
-    "tiles/flower_a.png", "tiles/flower_b.png", "tiles/flower_c.png", "tiles/flower_d.png"
+    "tiles/flower_a.png", "tiles/flower_b.png", "tiles/flower_c.png", "tiles/flower_d.png",
+    "tiles/lava.png"
 };
 
 // Eigenschaften für den Shader (Bits im Ecken-Format)
@@ -246,6 +249,7 @@ inline constexpr BlockInfo kBlocks[BCount] = {
     /* FlwB   */ { TFlowerB, TFlowerB, TFlowerB, FBlockUV | FCutout, FBlockUV | FCutout, false, "Blume", false, SPlant },
     /* FlwC   */ { TFlowerC, TFlowerC, TFlowerC, FBlockUV | FCutout, FBlockUV | FCutout, false, "Blume", false, SPlant },
     /* FlwD   */ { TFlowerD, TFlowerD, TFlowerD, FBlockUV | FCutout, FBlockUV | FCutout, false, "Blume", false, SPlant },
+    /* Lava   */ { TLava, TLava, TLava, 0, 0, false, "Lava" },
 };
 
 inline bool isSolid(u8 b) { return b < BCount && kBlocks[b].solid; }

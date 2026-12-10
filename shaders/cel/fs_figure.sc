@@ -28,6 +28,6 @@ void main()
     vec3  lit = wg_toonS(col, n, V, L, sh, u_lightColor, 0.05, 0.5, 0.62);
     float faceK = n.y > 0.5 ? 1.0 : (n.y < -0.5 ? 0.72 : 0.94);
     float skyL = u_lights[8].y;   // in Höhlen dunkel
-    vec3  c = lit * faceK * skyL + col * (vec3(0.030, 0.034, 0.045) * (1.0 - skyL) + wg_pointLights(v_worldPos + n * 0.03, n));
+    vec3  c = lit * faceK * skyL + col * (vec3(0.075, 0.080, 0.100) * (1.0 - skyL) + wg_pointLights(v_worldPos + n * 0.03, n));
     gl_FragColor = vec4(clamp(wg_wash(c, 1.0), 0.0, 1.0), 1.0);
 }

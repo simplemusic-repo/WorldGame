@@ -14,6 +14,7 @@
 #include <climits>
 #include <cmath>
 #include <cstdio>
+#include <cstdlib>
 
 namespace wg {
 
@@ -27,6 +28,7 @@ constexpr f32 kC = 0.10f;                   // Einzug der Abschrägung oben
 constexpr f32 kCell = 64.f;                 // Zellgröße der Verteilung (m)
 constexpr f32 kGenR = 170.f, kDropR = 280.f;
 inline f32 halfW(bool wide) { return wide ? 0.93f : 0.43f; }
+bgfx::TextureHandle makeDot(bool premult);   // weicher Fleck für die Partikel (unten)
 
 struct Tile { f32 x0, y0, x1, y1; };   // Pixel im Atlas
 Tile cell(int col, int row, int w = 1) { return { (f32)col * 128.f, (f32)row * 128.f, (f32)(col + w) * 128.f, (f32)(row + 1) * 128.f }; }
@@ -98,7 +100,7 @@ void buildChest(bool wide, int mat, std::vector<FigVertex>& body, std::vector<Fi
     Q(lid, true, { -w, kH, -ti }, { w, kH, -ti }, { w, kH, ti }, { -w, kH, ti }, top, { 0, 0 }, { 1, 0 }, { 1, 1 }, { 0, 1 });
     Q(lid, true, { w, kH, ti }, { w, kH, -ti }, { w, kHb, -d }, { w, kHb, d }, sideR, { s0, 0 }, { s1, 0 }, { 1, vb }, { 0, vb });
     Q(lid, true, { -w, kH, -ti }, { -w, kH, ti }, { -w, kHb, d }, { -w, kHb, -d }, sideL, { s0, 0 }, { s1, 0 }, { 1, vb }, { 0, vb });
-    Q(lid, true, { -w, kHb, d }, { w, kHb, d }, { w, kHb, -d }, { -w, kHb, -d }, bottom, { 0, 0 }, { 1, 0 }, { 1, 1 }, { 0, 1 });   // Innenseite des Deckels
+    Q(lid, true, { -w, kHb, d }, { w, kHb, d }, { w, kHb, -d }, { -w, kHb, -d }, sideL, { 0.1f, 0.25f }, { 0.9f, 0.25f }, { 0.9f, 0.95f }, { 0.1f, 0.95f });   // Innenseite des Deckels: wie die Seiten, ohne Schloss
 }
 
 inline glm::mat4 modelOf(const glm::vec3& p, f32 yaw) {
@@ -152,6 +154,11 @@ void Chests::release() {
     if (bgfx::isValid(m_tex)) bgfx::destroy(m_tex);
     if (bgfx::isValid(m_sampler)) bgfx::destroy(m_sampler);
     m_ib = BGFX_INVALID_HANDLE; m_tex = BGFX_INVALID_HANDLE; m_sampler = BGFX_INVALID_HANDLE;
+    for (bgfx::TextureHandle* t : { &m_dotAdd, &m_dotAlpha }) { if (bgfx::isValid(*t)) bgfx::destroy(*t); *t = BGFX_INVALID_HANDLE; }
+    if (bgfx::isValid(m_pProg)) bgfx::destroy(m_pProg);
+    if (bgfx::isValid(m_pSampler)) bgfx::destroy(m_pSampler);
+    m_pProg = BGFX_INVALID_HANDLE; m_pSampler = BGFX_INVALID_HANDLE;
+    m_parts.clear();
 }
 
 bool Chests::init(const std::string& atlasFile) {
@@ -214,6 +221,10 @@ bool Chests::init(const std::string& atlasFile) {
         boxM(v, I, { -0.5f, 0.f, -0.5f }, { 0.5f, 1.f, 0.5f }, prop(PFlameO + k));
         upload(m_flame[k], v);
     }
+    m_pProg = createUiProgram();
+    m_pSampler = bgfx::createUniform("s_tex", bgfx::UniformType::Sampler);
+    m_dotAdd = makeDot(true);
+    m_dotAlpha = makeDot(false);
     std::vector<u16> idx;
     for (u16 f = 0; f < 128; ++f) for (u16 k : { 0, 1, 2, 0, 2, 3 }) idx.push_back((u16)(f * 4 + k));
     m_ib = bgfx::createIndexBuffer(bgfx::copy(idx.data(), (u32)(idx.size() * sizeof(u16))));
@@ -272,7 +283,7 @@ void Chests::addChest(const glm::vec3& pos, f32 yaw, int mat, bool wide, const W
     char k[64]; std::snprintf(k, sizeof k, "%.5f,%.5f", la, lo);   // auf gut einen Meter
     c.key = k;
     c.seed = (u64)std::llround(la * 1e5) * 1000003ull ^ (u64)std::llround(lo * 1e5);
-    c.opened = m_opened.count(c.key) > 0;
+    if (auto it = m_opened.find(c.key); it != m_opened.end()) { c.opened = true; c.items = it->second; }
     c.lid = c.opened ? 1.f : 0.f;
     m_chests.push_back(c);
 }
@@ -311,6 +322,75 @@ void Chests::genCell(i32 cx, i32 cz, const VoxelWorld& vox, const WorldOrigin& o
             if (wide) { p.x += 0.5f * std::cos(yaw); p.z -= 0.5f * std::sin(yaw); }
             addChest(p, yaw, mat, wide, origin, key);
         }
+    }
+
+    // 1b) Fackeln an den Höhleneingängen (je eine links und rechts vom Maul)
+    {
+        const f32 rc = (f32)VoxelWorld::kRampCellSize;
+        const i32 r0x = (i32)std::floor((f32)x0 / rc) - 1, r1x = (i32)std::floor((f32)(x0 + N) / rc) + 1;
+        const i32 r0z = (i32)std::floor((f32)z0 / rc) - 1, r1z = (i32)std::floor((f32)(z0 + N) / rc) + 1;
+        for (i32 rz = r0z; rz <= r1z; ++rz)
+            for (i32 rx = r0x; rx <= r1x; ++rx) {
+                glm::vec2 m, d;
+                if (!VoxelWorld::rampMouth(rx, rz, m, d)) continue;
+                if (m.x < (f32)x0 || m.x >= (f32)(x0 + N) || m.y < (f32)z0 || m.y >= (f32)(z0 + N)) continue;   // gehört zu dieser Zelle
+                const glm::vec2 side(d.y, -d.x);
+                for (const f32 sd : { -1.f, 1.f }) {
+                    const glm::vec2 q = m + side * sd * 2.9f - d * 0.8f;
+                    const VoxelWorld::Surface sf = vox.surfaceAt((i32)std::floor(q.x), (i32)std::floor(q.y));
+                    if (sf.water || vox.caveAir((i32)std::floor(q.x), sf.top, (i32)std::floor(q.y), sf.top)) continue;
+                    Torch t; t.pos = { std::floor(q.x) + 0.5f, (f32)sf.top + 1.f, std::floor(q.y) + 0.5f }; t.dir = glm::vec3(0.f);
+                    t.seed = rnd(r) * 10.f; t.cell = key;
+                    m_torches.push_back(t);
+                }
+            }
+    }
+
+    // 1c) Hallen und kleine Höhlen: in der Mitte eine Kiste mit Lagerfeuer, rundherum Fackeln, Lava glüht
+    for (int layer = 0; layer < 2; ++layer) {
+        const f32 cc = (f32)(layer ? VoxelWorld::kCavernCellSmall : VoxelWorld::kCavernCell);
+        for (i32 vz = (i32)std::floor((f32)z0 / cc) - 1; vz <= (i32)std::floor((f32)(z0 + N) / cc) + 1; ++vz)
+            for (i32 vx = (i32)std::floor((f32)x0 / cc) - 1; vx <= (i32)std::floor((f32)(x0 + N) / cc) + 1; ++vx) {
+                const VoxelWorld::Cavern v = vox.cavernOf(vx, vz, layer);
+                if (!v.has) continue;
+                auto floorAt = [&](f32 fx, f32 fz) -> i32 {   // Boden der Halle an einer Stelle (INT_MIN: Fels)
+                    const i32 ix = (i32)std::floor(fx), iz = (i32)std::floor(fz);
+                    const i32 t = vox.groundTop(ix, iz);
+                    for (i32 y = v.floorY - 5; y < v.floorY + 8; ++y)
+                        if (vox.cavernAt(ix, y, iz, t) == 1 && vox.cavernAt(ix, y + 1, iz, t) == 1 && vox.cavernAt(ix, y + 2, iz, t) == 1 && vox.cavernAt(ix, y - 1, iz, t) == 0)
+                            return y;
+                    return INT_MIN;
+                };
+                // glühende Lava: Lichtpunkte über den Becken (Raster, nur in dieser Zelle)
+                if (layer == 0)
+                    for (i32 gz = z0 + 3; gz < z0 + N; gz += 6)
+                        for (i32 gx = x0 + 3; gx < x0 + N; gx += 6) {
+                            const f32 ddx = (f32)gx - v.x, ddz = (f32)gz - v.z;
+                            if (ddx * ddx + ddz * ddz > v.R * v.R) continue;
+                            const i32 t = vox.groundTop(gx, gz);
+                            for (i32 y = v.floorY - 6; y < v.floorY + 4; ++y)
+                                if (vox.cavernAt(gx, y, gz, t) == 3) { m_glows.push_back({ { (f32)gx + 0.5f, (f32)y + 1.3f, (f32)gz + 0.5f }, rnd(r) * 10.f, key }); break; }
+                        }
+                // Fackeln im Kreis (nur die, die in dieser Zelle liegen)
+                const int nT = layer ? 3 : 7;
+                for (int k = 0; k < nT; ++k) {
+                    const f32 a = (f32)k / (f32)nT * 6.2831853f + v.ea;
+                    const f32 fx = v.x + std::sin(a) * v.R * 0.62f, fz = v.z + std::cos(a) * v.R * 0.62f;
+                    if (fx < (f32)x0 || fx >= (f32)(x0 + N) || fz < (f32)z0 || fz >= (f32)(z0 + N)) continue;
+                    const i32 fy = floorAt(fx, fz);
+                    if (fy == INT_MIN) continue;
+                    Torch t; t.pos = { std::floor(fx) + 0.5f, (f32)fy, std::floor(fz) + 0.5f }; t.dir = glm::vec3(0.f); t.seed = rnd(r) * 10.f; t.cell = key;
+                    m_torches.push_back(t);
+                }
+                if (v.x < (f32)x0 || v.x >= (f32)(x0 + N) || v.z < (f32)z0 || v.z >= (f32)(z0 + N)) continue;   // Mitte gehört zu dieser Zelle
+                const i32 cy = floorAt(v.x, v.z);
+                if (cy == INT_MIN) continue;
+                const int mat = pickMaterial(r, true, false);
+                addChest({ std::floor(v.x) + 0.5f, (f32)cy, std::floor(v.z) + 0.5f }, std::round(v.ea / 1.5707963f) * 1.5707963f, mat, rnd(r) < 0.5f, origin, key);
+                const f32 fx = v.x + std::sin(v.ea) * 3.f, fz = v.z + std::cos(v.ea) * 3.f;
+                const i32 fy = floorAt(fx, fz);
+                if (fy != INT_MIN) { Fire fi; fi.pos = { std::floor(fx) + 0.5f, (f32)fy, std::floor(fz) + 0.5f }; fi.seed = rnd(r) * 10.f; fi.cell = key; m_fires.push_back(fi); }
+            }
     }
 
     // 2) Höhlen: Böden im Raster suchen
@@ -397,7 +477,8 @@ void Chests::genCell(i32 cx, i32 cz, const VoxelWorld& vox, const WorldOrigin& o
 
 void Chests::update(f32 dt, const glm::vec3& player, const VoxelWorld& vox, const WorldOrigin& origin, f64 originKey) {
     m_time += dt;
-    if (originKey != m_originKey) { m_originKey = originKey; clear(); }
+    if (originKey != m_originKey) { m_originKey = originKey; clear(); m_parts.clear(); }
+    updateParticles(dt, player);
     for (Chest& c : m_chests) c.lid = c.opened ? std::min(1.f, c.lid + dt * 1.6f) : 0.f;
     // weit entfernte Zellen vergessen
     const i32 pcx = (i32)std::floor(player.x / kCell), pcz = (i32)std::floor(player.z / kCell);
@@ -412,6 +493,7 @@ void Chests::update(f32 dt, const glm::vec3& player, const VoxelWorld& vox, cons
             m_chests.erase(std::remove_if(m_chests.begin(), m_chests.end(), [&](const Chest& c) { return c.cell == k; }), m_chests.end());
             m_torches.erase(std::remove_if(m_torches.begin(), m_torches.end(), [&](const Torch& t) { return t.cell == k; }), m_torches.end());
             m_fires.erase(std::remove_if(m_fires.begin(), m_fires.end(), [&](const Fire& f) { return f.cell == k; }), m_fires.end());
+            m_glows.erase(std::remove_if(m_glows.begin(), m_glows.end(), [&](const Glow& g) { return g.cell == k; }), m_glows.end());
             it = m_cells.erase(it);
         } else ++it;
     }
@@ -459,39 +541,64 @@ glm::vec2 Chests::collide(const glm::vec3& p, f32 r) const {
     return total;
 }
 
-int Chests::nearby(const glm::vec3& p, f32 heading) const {
+bool Chests::inReach(int idx, const glm::vec3& player) const {
+    if (idx < 0 || idx >= (int)m_chests.size()) return false;
+    const Chest& c = m_chests[(size_t)idx];
+    const glm::vec2 d(c.pos.x - player.x, c.pos.z - player.z);
+    return std::abs(player.y - c.pos.y) < 2.0f && glm::length(d) < 3.2f + (c.wide ? 0.5f : 0.f);
+}
+
+int Chests::pick(f32 mx, f32 my, const glm::mat4& viewProj, f32 sw, f32 sh, const glm::vec3& player) const {
     int best = -1; f32 bd = 1e9f;
-    const glm::vec2 fwd(std::sin(heading), std::cos(heading));
     for (size_t i = 0; i < m_chests.size(); ++i) {
+        if (!inReach((int)i, player)) continue;
         const Chest& c = m_chests[i];
-        if (c.opened || std::abs(p.y - c.pos.y) > 1.6f) continue;
-        const glm::vec2 d(c.pos.x - p.x, c.pos.z - p.z);
-        const f32 l = glm::length(d);
-        if (l > 2.4f + (c.wide ? 0.5f : 0.f)) continue;
-        const f32 score = l - 0.6f * glm::dot(d / std::max(l, 1e-3f), fwd);   // lieber die, auf die man schaut
-        if (score < bd) { bd = score; best = (int)i; }
+        const glm::vec4 q = viewProj * glm::vec4(c.pos + glm::vec3(0.f, kH * 0.5f, 0.f), 1.f);
+        if (q.w <= 0.05f) continue;
+        const f32 sx = (q.x / q.w * 0.5f + 0.5f) * sw, sy = (1.f - (q.y / q.w * 0.5f + 0.5f)) * sh;
+        const glm::vec4 q2 = viewProj * glm::vec4(c.pos + glm::vec3(0.f, kH, 0.f), 1.f);   // Größe auf dem Bildschirm (ungefähr)
+        const f32 sy2 = (1.f - (q2.y / q2.w * 0.5f + 0.5f)) * sh;
+        const f32 r = std::max(40.f, std::abs(sy - sy2) * (c.wide ? 2.6f : 1.6f));
+        const f32 d = std::hypot(mx - sx, my - sy);
+        if (d < r && d < bd) { bd = d; best = (int)i; }
     }
     return best;
 }
 
-std::vector<u8> Chests::open(int idx) {
-    if (idx < 0 || idx >= (int)m_chests.size() || m_chests[(size_t)idx].opened) return {};
+void Chests::open(int idx) {
+    if (idx < 0 || idx >= (int)m_chests.size() || m_chests[(size_t)idx].opened) return;
     Chest& c = m_chests[(size_t)idx];
     c.opened = true;
-    m_opened.insert(c.key);
+    c.items = rollLoot(c.seed, c.mat, c.wide);
+    m_opened[c.key] = c.items;
     saveOpened();
-    return rollLoot(c.seed, c.mat, c.wide);
+}
+
+u8 Chests::take(int idx, int k) {
+    if (idx < 0 || idx >= (int)m_chests.size()) return 0;
+    Chest& c = m_chests[(size_t)idx];
+    if (k < 0 || k >= (int)c.items.size()) return 0;
+    const u8 id = c.items[(size_t)k];
+    c.items.erase(c.items.begin() + k);
+    m_opened[c.key] = c.items;
+    saveOpened();
+    return id;
 }
 
 void Chests::loadOpened() {
     m_opened.clear();
     FILE* f = std::fopen(prefFile("kisten.txt").c_str(), "rb");
     if (!f) return;
-    char line[128];
+    char line[256];
     while (std::fgets(line, sizeof line, f)) {
         std::string s(line);
         while (!s.empty() && (s.back() == '\n' || s.back() == '\r')) s.pop_back();
-        if (!s.empty()) m_opened.insert(s);
+        if (s.empty()) continue;
+        const size_t bar = s.find('|');
+        std::vector<u8> items;
+        if (bar != std::string::npos)   // Inhalt: je Stück zwei Hex-Ziffern
+            for (size_t i = bar + 1; i + 2 <= s.size(); i += 2) items.push_back((u8)std::strtoul(s.substr(i, 2).c_str(), nullptr, 16));
+        m_opened[bar == std::string::npos ? s : s.substr(0, bar)] = items;
     }
     std::fclose(f);
 }
@@ -500,7 +607,11 @@ void Chests::saveOpened() const {
     const std::string p = prefFile("kisten.txt"), part = p + ".part";
     FILE* f = std::fopen(part.c_str(), "wb");
     if (!f) return;
-    for (const std::string& s : m_opened) std::fprintf(f, "%s\n", s.c_str());
+    for (const auto& [k, items] : m_opened) {
+        std::fprintf(f, "%s|", k.c_str());
+        for (u8 id : items) std::fprintf(f, "%02x", id);
+        std::fprintf(f, "\n");
+    }
     std::fclose(f);
     std::remove(p.c_str());
     std::rename(part.c_str(), p.c_str());
@@ -521,6 +632,10 @@ int Chests::lights(const glm::vec3& cam, glm::vec4* out) const {
     for (const Fire& f : m_fires) {
         const glm::vec3 p = f.pos + glm::vec3(0.f, 0.45f, 0.f);
         all.push_back({ glm::distance(p, cam), glm::vec4(p, flick(f.seed, 1.7f)) });
+    }
+    for (const Glow& g : m_glows) {   // Lava: ruhiges, langsames Pulsieren
+        const f32 w = 1.25f * (1.f + 0.12f * std::sin(m_time * 1.3f + g.seed));
+        all.push_back({ glm::distance(g.pos, cam), glm::vec4(g.pos, w) });
     }
     std::sort(all.begin(), all.end(), [](const L& a, const L& b) { return a.d < b.d; });
     int n = 0;
@@ -555,37 +670,170 @@ void Chests::drawAll(bgfx::ViewId view, bgfx::ProgramHandle prog, const glm::vec
         const glm::mat4 lm = glm::rotate(glm::translate(m, glm::vec3(0.f, kHb, -kD)), ang, glm::vec3(1, 0, 0));
         submitMesh(view, prog, m_lid[w][c.mat].vb, m_lid[w][c.mat].quads, lm, st);
     }
-    auto flame = [&](const glm::vec3& base, f32 seed, f32 size) {
-        if (!flames) return;
-        for (int k = 0; k < 3; ++k) {   // außen orange, innen gelb, Kern hell – jede Lage flackert anders
-            const f32 tt = m_time * (7.f + (f32)k * 3.f) + seed * (1.f + (f32)k);
-            const f32 h = size * (1.0f - 0.25f * (f32)k) * (0.85f + 0.2f * std::sin(tt) + 0.1f * std::sin(tt * 2.7f));
-            const f32 w = size * (0.55f - 0.15f * (f32)k) * (0.92f + 0.1f * std::sin(tt * 1.7f));
-            const glm::mat4 fm = glm::scale(glm::rotate(glm::translate(glm::mat4(1.f), base + glm::vec3(0.02f * std::sin(tt * 1.3f), 0.f, 0.02f * std::cos(tt))),
-                                                        m_time * 0.6f + seed + (f32)k, glm::vec3(0, 1, 0)), glm::vec3(w, h, w));
-            submitMesh(view, prog, m_flame[k].vb, m_flame[k].quads, fm, st);
-        }
-    };
+    (void)flames;
     for (const Torch& t : m_torches) {
         const glm::vec3 d = t.pos - cam;
         if (glm::dot(d, d) > md2) continue;
         if (glm::length(t.dir) > 0.5f) {
             const f32 yaw = std::atan2(t.dir.x, t.dir.z);
             submitMesh(view, prog, m_torchWall.vb, m_torchWall.quads, modelOf(t.pos, yaw), st);
-            flame(t.pos + t.dir * 0.32f + glm::vec3(0.f, 0.13f, 0.f), t.seed, 0.20f);
         } else {
             submitMesh(view, prog, m_torchStand.vb, m_torchStand.quads, modelOf(t.pos, t.seed), st);
-            flame(t.pos + glm::vec3(0.f, 1.30f, 0.f), t.seed, 0.20f);
         }
     }
     for (const Fire& f : m_fires) {
         const glm::vec3 d = f.pos - cam;
         if (glm::dot(d, d) > md2) continue;
         submitMesh(view, prog, m_fireBase.vb, m_fireBase.quads, modelOf(f.pos, f.seed), st);
-        flame(f.pos + glm::vec3(0.f, 0.04f, 0.f), f.seed, 0.62f);
-        flame(f.pos + glm::vec3(0.16f, 0.04f, -0.1f), f.seed + 3.f, 0.38f);
-        flame(f.pos + glm::vec3(-0.14f, 0.04f, 0.12f), f.seed + 6.f, 0.34f);
     }
+}
+
+
+// ── Feuer als Partikel: Flammen (leuchtend, addiert), Funken, beim Lagerfeuer Rauch ──
+namespace {
+struct PVert { f32 x, y, z; u32 abgr; f32 u, v; };
+bgfx::VertexLayout& pLayout() {
+    static bgfx::VertexLayout l;
+    static bool init = false;
+    if (!init) {
+        l.begin().add(bgfx::Attrib::Position, 3, bgfx::AttribType::Float)
+                 .add(bgfx::Attrib::Color0, 4, bgfx::AttribType::Uint8, true)
+                 .add(bgfx::Attrib::TexCoord0, 2, bgfx::AttribType::Float).end();
+        init = true;
+    }
+    return l;
+}
+inline u32 packC(const glm::vec4& c) {
+    auto b = [](f32 v) { return (u32)std::clamp(v * 255.f + 0.5f, 0.f, 255.f); };
+    return b(c.a) << 24 | b(c.b) << 16 | b(c.g) << 8 | b(c.r);
+}
+// weicher runder Fleck: premult = Farbe schon mit der Deckung gewichtet (für das Addieren)
+bgfx::TextureHandle makeDot(bool premult) {
+    const int N = 64;
+    std::vector<u8> img((size_t)N * N * 4);
+    for (int y = 0; y < N; ++y)
+        for (int x = 0; x < N; ++x) {
+            const f32 dx = ((f32)x + 0.5f) / (f32)N * 2.f - 1.f, dy = ((f32)y + 0.5f) / (f32)N * 2.f - 1.f;
+            const f32 r = std::sqrt(dx * dx + dy * dy);
+            f32 a = std::clamp(1.f - r, 0.f, 1.f);
+            a = a * a * (3.f - 2.f * a);   // weich auslaufend
+            u8* q = &img[((size_t)y * N + x) * 4];
+            const u8 c = (u8)std::lround(255.f * (premult ? a : 1.f));
+            q[0] = q[1] = q[2] = c; q[3] = (u8)std::lround(255.f * a);
+        }
+    return bgfx::createTexture2D((u16)N, (u16)N, false, 1, bgfx::TextureFormat::RGBA8, BGFX_SAMPLER_U_CLAMP | BGFX_SAMPLER_V_CLAMP,
+                                 bgfx::copy(img.data(), (u32)img.size()));
+}
+} // namespace
+
+void Chests::updateParticles(f32 dt, const glm::vec3& cam) {
+    // altern und bewegen
+    for (Particle& p : m_parts) {
+        p.age += dt;
+        p.p += p.v * dt;
+        if (p.kind == 1) { p.v.x += (0.25f - p.v.x) * dt * 0.4f; p.v *= 1.f - 0.12f * dt; }   // Rauch treibt leicht mit dem Wind
+        else if (p.kind == 0) { p.v.x += (rnd(m_prng) - 0.5f) * dt * 1.6f; p.v.z += (rnd(m_prng) - 0.5f) * dt * 1.6f; }   // Flammen züngeln
+        else p.v.y -= 1.2f * dt;   // Funken werden langsamer
+    }
+    m_parts.erase(std::remove_if(m_parts.begin(), m_parts.end(), [](const Particle& p) { return p.age >= p.life; }), m_parts.end());
+    if (m_parts.size() > 3000) return;
+    auto emit = [&](f32& acc, f32 rate, auto&& make) {
+        acc += rate * dt;
+        while (acc >= 1.f) { acc -= 1.f; m_parts.push_back(make()); }
+    };
+    auto jitter = [&](f32 r) { const f32 a = rnd(m_prng) * 6.2831853f, d = std::sqrt(rnd(m_prng)) * r; return glm::vec3(std::sin(a) * d, 0.f, std::cos(a) * d); };
+    for (Torch& t : m_torches) {
+        if (glm::distance(t.pos, cam) > 45.f) continue;
+        const glm::vec3 base = glm::length(t.dir) > 0.5f ? t.pos + t.dir * 0.32f + glm::vec3(0.f, 0.17f, 0.f) : t.pos + glm::vec3(0.f, 1.34f, 0.f);
+        emit(t.acc, 38.f, [&] {
+            Particle p; p.kind = 0; p.p = base + jitter(0.05f);
+            p.v = glm::vec3((rnd(m_prng) - 0.5f) * 0.15f, 0.55f + rnd(m_prng) * 0.45f, (rnd(m_prng) - 0.5f) * 0.15f);
+            p.life = 0.35f + rnd(m_prng) * 0.3f; p.size = 0.13f + rnd(m_prng) * 0.06f; return p;
+        });
+        emit(t.acc2, 1.2f, [&] {   // hin und wieder ein Funke
+            Particle p; p.kind = 2; p.p = base + jitter(0.04f);
+            p.v = glm::vec3((rnd(m_prng) - 0.5f) * 0.5f, 1.2f + rnd(m_prng), (rnd(m_prng) - 0.5f) * 0.5f);
+            p.life = 0.5f + rnd(m_prng) * 0.5f; p.size = 0.025f; return p;
+        });
+    }
+    for (Fire& f : m_fires) {
+        if (glm::distance(f.pos, cam) > 55.f) continue;
+        const glm::vec3 base = f.pos + glm::vec3(0.f, 0.08f, 0.f);
+        emit(f.acc, 110.f, [&] {
+            Particle p; p.kind = 0; p.p = base + jitter(0.30f);
+            const f32 c = 1.f - glm::length(glm::vec2(p.p.x - base.x, p.p.z - base.z)) / 0.30f;   // in der Mitte höher
+            p.v = glm::vec3((base.x - p.p.x) * 0.8f, 0.7f + c * 0.9f + rnd(m_prng) * 0.4f, (base.z - p.p.z) * 0.8f);
+            p.life = 0.45f + rnd(m_prng) * 0.45f; p.size = 0.26f + rnd(m_prng) * 0.16f + 0.1f * c; return p;
+        });
+        emit(f.acc2, 5.f, [&] {
+            Particle p; p.kind = 2; p.p = base + jitter(0.25f);
+            p.v = glm::vec3((rnd(m_prng) - 0.5f) * 0.8f, 1.8f + rnd(m_prng) * 1.4f, (rnd(m_prng) - 0.5f) * 0.8f);
+            p.life = 0.8f + rnd(m_prng) * 0.8f; p.size = 0.03f; return p;
+        });
+        emit(f.acc3, 7.f, [&] {   // leichter Rauch steigt auf
+            Particle p; p.kind = 1; p.p = base + glm::vec3(0.f, 0.9f, 0.f) + jitter(0.15f);
+            p.v = glm::vec3((rnd(m_prng) - 0.5f) * 0.12f, 0.45f + rnd(m_prng) * 0.25f, (rnd(m_prng) - 0.5f) * 0.12f);
+            p.life = 3.5f + rnd(m_prng) * 2.0f; p.size = 0.30f; p.seed = rnd(m_prng) * 6.28f; return p;
+        });
+    }
+}
+
+void Chests::drawParticles(bgfx::ViewId view, const glm::vec3& cam, const glm::vec3& camFwd, f32 ambient) const {
+    if (m_parts.empty() || !bgfx::isValid(m_pProg)) return;
+    const glm::vec3 right = glm::normalize(glm::cross(camFwd, glm::vec3(0, 1, 0)));
+    const glm::vec3 up = glm::normalize(glm::cross(right, camFwd));
+    auto batch = [&](int kindSel, bgfx::TextureHandle tex, u64 state, bool sortBack) {
+        std::vector<const Particle*> list;
+        for (const Particle& p : m_parts) if ((kindSel == 1) == (p.kind == 1)) list.push_back(&p);
+        if (list.empty()) return;
+        if (sortBack) std::sort(list.begin(), list.end(), [&](const Particle* a, const Particle* b) {
+            return glm::dot(a->p - cam, a->p - cam) > glm::dot(b->p - cam, b->p - cam); });
+        const u32 nv = (u32)list.size() * 4, ni = (u32)list.size() * 6;
+        if (bgfx::getAvailTransientVertexBuffer(nv, pLayout()) < nv || bgfx::getAvailTransientIndexBuffer(ni) < ni) return;
+        bgfx::TransientVertexBuffer tvb; bgfx::TransientIndexBuffer tib;
+        bgfx::allocTransientVertexBuffer(&tvb, nv, pLayout());
+        bgfx::allocTransientIndexBuffer(&tib, ni);
+        PVert* v = (PVert*)tvb.data; u16* id = (u16*)tib.data;
+        for (u32 i = 0; i < (u32)list.size(); ++i) {
+            const Particle& p = *list[i];
+            const f32 t = std::clamp(p.age / p.life, 0.f, 1.f);
+            glm::vec4 c; f32 sz = p.size;
+            if (p.kind == 0) {   // Flamme: heller Kern → orange → dunkelrot, schrumpft nach oben
+                const glm::vec3 core(1.f, 0.93f, 0.62f), mid(1.f, 0.50f, 0.12f), end(0.65f, 0.12f, 0.03f);
+                const glm::vec3 col = t < 0.25f ? glm::mix(core, mid, t / 0.25f) : glm::mix(mid, end, (t - 0.25f) / 0.75f);
+                const f32 a = std::pow(1.f - t, 1.3f) * std::min(1.f, p.age * 18.f) * (p.size > 0.22f ? 0.22f : 0.38f);   // viele überlagern sich: einzeln schwach
+                c = glm::vec4(col * a, a);
+                sz *= 1.f - 0.55f * t;
+            } else if (p.kind == 2) {   // Funke
+                const f32 a = 1.f - t;
+                c = glm::vec4(glm::vec3(1.f, 0.72f, 0.30f) * a, a);
+            } else {   // Rauch: blassgrau, wird größer und verblasst; bei Nacht dunkler
+                const f32 a = 0.22f * std::sin(3.14159f * std::min(1.f, t * 1.15f)) * (1.f - t * 0.3f);
+                const glm::vec3 g = glm::vec3(0.62f, 0.62f, 0.64f) * (0.25f + 0.75f * ambient);
+                c = glm::vec4(g, a);
+                sz = p.size + t * 1.1f;
+            }
+            const f32 rot = p.kind == 1 ? p.seed + p.age * 0.3f : 0.f;   // Rauch dreht sich langsam
+            const glm::vec3 r = (right * std::cos(rot) + up * std::sin(rot)) * sz, u = (up * std::cos(rot) - right * std::sin(rot)) * sz;
+            const u32 cc = packC(c);
+            const glm::vec3 q[4] = { p.p - r + u, p.p + r + u, p.p + r - u, p.p - r - u };
+            const f32 uu[4] = { 0, 1, 1, 0 }, vv[4] = { 0, 0, 1, 1 };
+            for (int k = 0; k < 4; ++k) v[i * 4 + k] = { q[k].x, q[k].y, q[k].z, cc, uu[k], vv[k] };
+            const u16 b = (u16)(i * 4);
+            const u16 tri[6] = { b, (u16)(b + 1), (u16)(b + 2), b, (u16)(b + 2), (u16)(b + 3) };
+            for (int k = 0; k < 6; ++k) id[i * 6 + k] = tri[k];
+        }
+        const glm::mat4 I(1.f);
+        bgfx::setTransform(&I[0][0]);
+        bgfx::setVertexBuffer(0, &tvb);
+        bgfx::setIndexBuffer(&tib);
+        bgfx::setTexture(0, m_pSampler, tex);
+        bgfx::setState(state);
+        bgfx::submit(view, m_pProg);
+    };
+    // erst der Rauch (normal gemischt, von hinten nach vorn), dann Flammen und Funken (leuchtend addiert)
+    batch(1, m_dotAlpha, BGFX_STATE_WRITE_RGB | BGFX_STATE_DEPTH_TEST_LESS | BGFX_STATE_BLEND_ALPHA, true);
+    batch(0, m_dotAdd, BGFX_STATE_WRITE_RGB | BGFX_STATE_DEPTH_TEST_LESS | BGFX_STATE_BLEND_ADD, false);
 }
 
 void Chests::draw(bgfx::ViewId view, bgfx::ProgramHandle prog, const glm::vec3& cam, f32 maxDist) const {

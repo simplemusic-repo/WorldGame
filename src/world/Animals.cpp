@@ -107,6 +107,40 @@ void prepareHorse(std::vector<u8>& img, int w) {
         }
 }
 
+// Hund: helle Reste des Hintergrunds an Beinen und Rumpf mit Fellfarbe füllen
+void prepareDog(std::vector<u8>& img, int w) {
+    const int X0 = 600, X1 = 1000, Y0 = 575, Y1 = 990;
+    std::vector<u8> bad((size_t)w * w, 0);
+    for (int y = Y0; y < Y1; ++y)
+        for (int x = X0; x < X1; ++x) {
+            if (inR(x, y, 718, 648, 801, 755)) continue;   // Gesicht bleibt
+            const u8* p = &img[((size_t)y * w + x) * 4];
+            const int mx = std::max(p[0], std::max(p[1], p[2])), mn = std::min(p[0], std::min(p[1], p[2]));
+            if ((lumOf(p) > 170.f && mx - mn < 70) || (lumOf(p) > 120.f && mx - mn < 30)) bad[(size_t)y * w + x] = 1;
+        }
+    for (int it = 0; it < 30; ++it) {
+        bool any = false;
+        std::vector<u8> nb = bad;
+        for (int y = Y0 + 1; y < Y1 - 1; ++y)
+            for (int x = X0 + 1; x < X1 - 1; ++x) {
+                if (!bad[(size_t)y * w + x]) continue;
+                int r = 0, g = 0, b = 0, n = 0;
+                for (int dy = -1; dy <= 1; ++dy)
+                    for (int dx = -1; dx <= 1; ++dx) {
+                        if (bad[(size_t)(y + dy) * w + x + dx]) continue;
+                        const u8* q = &img[((size_t)(y + dy) * w + x + dx) * 4];
+                        r += q[0]; g += q[1]; b += q[2]; ++n;
+                    }
+                if (n < 2) { any = true; continue; }
+                u8* p = &img[((size_t)y * w + x) * 4];
+                p[0] = (u8)(r / n); p[1] = (u8)(g / n); p[2] = (u8)(b / n);
+                nb[(size_t)y * w + x] = 0;
+            }
+        bad.swap(nb);
+        if (!any) break;
+    }
+}
+
 inline f32 vnoise(f32 x, f32 y, u32 salt) {   // weiches Wertrauschen für Scheckflecken
     const int xi = (int)std::floor(x), yi = (int)std::floor(y);
     const f32 fx = x - xi, fy = y - yi;
@@ -174,6 +208,7 @@ bool Animals::init(const std::string& skinFile) {
         std::vector<u8> img; int w = 0, h = 0;
         if (loadImageFilled(skinFile, 242, 245, 238, 40, img, w, h) && w == 1024 && h == 1024) {
             prepareHorse(img, w);
+            prepareDog(img, w);
             const u64 fl = BGFX_SAMPLER_U_CLAMP | BGFX_SAMPLER_V_CLAMP;
             for (int c = 1; c <= 2; ++c) { std::vector<u8> v = img; horseCoat(v, w, c); m_horseTex[c - 1] = createTextureRGBA(std::move(v), w, h, fl); }
             m_tex = createTextureRGBA(std::move(img), w, h, fl);
@@ -255,7 +290,7 @@ bool Animals::init(const std::string& skinFile) {
                                                                  { 718, 584, 800, 643 }, { 718, 757, 800, 820 }) } });
         mesh(M.part[PTail], { 0.f, 0.54f, -0.32f }, { { { { -0.04f, -0.04f, -0.28f }, { 0.04f, 0.04f, 0.f } },
                                                         allFaces({ 902, 842, 984, 898 }) } }, 0.8f);
-        legs(M, 0.095f, 0.32f, 0.24f, 0.05f, { 860, 852, 898, 972 });
+        legs(M, 0.095f, 0.32f, 0.24f, 0.05f, { 862, 856, 880, 946 });   // nur das gerade Bein (die gemalte Pfote zeigte zur Seite)
         M.walk = 1.4f; M.run = 4.0f; M.stride = 0.35f; M.legAmp = 0.6f;
     }
     if (!bgfx::isValid(m_ib)) {

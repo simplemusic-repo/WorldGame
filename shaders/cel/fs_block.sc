@@ -24,7 +24,8 @@ uniform vec4 u_camPos;
 uniform vec4 u_fogColor;
 uniform vec4 u_fogParams;    // x = Beginn, y = Ende des Dunstes am Rand der Sicht
 uniform vec4 u_hl;           // markierter Block (xyz), w = an
-uniform vec4 u_uw;           // unter Wasser: x = an (0…1), y = Höhe des Wasserspiegels über der Kamera
+uniform vec4 u_uw;
+uniform vec4 u_lava;         // x: Texturebene der Lava (glüht, fließt langsam)           // unter Wasser: x = an (0…1), y = Höhe des Wasserspiegels über der Kamera
 
 float bitOf(float v, float b) { return mod(floor(v / b), 2.0); }
 
@@ -130,8 +131,16 @@ void main()
     float aoK   = 0.52 + 0.48 * ao;
     // Höhlen: ohne Himmel fast dunkel – dort leuchten nur Fackeln und Feuer
     float skyL  = v_flow.y;
-    vec3  amb   = mix(shadowC, lightC, lit) * skyL + vec3(0.030, 0.034, 0.045) * (1.0 - skyL);
+    vec3  amb   = mix(shadowC, lightC, lit) * skyL + vec3(0.075, 0.080, 0.100) * (1.0 - skyL);
     vec3  c     = col * (amb * faceK * aoK + wg_pointLights(p + n * 0.05, n) * (0.55 + 0.45 * ao));
+    if (abs(layer - u_lava.x) < 0.5)   // Lava: leuchtet selbst, fließt und pulsiert langsam
+    {
+        float tl = u_cloudSh.z;
+        vec3  lv = texture2DArray(s_blocks, vec3(tuv * 0.8 + vec2(tl * 0.018, tl * 0.011), layer)).rgb;
+        vec3  lv2 = texture2DArray(s_blocks, vec3(tuv * 0.55 - vec2(tl * 0.009, -tl * 0.014), layer)).rgb;
+        float pulse = 1.05 + 0.18 * sin(tl * 1.3 + p.x * 0.35 + p.z * 0.27);
+        c = mix(lv, max(lv, lv2), 0.5) * pulse;
+    }
 
     // Fenster leuchten nachts warm (Glas: bläuliche Bildpunkte der Fenstertextur)
     if (mod(floor(flags / 128.0), 2.0) > 0.5)

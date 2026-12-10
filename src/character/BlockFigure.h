@@ -44,6 +44,7 @@ public:
     // fwd/side: Geschwindigkeit (m/s) relativ zur Körperrichtung
     void update(f32 dt, f32 fwd, f32 side, f32 runSpeed, bool airborne, bool swimming);
     void swing() { m_swingT = 0.f; }
+    void setRolling(bool on) { m_rollOn = on; }   // Kiste öffnen: mit beiden Händen vorn kreisen (wie einen Schneeball rollen)
     void resetPose() { m_phase = m_amp = m_run = m_air = m_swim = 0.f; m_swingT = 10.f; }   // stehend, ohne Nachschwingen   // Arm schwingen (Abbauen / Setzen)
 
     void draw(bgfx::ViewId view, bgfx::ProgramHandle prog, const glm::mat4& world) const;
@@ -70,6 +71,7 @@ private:
     f32 m_phase = 0.f, m_amp = 0.f, m_time = 0.f, m_run = 0.f;
     f32 m_air = 0.f, m_swim = 0.f;
     f32 m_swingT = 10.f;
+    f32 m_roll = 0.f; bool m_rollOn = false;
 };
 
 } // namespace wg
