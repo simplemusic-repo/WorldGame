@@ -702,6 +702,10 @@ int main(int /*argc*/, char** /*argv*/) {
             if (world.load(downloader.path())) {
                 worldMap.init(&world);
                 worldMap.setStyle(menu.panelTex(), menu.plaqueTex(), menu.gearTex(), &menu.titleFont());
+                worldMap.setButtonStyle(menu.buttonTex(), menu.glowTex());
+                worldMap.riverSegments = [&](f64 la0, f64 lo0, f64 la1, f64 lo1, const std::function<void(f64, f64, f64, f64, f32)>& fn) {
+                    rivers.forEachSegment(la0, lo0, la1, lo1, fn);
+                };
                 worldMap.liveSample = [&](f64 la, f64 lo, u32& c) {
                     const glm::vec3 pl = origin.toLocal(la, lo, 0.0);
                     return voxels.sampleTop(pl.x, pl.z, c);
@@ -740,7 +744,10 @@ int main(int /*argc*/, char** /*argv*/) {
                     heroLook.gear[wg::GShoulders] = wg::GCopperPauldrons;
                     heroLook.gear[wg::GChest] = wg::GLinenShirt; heroLook.gear[wg::GLegs] = wg::GWalkingPants; heroLook.gear[wg::GFeet] = wg::GLeatherShoes;
                 }
-                if (!std::strcmp(ut, "map")) { double la, lo; origin.toLatLon(player.position(), la, lo); worldMap.setOpen(true, la, lo); }
+                if (!std::strcmp(ut, "map")) {
+                    double la, lo; origin.toLatLon(player.position(), la, lo); worldMap.setOpen(true, la, lo);
+                    if (const char* mz = std::getenv("WG_MAPZOOM")) worldMap.setZoom(std::atof(mz));
+                }
             }
         }
 
@@ -941,6 +948,10 @@ int main(int /*argc*/, char** /*argv*/) {
                 settle.update(la, lo);
                 coastMask.update(la, lo);
                 rivers.update(la, lo);
+                if (worldMap.isOpen() && worldMap.viewSpanDeg() < 6.0) {   // Karte: Flussdaten auch dort, wo man hinschaut
+                    const glm::dvec2 mc = worldMap.viewCenter();
+                    rivers.update(mc.x, mc.y);
+                }
                 {   // neue Küsten- oder Flusskacheln geladen: die Gegend neu bauen
                     static u32 seenCoast = 0, seenRivers = 0;
                     if (coastMask.version() != seenCoast || rivers.version() != seenRivers) {

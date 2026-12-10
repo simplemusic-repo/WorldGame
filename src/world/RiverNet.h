@@ -39,6 +39,23 @@ public:
     // nächster Fluss, in dessen Tal (Breite + reach) dieser Punkt liegt
     bool sample(f64 lat, f64 lon, f32 reach, Hit& out) const;
     [[nodiscard]] u32 version() const { return m_version.load(); }
+    // alle geladenen Flussstücke im Ausschnitt (für die Karte): fn(lat0, lon0, lat1, lon1, halbeBreiteM)
+    template <class Fn> void forEachSegment(f64 latS, f64 lonW, f64 latN, f64 lonE, Fn&& fn) const {
+        std::vector<std::shared_ptr<Tile>> ts;
+        {
+            std::lock_guard<std::mutex> lk(m_tilesMutex);
+            for (const auto& [k, t] : m_tiles)
+                if (t && !t->lines.empty() && t->tx + 1 >= lonW && t->tx <= lonE && t->ty + 1 >= latS && t->ty <= latN) ts.push_back(t);
+        }
+        for (const auto& t : ts)
+            for (const Line& L : t->lines)
+                for (u32 k = 0; k + 1 < L.count; ++k) {
+                    const u32 a = L.first + k;
+                    if (std::max(t->lon[a], t->lon[a + 1]) < lonW || std::min(t->lon[a], t->lon[a + 1]) > lonE ||
+                        std::max(t->lat[a], t->lat[a + 1]) < latS || std::min(t->lat[a], t->lat[a + 1]) > latN) continue;
+                    fn(t->lat[a], t->lon[a], t->lat[a + 1], t->lon[a + 1], L.halfW);
+                }
+    }
 
     static constexpr f32 kMaxReach = 190.f;   // weiteste Talflanke neben dem Fluss (m)
 

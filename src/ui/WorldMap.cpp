@@ -15,6 +15,10 @@
 #include <atomic>
 #include <functional>
 #include <thread>
+#include <cstdio>
+#include <filesystem>
+#include <SDL.h>
+#include <zstd.h>
 
 namespace wg {
 
@@ -386,8 +390,11 @@ void WorldMap::wantView(f64 cLat, f64 cLon, f64 zoom, int levelOffset, bool cent
 void WorldMap::serviceTiles(f32 dt) {
     ++m_frame;
     if (ready(m_tileJob)) {
-        auto [key, img] = m_tileJob.get();
+        auto [key0, img] = m_tileJob.get();
+        const bool fromDisk = (key0 >> 55) & (u64)1;
+        const u64 key = key0 & ~((u64)1 << 55);
         MapTile t;
+        t.fade = fromDisk ? 1.f : 0.f;   // von der Platte: sofort ganz da (kein erneutes Einblenden)
         t.tex = bgfx::createTexture2D((u16)img.w, (u16)img.h, false, 1, bgfx::TextureFormat::RGBA8,
                                       BGFX_SAMPLER_U_CLAMP | BGFX_SAMPLER_V_CLAMP | BGFX_SAMPLER_POINT,
                                       bgfx::copy(img.px.data(), (u32)(img.px.size() * 4)));
@@ -409,14 +416,48 @@ void WorldMap::serviceTiles(f32 dt) {
             // 1 Pixel Rand rundum → keine Nähte in der Schattierung
             const f64 lat0 = 90.0 - ty * T + px, lon0 = -180.0 + tx * T - px;
             WorldData* w = m_world;
+            // fertig gemalte Kacheln liegen auf der Platte (Benutzerordner): beim nächsten Öffnen sofort da
+            static const std::string cacheDir = [] {
+                char* base = SDL_GetPrefPath("WorldGame", "WorldGame");
+                std::string d = std::string(base ? base : "./") + "kartenkacheln/v1";
+                if (base) SDL_free(base);
+                std::error_code ec;
+                std::filesystem::create_directories(d, ec);
+                return d;
+            }();
+            char name[96];
+            std::snprintf(name, sizeof name, "/%u_%d_%lld_%lld.zst", w->info().width, L, (long long)tx, (long long)ty);
+            const std::string path = cacheDir + name;
             m_tileJob = std::async(std::launch::async, [=] {
-                return std::make_pair(k, paint(w, lat0, lon0, lat0 - T - 2 * px, lon0 + T + 2 * px, 258, 258, true));
+                Image img;
+                if (FILE* f = std::fopen(path.c_str(), "rb")) {   // aus dem Zwischenspeicher
+                    std::vector<u8> blob;
+                    std::fseek(f, 0, SEEK_END); const long n = std::ftell(f); std::fseek(f, 0, SEEK_SET);
+                    if (n > 0) { blob.resize((size_t)n); if (std::fread(blob.data(), 1, blob.size(), f) != blob.size()) blob.clear(); }
+                    std::fclose(f);
+                    img.w = img.h = 258;
+                    img.px.resize((size_t)258 * 258);
+                    if (blob.empty() || ZSTD_isError(ZSTD_decompress(img.px.data(), img.px.size() * 4, blob.data(), blob.size())))
+                        img.px.clear();
+                    else return std::make_pair((u64)(k | ((u64)1 << 55)), img);   // Kennung: von der Platte (ohne Einblenden)
+                }
+                img = paint(w, lat0, lon0, lat0 - T - 2 * px, lon0 + T + 2 * px, 258, 258, true);
+                std::vector<u8> out(ZSTD_compressBound(img.px.size() * 4));
+                const size_t cn = ZSTD_compress(out.data(), out.size(), img.px.data(), img.px.size() * 4, 3);
+                if (!ZSTD_isError(cn)) {
+                    const std::string part = path + ".part";
+                    if (FILE* f = std::fopen(part.c_str(), "wb")) {
+                        std::fwrite(out.data(), 1, cn, f); std::fclose(f);
+                        std::error_code ec; std::filesystem::rename(part, path, ec);
+                    }
+                }
+                return std::make_pair((u64)k, img);
             });
             break;
         }
     }
     // Speicher begrenzen: am längsten unbenutzte Kacheln freigeben
-    constexpr size_t kMaxTiles = 220;
+    constexpr size_t kMaxTiles = 600;
     while (m_tiles.size() > kMaxTiles) {
         auto old = m_tiles.begin();
         for (auto it = m_tiles.begin(); it != m_tiles.end(); ++it)
@@ -662,6 +703,12 @@ bool WorldMap::handleInput(Window& win, u32 sw, u32 sh, f64& outLat, f64& outLon
     const bool onGlobe = screenToLatLon(mx, my, lat, lon);
     if (onGlobe) m_cursor = { lat, lon };
     const bool inRect = mx >= m_rx && mx <= m_rx + m_rw && my >= m_ry && my <= m_ry + m_rh;
+    {   // Schließen-Knopf
+        const glm::vec4 cr = closeRect(sw, sh);
+        m_closeHot = mx >= cr.x && mx <= cr.x + cr.z && my >= cr.y && my <= cr.y + cr.w;
+        m_closeHover += ((m_closeHot ? 1.f : 0.f) - m_closeHover) * 0.25f;
+        if (m_closeHot && win.leftClicked()) { m_open = false; closeSearch(); return false; }
+    }
 
     // weicher Zoom um den Mauszeiger herum
     if (win.mouseWheel() != 0.f) {
@@ -839,8 +886,20 @@ void WorldMap::drawMap(UiRenderer& ui, u32 sw, u32 sh, f64 lat, f64 lon, f32 ang
     ui.rect(0, 0, (f32)sw, (f32)sh, { 0.05f, 0.07f, 0.09f, 0.45f });   // leicht abdunkeln
     const f32 x = m_rx, y = m_ry, w = m_rw, h = m_rh;
     const f32 s = (f32)sh / 1080.f;
-    ui.rect(x - 6 * s, y - 6 * s, w + 12 * s, h + 12 * s, { 0.10f, 0.13f, 0.18f, 1 });
-    ui.rect(x - 3 * s, y - 3 * s, w + 6 * s, h + 6 * s, { 0.62f, 0.70f, 0.78f, 1 });
+    // Rahmen im Menüstil: Steinrahmen mit Kupferecken, Zahnräder an zwei Ecken
+    if (bgfx::isValid(m_stPanel)) {
+        const f32 fr = 30.f * s;
+        const f32 tt = (f32)SDL_GetTicks64() / 1000.f;
+        if (bgfx::isValid(m_stGear)) {
+            ui.image({ x - fr * 0.4f, y + h + fr * 0.4f }, glm::vec2(96.f * s), tt * 0.3f, m_stGear, { 1, 1, 1, 1 });
+            ui.image({ x - fr * 0.1f, y + h - 70.f * s }, glm::vec2(62.f * s), -tt * 0.3f * 96.f / 62.f, m_stGear, { 1, 1, 1, 1 });
+        }
+        ui.nineSlice(x - fr, y - fr, w + 2.f * fr, h + 2.f * fr, m_stPanel, { 256, 256 }, 72.f, 56.f * s, { 1, 1, 1, 1 });
+        ui.rect(x - 3 * s, y - 3 * s, w + 6 * s, h + 6 * s, { 0.10f, 0.08f, 0.06f, 1 });
+    } else {
+        ui.rect(x - 6 * s, y - 6 * s, w + 12 * s, h + 12 * s, { 0.10f, 0.13f, 0.18f, 1 });
+        ui.rect(x - 3 * s, y - 3 * s, w + 6 * s, h + 6 * s, { 0.62f, 0.70f, 0.78f, 1 });
+    }
     if (worldReady() && bgfx::isValid(m_mapProgram)) {
         const f32 hl = (f32)(180.0 / m_zoom), hb = (f32)(90.0 / m_zoom);
         const glm::vec2 uv0((f32)m_cLon - hl, (f32)m_cLat + hb), uv1((f32)m_cLon + hl, (f32)m_cLat - hb);   // Länge/Breite der Ecken
@@ -887,15 +946,58 @@ void WorldMap::drawMap(UiRenderer& ui, u32 sw, u32 sh, f64 lat, f64 lon, f32 ang
     } else {
         ui.rect(x, y, w, h, { 0.16f, 0.36f, 0.55f, 1 });
     }
-    if (worldReady()) {   // nah herangezoomt: Draufsicht der Blockwelt
+    // Flüsse aus den Flussdaten (vollständig, nicht nur dort, wo schon Blöcke gebaut sind)
+    if (worldReady() && riverSegments && m_zoom >= 12.0) {
         const f64 hl3 = 180.0 / m_zoom, hb3 = 90.0 / m_zoom;
-        if (hl3 < 0.25) drawLive(ui, m_liveMap, x, y, w, h, m_cLon - hl3, m_cLat + hb3, m_cLon + hl3, m_cLat - hb3);
+        const f64 vLon0 = m_cLon - hl3, vLon1 = m_cLon + hl3, vLat0 = m_cLat + hb3, vLat1 = m_cLat - hb3;
+        const f64 pxPerDegX = w / (vLon1 - vLon0), pxPerDegY = h / (vLat0 - vLat1);
+        const f64 mPerPx = 111320.0 / pxPerDegY;
+        std::vector<glm::vec2> corners;
+        std::vector<glm::vec4> cols;
+        riverSegments(vLat1, vLon0, vLat0, vLon1, [&](f64 la0, f64 lo0, f64 la1, f64 lo1, f32 halfW) {
+            const glm::vec2 a(x + (f32)((lo0 - vLon0) * pxPerDegX), y + (f32)((vLat0 - la0) * pxPerDegY));
+            const glm::vec2 b(x + (f32)((lo1 - vLon0) * pxPerDegX), y + (f32)((vLat0 - la1) * pxPerDegY));
+            glm::vec2 d = b - a;
+            const f32 l = glm::length(d);
+            if (l < 0.01f) return;
+            const f32 half = std::max(1.0f, (f32)(halfW / mPerPx));   // mindestens 2 Pixel breit
+            const glm::vec2 n = glm::vec2(-d.y, d.x) / l * half;
+            d = d / l * half * 0.6f;   // Enden leicht verlängern (keine Lücken an Knicken)
+            corners.insert(corners.end(), { a - d + n, b + d + n, b + d - n, a - d - n });
+            cols.push_back({ 0.20f, 0.42f, 0.78f, 1.f });
+        });
+        if (!corners.empty()) ui.polys(corners, cols);
     }
     // Figur auf der Karte
     f32 px, py;
     if (latLonToScreen(lat, lon, px, py) && px >= x && px <= x + w && py >= y && py <= y + h)
         ui.arrow({ px, py }, ang, 10.f * s, { 1.f, 0.30f, 0.32f, 1 }, { 0.20f, 0.02f, 0.05f, 1 });
     drawSearch(ui, sw, sh);
+    {   // Schließen-Knopf oben rechts (wie die Menüknöpfe: wächst und leuchtet beim Überfahren)
+        const glm::vec4 r = closeRect(sw, sh);
+        const f32 hv = m_closeHover, grow = 1.f + 0.08f * hv;
+        const glm::vec4 g(r.x - r.z * (grow - 1.f) * 0.5f, r.y - r.w * (grow - 1.f) * 0.5f, r.z * grow, r.w * grow);
+        const f32 k = r.w / 58.f;
+        if (bgfx::isValid(m_stGlow) && hv > 0.01f)
+            ui.nineSlice(g.x - 16 * k, g.y - 16 * k, g.z + 32 * k, g.w + 32 * k, m_stGlow, { 128, 64 }, 30.f, 30.f * k, { 0.95f, 0.22f, 0.26f, 0.55f * hv });
+        const f32 lit = 1.f + 0.18f * hv;
+        if (bgfx::isValid(m_stButton)) ui.nineSlice(g.x, g.y, g.z, g.w, m_stButton, { 256, 96 }, 40.f, 22.f * k, { lit, lit, lit, 1 });
+        else ui.rect(g.x, g.y, g.z, g.w, { 0.75f * lit, 0.18f, 0.16f, 1 });
+        if (m_stFont) {
+            TextStyle t;
+            t.color = { 0.97f, 0.98f, 1.f, 1.f };
+            t.outline = { 0.18f, 0.02f, 0.05f, 0.95f };
+            t.outlineWidth = 0.16f;
+            m_stFont->drawCentered(ui, g.x + g.z * 0.5f, g.y + g.w * 0.5f, 30.f * k * grow, "X", t);
+        }
+    }
+}
+
+glm::vec4 WorldMap::closeRect(u32 sw, u32 sh) const {
+    f32 x, y, w, h;
+    mapRect(sw, sh, x, y, w, h);
+    const f32 s = (f32)sh / 1080.f, b = 50.f * s;
+    return { x + w + 30.f * s - b * 0.75f, y - 30.f * s - b * 0.25f, b, b };
 }
 
 } // namespace wg

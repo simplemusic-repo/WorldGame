@@ -37,6 +37,14 @@ public:
     // Stil wie das Spielmenü (Steinrahmen, Schild, Zahnräder) und der Ortsname oben an der Minikarte
     void setStyle(bgfx::TextureHandle panel, bgfx::TextureHandle plaque, bgfx::TextureHandle gear, class Font* title) {
         m_stPanel = panel; m_stPlaque = plaque; m_stGear = gear; m_stFont = title; }
+    // Knopf und Leuchten des Menüs (Schließen-Knopf der Karte)
+    void setButtonStyle(bgfx::TextureHandle button, bgfx::TextureHandle glow) { m_stButton = button; m_stGlow = glow; }
+    // Flüsse aus den Flussdaten auf die Karte zeichnen: ruft je Segment im Ausschnitt fn(lat0, lon0, lat1, lon1, halbeBreiteM)
+    std::function<void(f64 lat0, f64 lon0, f64 lat1, f64 lon1, const std::function<void(f64, f64, f64, f64, f32)>& fn)> riverSegments;
+    // Mitte der großen Karte (zum Nachladen der Flussdaten dort)
+    [[nodiscard]] glm::dvec2 viewCenter() const { return { m_cLat, m_cLon }; }
+    [[nodiscard]] f64 viewSpanDeg() const { return 360.0 / m_zoom; }
+    void setZoom(f64 z) { m_zoom = m_zoomTarget = z; }   // Test
     void setPlaceName(const std::string& name) { if (name != m_place) { m_placeNext = name; } }
     // Uhr unter der Minikarte (Ortszeit, z. B. "14:05")
     void setClock(const std::string& t) { m_clock = t; }
@@ -128,6 +136,10 @@ private:
     bgfx::ProgramHandle m_mapProgram = BGFX_INVALID_HANDLE;
     bgfx::UniformHandle u_map = BGFX_INVALID_HANDLE, u_detail = BGFX_INVALID_HANDLE, s_detail = BGFX_INVALID_HANDLE;
     bool m_dragging = false;
+    bgfx::TextureHandle m_stButton = BGFX_INVALID_HANDLE, m_stGlow = BGFX_INVALID_HANDLE;
+    f32  m_closeHover = 0.f;   // Schließen-Knopf: weich vergrößert beim Überfahren
+    bool m_closeHot = false;
+    [[nodiscard]] glm::vec4 closeRect(u32 sw, u32 sh) const;
 
     // ── Kartenkacheln (wie bei Online-Karten): je Zoomstufe 256-px-Kacheln,
     // im Hintergrund vorausberechnet und zwischengespeichert → scharf sofort
