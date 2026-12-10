@@ -177,10 +177,10 @@ void Animals::spawnCell(i64 key, int kind, i32 cx, i32 cz, const VoxelWorld& vox
         return !s.water;
     };
     if (kind == 0) {   // Herde (selten): Schafe oder Pferde auf offener Wiese
-        if (hash01(cx, cz, 11) > 0.06f) return;
+        if (hash01(cx, cz, 11) > 0.18f) return;   // gut jede sechste Wiesenzelle (192 m) hat eine Herde
         const f32 x = ((f32)cx + 0.25f + 0.5f * hash01(cx, cz, 12)) * cs, z = ((f32)cz + 0.25f + 0.5f * hash01(cx, cz, 13)) * cs;
         VoxelWorld::Surface s;
-        if (!ground(x, z, s) || s.surf != BGrass || s.forest > 0.3f || s.desert) return;
+        if (!ground(x, z, s) || s.surf != BGrass || s.forest > 0.45f || s.desert) return;
         const int sp = hash01(cx, cz, 14) < 0.6f ? Sheep : Horse;
         const int n = sp == Sheep ? 3 + (int)(hash01(cx, cz, 15) * 5.f) : 2 + (int)(hash01(cx, cz, 15) * 4.f);
         u32 r = (u32)(key * 2654435761u) | 1u;

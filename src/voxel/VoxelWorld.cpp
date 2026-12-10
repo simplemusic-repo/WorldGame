@@ -112,7 +112,8 @@ struct Gen {
                     c.fz = -rh.dirN * sp;                                                  // Welt-z zeigt nach Süden
                 } else if (rh.dist < hw + bankW) {
                     const f32 sIn = (rh.dist - hw) / bankW, sm = sIn * sIn * (3.f - 2.f * sIn);
-                    const f32 bank = lvR + 1.f;
+                    // Uferkante wie am Meer: der Uferblock endet 10 % über dem Wasserspiegel (man steigt bequem heraus)
+                    const f32 bank = std::floor(lvR + 0.5f) + 0.5f;
                     if (h > bank) h = bank + (h - bank) * sm;
                     else if (rh.dist < hw + 3.f) h = bank;   // Uferkante, damit das Wasser im Bett bleibt
                     c.riverBank = rh.dist < hw + 2.5f + 1.5f * gradientNoise(x / 9.0, z / 9.0);
