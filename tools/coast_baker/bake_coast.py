@@ -43,7 +43,7 @@ def bake_band(a):
     ras = os.path.join(a.out, f"band_{x0}.tif")
     # Meer überall (1), Land darüber (0)
     subprocess.run(["gdal_rasterize", "-q", "-init", "1", "-burn", "0", "-ot", "Byte", "-te", str(x0), "-90", str(x1), "90",
-                    "-ts", str(W), str(H), "-co", "COMPRESS=DEFLATE", "-co", "BIGTIFF=YES", "-spat", str(x0 - 0.01), "-90", str(x1 + 0.01), "90",
+                    "-ts", str(W), str(H), "-co", "COMPRESS=DEFLATE", "-co", "BIGTIFF=YES",
                     land, ras], check=True)
     # Seen (Overture base/water: lake, reservoir; ab ~0,3 km²) als 2 einbrennen
     lakes = os.path.join(a.out, f"lakes_{x0}.gpkg")
@@ -60,8 +60,12 @@ def bake_band(a):
                     AND bbox.xmax >= {x0} AND bbox.xmin < {x1}
                     AND (bbox.xmax - bbox.xmin) * (bbox.ymax - bbox.ymin) > 0.00003)
             TO '{lakes}' WITH (FORMAT GDAL, DRIVER 'GPKG')""")
-        subprocess.run(["gdal_rasterize", "-q", "-burn", "2", ras.replace(".tif", ".tif"), "-l", "lakes_" + str(x0)] if False else
-                       ["gdal_rasterize", "-q", "-burn", "2", lakes, ras], check=True)
+        from osgeo import ogr
+        src = ogr.Open(lakes)
+        lname = src.GetLayer(0).GetName()
+        print("Seen:", src.GetLayer(0).GetFeatureCount())
+        src = None
+        subprocess.run(["gdal_rasterize", "-q", "-burn", "2", "-l", lname, lakes, ras], check=True)
     except Exception as e:
         print("Seen übersprungen:", e)
     from osgeo import gdal
