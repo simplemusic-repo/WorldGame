@@ -1,5 +1,4 @@
 #include "world/PlaceSearch.h"
-#include "world/CityGrid.h"
 #include "core/Window.h"
 #include "core/Log.h"
 #include "core/Platform.h"
@@ -241,15 +240,9 @@ int main(int /*argc*/, char** /*argv*/) {
     wg::RockVertex::initLayout();
     wg::CharVertex::initLayout();
     wg::VoxelWorld voxels;
-    wg::RoadNet roads;   // echtes Straßennetz und Gleise (lädt Kacheln bei Bedarf)
     wg::PlaceSearch placeSearch;   // Ortssuche auf der großen Karte (Liste lädt im Hintergrund)
     placeSearch.start();
-    wg::CityGrid cityGrid;         // Bebauung der Großstädte (Viertel nach echten Daten)
-    cityGrid.start();
-    std::unordered_map<u64, f32> cityAngles;   // Ausrichtung der Ortsstraßen je Großstadt
     wg::SettleNet settle;   // echte Orte: daraus baut das Spiel Dörfer und Städte
-    std::unordered_set<u64> villagesPlanned;
-    std::vector<std::future<wg::VoxelWorld::Village>> villageJobs;
     // Übergänge: Spielstart mit Ladebildschirm; Teleport abdunkeln → laden → aufhellen
     struct Transition { int mode = 0; f32 a = 0.f, t = 0.f; bool screen = false; std::function<void()> action; } trans;
     auto startTeleport = [&](std::function<void()> act) {
@@ -526,11 +519,8 @@ int main(int /*argc*/, char** /*argv*/) {
         WG_LOG_INFO("Reise nach %.4f N, %.4f E", lat, lon);
         voxels.saveEdits();
         origin.set(lat, lon);
-        for (auto& j : villageJobs) j.wait();   // laufende Ortsplanung erst beenden
         voxels.start(&world, origin);
-        roads.start(&world, origin);
-        settle.start(origin); for (auto& j : villageJobs) j.wait(); villageJobs.clear(); villagesPlanned.clear();
-        voxels.setRoads(&roads);
+        settle.start(origin);
         applyView();
         footpaths.invalidate();
         worldMap.resetMinimap();
@@ -668,7 +658,6 @@ int main(int /*argc*/, char** /*argv*/) {
         if (!worldReady && downloader.state() == wg::WorldDownloader::State::Ready) {
             if (world.load(downloader.path())) {
                 worldMap.init(&world);
-                worldMap.setRoads(&roads);
                 worldMap.setStyle(menu.panelTex(), menu.plaqueTex(), menu.gearTex(), &menu.titleFont());
                 worldMap.liveSample = [&](f64 la, f64 lo, u32& c) {
                     const glm::vec3 pl = origin.toLocal(la, lo, 0.0);
@@ -680,46 +669,10 @@ int main(int /*argc*/, char** /*argv*/) {
                                                      bgfx::TextureFormat::R8, BGFX_SAMPLER_V_CLAMP, bgfx::copy(d.data(), (u32)d.size()));
                     wg::setOceanDepthTexture(s_depthTex, depthTex);
                 }
-                for (auto& j : villageJobs) j.wait();   // laufende Ortsplanung erst beenden
-                voxels.start(&world, origin);
-                roads.start(&world, origin);
-                settle.start(origin); for (auto& j : villageJobs) j.wait(); villageJobs.clear(); villagesPlanned.clear();
-        settle.start(origin); for (auto& j : villageJobs) j.wait(); villageJobs.clear(); villagesPlanned.clear();
-                voxels.setRoads(&roads);
+                        voxels.start(&world, origin);
+                settle.start(origin);
                 applyView();
                 worldReady = true;
-            }
-        }
-        if (static const bool stTest = std::getenv("WG_STREETTEST") != nullptr; stTest && playerPlaced) {   // Test: auf eine Ortsstraße stellen
-            static int stPhase = 0; static f32 stT = 0.f;
-            stT += 1.f / 60.f;
-            const auto vills = voxels.villages();
-            if (stPhase == 0 && std::getenv("WG_STREETTEST")[0] == 'r') {   // "r": nächste echte Straße (Klasse ≤ Ziffer dahinter)
-                std::vector<wg::RoadSeg> q;
-                const glm::vec3 pp = player.position();
-                roads.query(pp.x - 300.f, pp.z - 300.f, pp.x + 300.f, pp.z + 300.f, q);
-                const int maxCls = std::getenv("WG_STREETTEST")[1] ? std::getenv("WG_STREETTEST")[1] - '0' : 9;
-                const wg::RoadSeg* b = nullptr; f32 bd = 1e9f;
-                for (const auto& r : q) {
-                    if (wg::isRail(r.type) || wg::roadClass(r.type) > maxCls || glm::length(r.b - r.a) < 4.f) continue;
-                    const f32 d = glm::length((r.a + r.b) * 0.5f - glm::vec2(pp.x, pp.z));
-                    if (d < bd) { bd = d; b = &r; }
-                }
-                if (b && stT > 3.f) {
-                    const glm::vec2 m = (b->a + b->b) * 0.5f, d = glm::normalize(b->b - b->a);
-                    const glm::vec2 side(-d.y, d.x);
-                    const glm::vec2 at = m + side * (wg::roadHalfWidth(b->type) + 0.6f);
-                    placeAt(at.x, at.y, std::atan2(d.x, d.y)); stPhase = 1; stT = 0.f;
-                }
-            } else if (stPhase == 0 && !vills->empty() && !(*vills)[0].streets.empty()) {
-                const auto& sg = (*vills)[0].streets[(*vills)[0].streets.size() / 2];
-                const glm::vec2 m = (sg.a + sg.b) * 0.5f;
-                placeAt(m.x, m.y, 0.f); stPhase = 1; stT = 0.f;
-            } else if (stPhase == 1 && stT > 1.f) {
-                const glm::vec3 pp = player.position(); f32 rh = -1.f;
-                const bool ok = voxels.roadSurfaceAt(pp.x, pp.z, rh, pp.y + 2.f);
-                std::fprintf(stderr, "STREET y=%.3f surf=%d %.3f\n", pp.y, (int)ok, rh);
-                stT = 0.f;
             }
         }
         if (worldReady && !playerPlaced) {
@@ -881,33 +834,16 @@ int main(int /*argc*/, char** /*argv*/) {
             if (look) camera.processMouse(dx, dy);
         }
         if (worldReady) {
-            {
-                const glm::vec3 fp = flying ? camera.position() : player.position();
-                roads.update(fp);
-                std::vector<glm::vec4> areas;
-                if (roads.takeChanged(areas))
-                    for (const glm::vec4& a : areas) voxels.invalidateArea(a);   // dort jetzt mit Straßen neu bauen
-            }
-            // Dörfer und Städte: Orte in der Nähe planen (nächste zuerst, wenige je Durchgang – kein Ruckeln)
+            // Orte in der Nähe (nur Namen: Schild an der Minikarte)
             if ((villageT += dt) > 0.7) {
                 villageT = 0.0;
                 const glm::vec3 fp = flying ? camera.position() : player.position();
                 double la, lo; origin.toLatLon(fp, la, lo);
                 settle.update(la, lo);
-                cityGrid.update(la, lo);
                 std::vector<wg::Place> pl;
                 settle.near({ fp.x, fp.z }, 4500.f, pl);
                 std::sort(pl.begin(), pl.end(), [&](const wg::Place& a, const wg::Place& b) {
                     return glm::length(a.pos - glm::vec2(fp.x, fp.z)) < glm::length(b.pos - glm::vec2(fp.x, fp.z)); });
-                // fertig geplante Orte übernehmen, neue im Hintergrund planen (kein Ruckeln im Spiel)
-                for (auto it = villageJobs.begin(); it != villageJobs.end();) {
-                    if (it->wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
-                        std::vector<wg::VoxelWorld::Village> one;
-                        one.push_back(it->get());
-                        voxels.addVillages(std::move(one));
-                        it = villageJobs.erase(it);
-                    } else ++it;
-                }
                 {   // Ortsname für die Minikarte: in welchem Ort steht man (Einzugsbereich nach Größe)?
                     static const f32 kReach[5] = { 280.f, 650.f, 1400.f, 2600.f, 4200.f };
                     const wg::Place* here = nullptr; f32 bestScore = 1e9f;
@@ -919,52 +855,6 @@ int main(int /*argc*/, char** /*argv*/) {
                         if (score < bestScore) { bestScore = score; here = &p; }
                     }
                     worldMap.setPlaceName(here ? here->name : std::string());
-                }
-                for (const wg::Place& p : pl) {
-                    if (villageJobs.size() >= 4) break;
-                    // Großstadt mit echten Bebauungsdaten: Viertel um die Figur planen (statt eines kleinen Dorfs)
-                    if (p.cls >= 2 && p.population >= 20000 && !cityGrid.unavailable()) {
-                        if (!cityGrid.ready(p.lat, p.lon)) continue;   // Daten kommen noch
-                        bool has = false; wg::CityCell cc;
-                        for (int dy = -3; dy <= 3 && !has; ++dy)
-                            for (int dx = -3; dx <= 3 && !has; ++dx) has = cityGrid.sample(p.lat + dy * 0.001, p.lon + dx * 0.001, cc);
-                        if (has) {
-                            villagesPlanned.insert(p.id);   // kein Dorf an dieser Stelle
-                            auto ang = cityAngles.find(p.id);
-                            if (ang == cityAngles.end()) ang = cityAngles.emplace(p.id, voxels.cityAngle(p.pos)).first;
-                            const f32 a = ang->second;
-                            const glm::vec2 dir(std::cos(a), std::sin(a)), nrm(-dir.y, dir.x);
-                            const glm::vec2 rel = glm::vec2(fp.x, fp.z) - p.pos;
-                            const f32 u = glm::dot(rel, dir), v = glm::dot(rel, nrm);
-                            const f32 Dd = wg::VoxelWorld::kDistrict;
-                            const f32 cityR = std::clamp(1700.f * std::pow(std::sqrt((f32)p.population / 20000.f), 0.9f), 1600.f, 24000.f);   // wie im Stadt-Baker
-                            const i32 ci = (i32)std::floor(u / Dd), cj = (i32)std::floor(v / Dd);
-                            std::vector<std::pair<f32, glm::ivec2>> want;
-                            for (i32 dj = -3; dj <= 3; ++dj)
-                                for (i32 di = -3; di <= 3; ++di) {
-                                    const i32 i = ci + di, j = cj + dj;
-                                    const glm::vec2 mid((i + 0.5f) * Dd, (j + 0.5f) * Dd);
-                                    const f32 dPl = glm::length(mid - glm::vec2(u, v));
-                                    if (dPl > 1100.f || glm::length(mid) > cityR + Dd) continue;
-                                    want.push_back({ dPl, { i, j } });
-                                }
-                            std::sort(want.begin(), want.end(), [](const auto& x, const auto& y) { return x.first < y.first; });
-                            for (const auto& [dd, ij] : want) {
-                                if (villageJobs.size() >= 4) break;
-                                const u64 key = p.id ^ ((u64)(u32)(ij.x * 73856093) << 20) ^ ((u64)(u32)(ij.y * 19349663) << 1) ^ 0x5bd1e995ull;
-                                if (villagesPlanned.count(key)) continue;
-                                villagesPlanned.insert(key);
-                                const glm::vec2 cpos = p.pos; const u64 cid = p.id; const i32 i = ij.x, j = ij.y;
-                                villageJobs.push_back(std::async(std::launch::async, [&voxels, &cityGrid, cpos, a, cid, i, j] {
-                                    return voxels.planDistrict(cpos, a, cid, i, j, cityGrid); }));
-                            }
-                            continue;
-                        }
-                    }
-                    if (villagesPlanned.count(p.id)) continue;
-                    villagesPlanned.insert(p.id);
-                    villageJobs.push_back(std::async(std::launch::async, [&voxels, p] {
-                        return voxels.planVillage(p.pos, p.cls, p.population, p.id); }));
                 }
             }
             voxels.update(flying ? camera.position() : player.position());
@@ -1215,7 +1105,7 @@ int main(int /*argc*/, char** /*argv*/) {
             if (worldMap.isOpen()) {
                 worldMap.drawMap(ui, sw, sh, pLat, pLon, mapAngle);
                 if (uiFont.valid()) {   // Quellenhinweis (Pflicht der Lizenz ODbL)
-                    const std::string src = "Straßen und Gleise © OpenStreetMap-Mitwirkende (ODbL), Overture Maps";
+                    const std::string src = "Ortsnamen © OpenStreetMap-Mitwirkende (ODbL), Overture Maps";
                     const f32 px = std::round(std::clamp((f32)sh * 0.016f, 11.f, 18.f));
                     wg::TextStyle ts;
                     uiFont.draw(ui, (f32)sw - uiFont.measure(src, px) - px, (f32)sh - px * 1.6f, px, src, ts);
@@ -1405,7 +1295,6 @@ int main(int /*argc*/, char** /*argv*/) {
     }
     // Reihenfolge wichtig: erst alle Grafikdaten freigeben, dann die Grafik abschalten
     voxels.shutdown();
-    roads.shutdown();
     settle.shutdown();
     footpaths.release();
     bgfx::destroy(u_wearRect);

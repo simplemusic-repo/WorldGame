@@ -214,8 +214,6 @@ f32 PlayerController::topUnder(const glm::vec3& p, f32 upTo) const {
                 const u8 b = voxels->blockAt(x, y, z);
                 if (isSolid(b)) top = std::max(top, (f32)y + solidHeightAt(b, p.x - (f32)x, p.z - (f32)z));
             }
-    f32 rh;
-    if (voxels->roadSurfaceAt(p.x, p.z, rh, p.y + upTo) && rh >= p.y - 1.02f && rh <= p.y + upTo + 0.01f) top = std::max(top, rh);
     return top;
 }
 
@@ -225,9 +223,6 @@ void PlayerController::moveVoxel(Window& win, f32 dt, const glm::vec3& move, f32
         const f32 t = topUnder(m_pos, 4.f);
         m_pos.y = t > m_pos.y ? t : m_pos.y + 1.f;
         m_vy = 0.f;
-    } else {
-        f32 rh;
-        if (voxels->roadSurfaceAt(m_pos.x, m_pos.z, rh, m_pos.y + 2.f) && rh > m_pos.y + 0.35f && rh < m_pos.y + 2.5f) { m_pos.y = rh; m_vy = 0.f; }
     }
     const glm::vec3 before = m_pos;
     const bool rmb = win.mouseButtonDown(SDL_BUTTON_RIGHT), lmb = win.mouseButtonDown(SDL_BUTTON_LEFT);
@@ -318,19 +313,10 @@ void PlayerController::moveVoxel(Window& win, f32 dt, const glm::vec3& move, f32
             if (t > -1e8f && t <= np.y + 0.001f && np.y - t < 0.07f) { np.y = t; m_vy = 0.f; }
         }
     }
-    // Straße/Gleis als Fläche: darauf stehen und laufen (folgt der Steigung, keine Stufen, kein Springen)
-    bool onRoad = false;
-    if (!m_swimming && m_vy <= 0.f) {
-        f32 rh;
-        if (voxels->roadSurfaceAt(np.x, np.z, rh, np.y) && rh >= np.y - 0.35f && rh <= np.y + 0.55f
-            && !hitsBlocks(glm::vec3(np.x, rh, np.z))) {
-            np.y = rh; m_vy = 0.f; m_grounded = true; onRoad = true;
-        }
-    }
     m_pos = np;
     // nicht auf der Kante in der Luft stehen: trägt nur der Rand des Körpers (Mitte über Luft),
     // rutscht die Figur weich von der Kante herunter
-    if (m_grounded && !m_swimming && !onRoad) {
+    if (m_grounded && !m_swimming) {
         const i32 by = (i32)std::floor(m_pos.y - 0.05f);
         constexpr f32 kFoot = 0.10f;
         bool center = false;

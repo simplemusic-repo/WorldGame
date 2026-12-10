@@ -2,7 +2,6 @@
 #include "core/Types.h"
 #include "terrain/TerrainTile.h"
 #include "voxel/Blocks.h"
-#include "world/RoadNet.h"
 
 #include <bgfx/bgfx.h>
 #include <glm/glm.hpp>
@@ -71,8 +70,7 @@ public:
 
     // lod0 = Radius mit 1-m-Blöcken, maxDist = Sichtweite der Blockwelt (m)
     void setView(f32 lod0, f32 maxDist) { m_lod0 = lod0; m_maxDist = maxDist; m_forceDesired = true; }
-    void setRoads(const RoadNet* roads) { m_roads = roads; }
-    // Gebiet (Weltmeter x0, z0, x1, z1) neu bauen – z. B. wenn dort Straßen geladen wurden
+    // Gebiet (Weltmeter x0, z0, x1, z1) neu bauen
     void invalidateArea(const glm::vec4& area);
 
     void update(const glm::vec3& focus);
@@ -86,8 +84,6 @@ public:
     // oberster fester Block einer Säule (Rechnung, ohne Bäume)
     [[nodiscard]] i32 groundTop(i32 x, i32 z) const;
     // Standhöhe (Welt-y) an einer Stelle: oberster fester Block unter yFrom
-    // Oberfläche einer Straße/eines Gleises an (x, z), falls dort eine liegt (Fläche über den Blöcken)
-    bool roadSurfaceAt(f32 x, f32 z, f32& h, f32 yRef = 1e9f) const;
     // Ladefortschritt der Sicht: Anteil der gewünschten Stücke in der Nähe, die fertig sind (0…1)
     [[nodiscard]] f32 viewReady() const { return m_viewReady.load(); }
     // Karte: mittlere Farbe je Texturebene setzen; Farbe der Welt von oben an (x, z) aus dem feinsten fertigen Stück
@@ -119,35 +115,6 @@ public:
         u8& at(i32 lx, i32 y, i32 lz) { return data[((size_t)(y - ymin) * (kChunk + 2) + (lz + 1)) * (kChunk + 2) + (lx + 1)]; }
     };
     struct EditPt { i32 x, y, z; u8 b; };
-    // Häuser und Dörfer (prozedural; Lage und Form aus dem Ort und einer Zufallszahl)
-    struct House {
-        i32 x0 = 0, z0 = 0;        // Ecke der Grundfläche (Welt-Blockkoordinaten)
-        i32 W = 7, D = 6;          // Breite (entlang der Straße) und Tiefe, W ≥ D (First entlang W)
-        bool flip = false;         // (alt) Vorderseite nach +z – gleichbedeutend mit rot = 2
-        u8  rot = 0;               // Vorderseite zeigt nach 0: −z, 1: −x, 2: +z, 3: +x (Grundfläche bei 1/3: D × W)
-        u8  style = 0;             // 0 Fachwerk, 1 Stein, 2 Holz (Stämme), 3 Hütte (Bretter), 4 Gnomen-Tüftlerhaus, 5 Ruine
-        u8  floors = 1;
-        u8  roof = 0;              // 0 Ziegel rot, 1 Schiefer, 2 Ziegel orange, 3 Schindeln blau, 4 Schindeln grün, 5 Kupfer
-        bool porch = false, chimney = false;
-        bool garden = true;        // Vorgarten mit Zaun und Weg (in dichter Stadt nicht)
-        i32 base = 0;              // Höhe des Bodens (Oberkante Fundament)
-        u32 seed = 1;
-    };
-    struct Village {
-        i32 x0 = 0, x1 = 0, z0 = 0, z1 = 0;   // Umriss (für Bäume: dort keine)
-        u64 id = 0;                           // Ort (aus den Siedlungsdaten)
-        std::vector<RoadSeg> streets;         // Ortsstraßen (wie echte Straßen gezeichnet)
-        std::vector<House> houses;
-    };
-    // Dorf/Stadt an einem echten Ort planen (Ortsstraßen, Häuser) und in die Welt setzen
-    Village planVillage(glm::vec2 center, u8 cls, u32 population, u64 id) const;
-    void addVillages(std::vector<Village> v);
-    // Großstadt (echte Bebauung aus dem Stadtraster): Ausrichtung der Straßen und ein Viertel planen
-    static constexpr f32 kDistrict = 384.f;   // Kantenlänge eines Viertels (m, im Straßenraster der Stadt)
-    [[nodiscard]] f32 cityAngle(glm::vec2 center) const;
-    Village planDistrict(glm::vec2 center, f32 angle, u64 cityId, i32 di, i32 dj, const class CityGrid& grid) const;
-    [[nodiscard]] bool hasVillage(u64 id) const;
-    std::shared_ptr<const std::vector<Village>> villages() const { std::lock_guard<std::mutex> lk(m_villMutex); return m_villages; }
 
 private:
     struct Mesh {
@@ -201,11 +168,6 @@ private:
     void destroyMesh(Mesh& m);
     void markDirty(i32 bx, i32 bz);
     void loadEdits();
-    const RoadNet* m_roads = nullptr;  // echtes Straßennetz (darf fehlen)
-    // Dörfer: Schnappschuss (die Bau-Fäden lesen ihn, der Hauptfaden ersetzt ihn beim Hinzufügen)
-    std::shared_ptr<const std::vector<Village>> m_villages = std::make_shared<std::vector<Village>>();
-    mutable std::mutex m_villMutex;
-    f32 smoothGround(f32 x, f32 z, f32 radius) const;
     std::vector<EditPt> editsAround(i32 cx, i32 cz) const;
 
     WorldData* m_world = nullptr;

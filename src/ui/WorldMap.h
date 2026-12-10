@@ -34,8 +34,6 @@ class WorldMap {
 public:
     ~WorldMap();
     void init(WorldData* world);
-    // Straßen und Gleise auf Karte und Minikarte (geladene Kacheln um den Spieler)
-    void setRoads(class RoadNet* roads) { m_roads = roads; }
     // Stil wie das Spielmenü (Steinrahmen, Schild, Zahnräder) und der Ortsname oben an der Minikarte
     void setStyle(bgfx::TextureHandle panel, bgfx::TextureHandle plaque, bgfx::TextureHandle gear, class Font* title) {
         m_stPanel = panel; m_stPlaque = plaque; m_stGear = gear; m_stFont = title; }
@@ -90,13 +88,11 @@ private:
     bgfx::TextureHandle m_worldTex = BGFX_INVALID_HANDLE, m_miniTex = BGFX_INVALID_HANDLE;
     bool m_miniValid = false, m_miniPending = false;
     f64  m_miniLat = 0, m_miniLon = 0;          // Mitte des aktuellen Minikarten-Bildes
-    class RoadNet* m_roads = nullptr;
     bgfx::TextureHandle m_stPanel = BGFX_INVALID_HANDLE, m_stPlaque = BGFX_INVALID_HANDLE, m_stGear = BGFX_INVALID_HANDLE;
     class Font* m_stFont = nullptr;
     std::string m_place, m_placeNext;
     f32 m_placeA = 0.f;   // Einblendung des Ortsnamens
     f64 m_clockUi = 0.0;
-    void drawRoads(UiRenderer& ui, f32 x, f32 y, f32 w, f32 h, f64 lon0, f64 lat0, f64 lon1, f64 lat1, f32 s) const;
     // Draufsicht aus der Blockwelt (über den gemalten Karten)
     struct Live { bgfx::TextureHandle tex = BGFX_INVALID_HANDLE; int n = 0; f64 lat0 = 0, lon0 = 0, lat1 = 0, lon1 = 0; f64 t = 0; bool any = false; };
     Live m_liveMini, m_liveMap;
