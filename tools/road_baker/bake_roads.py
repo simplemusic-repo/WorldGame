@@ -7,10 +7,11 @@ Inhalt (weltweit, eine Datei roads.bin):
   Ortsstraßen, Zufahrten und Feldwege erzeugt das Spiel selbst (spart ~90 % der Daten).
 
 Dateiformat roads.bin:
-  "WGRD" u32 version=2 | u32 tileCount | f32 tileDeg (1°) | f32 unitsPerDeg | index[tileCount] (i32 tx, i32 ty, u64 offset, u32 size)
+  "WGRD" u32 version=3 | u32 tileCount | f32 tileDeg (1°) | f32 unitsPerDeg | index[tileCount] (i32 tx, i32 ty, u64 offset, u32 size)
   Kacheln zstd-gepackt (einzeln ladbar). Eine Kachel (entpackt):
     varint gruppen
-    je Gruppe: u8 typ (Bits 0-4 Klasse, Bit 5 Brücke, Bit 6 Tunnel, Bit 7 Auffahrt)
+    je Gruppe: u8 typ (Bits 0-4 Klasse, Bit 5 Brücke, Bit 6 Tunnel, Bit 7 Auffahrt),
+               u8 ebene + 8 (OSM layer / Overture level: −3 … +3; höher liegt über tiefer)
                varint linien, je Linie varint punkte
     danach zwei Ströme über alle Gruppen: alle x-Werte, dann alle y-Werte, je Punkt als Zickzack-Varint
     in Einheiten von 1e-5°. Erster Punkt einer Linie: Differenz zum letzten Punkt der vorigen Linie
@@ -72,6 +73,7 @@ def select_sql(rel, x0, y0, x1, y1):
     return f"""
         SELECT subtype, class, subclass,
                CAST(road_flags AS VARCHAR) AS rf, CAST(rail_flags AS VARCHAR) AS af,
+               CAST(level_rules AS VARCHAR) AS lv,
                ST_AsWKB(ST_Simplify(geometry, {TOL_M / 111320.0})) AS g,
                ST_X(ST_StartPoint(geometry)) AS sx, ST_Y(ST_StartPoint(geometry)) AS sy
         FROM read_parquet('{src(rel)}', hive_partitioning=1)
@@ -102,6 +104,19 @@ def classify(subtype, cls, subcls, rflags, aflags):
         if "is_tunnel" in aflags: f |= 64
         return RAIL.get(cls or "unknown", 21) | f
     return None
+
+
+def level_of(lv):
+    """Ebene aus Overture level_rules: Regel für das ganze Stück, sonst die höchste; begrenzt auf −3 … +3"""
+    import re
+    if not lv:
+        return 0
+    vals = [int(v) for v in re.findall(r"value'?\s*:\s*(-?\d+)", lv)]
+    if not vals:
+        return 0
+    whole = re.findall(r"value'?\s*:\s*(-?\d+)\s*,\s*'?between'?\s*:\s*NULL", lv)
+    v = int(whole[0]) if whole else max(vals, key=abs)
+    return max(-3, min(3, v))
 
 
 def parse_line(b):
@@ -167,10 +182,12 @@ def encode_tile(groups, tx, ty):
     head, xs, ys = bytearray(), bytearray(), bytearray()
     varint(head, len(groups))
     lx, ly = round(tx * TILE * Q), round(ty * TILE * Q)
-    for t in sorted(groups):
-        ls = chains(groups[t])
+    for key in sorted(groups):
+        t, lvl = key
+        ls = chains(groups[key])
         ls.sort(key=lambda l: (l[0][1] // 2000, l[0][0] if (l[0][1] // 2000) % 2 == 0 else -l[0][0]))
         head.append(t)
+        head.append(lvl + 8)
         varint(head, len(ls))
         for l in ls:
             varint(head, len(l))
@@ -191,14 +208,14 @@ def encode_tile(groups, tx, ty):
 
 def bucket_rows(rows, buckets):
     n = 0
-    for st, cl, sc, rf, af, g, sx, sy in rows:
+    for st, cl, sc, rf, af, lv, g, sx, sy in rows:
         t = classify(st, cl, sc, rf, af)
         if t is None or g is None:
             continue
         l = parse_line(bytes(g))
         if not l:
             continue
-        buckets[(math.floor(sx / TILE), math.floor(sy / TILE))][t].append(l)
+        buckets[(math.floor(sx / TILE), math.floor(sy / TILE))][(t, level_of(lv))].append(l)
         n += 1
     return n
 
@@ -224,7 +241,7 @@ def do_measure(con, rel, spec):
     n = bucket_rows(con.execute(select_sql(rel, x0, y0, x1, y1)).fetchall(), b)
     per = defaultdict(int)
     for groups in b.values():
-        for t, ls in groups.items():
+        for (t, _lv), ls in groups.items():
             per[t & 31] += sum(len(l) for l in ls)
     res = compress(b, zstd.ZstdCompressor(level=19))
     raw = sum(r[2] for r in res)
@@ -257,7 +274,7 @@ def do_band(con, rel, x0, x1, out):
             b = new_buckets()
             got = bucket_rows(rows, b)
             if got == 0 and total == 0:
-                st, cl, sc, rf, af, g, sx, sy = rows[0]
+                st, cl, sc, rf, af, lv, g, sx, sy = rows[0]
                 print(f"  Warnung: {len(rows)} Zeilen, keine erkannt – Beispiel {st} {cl} {type(g)} {bytes(g)[:12]!r}", flush=True)
             total += got
             parts += compress(b, cctx)
@@ -283,7 +300,7 @@ def do_merge(d, out, rel):
             raw += r
             p += n
     tiles.sort(key=lambda r: (r[1], r[0]))
-    head = b"WGRD" + struct.pack("<IIff", 2, len(tiles), TILE, Q)
+    head = b"WGRD" + struct.pack("<IIff", 3, len(tiles), TILE, Q)
     off = len(head) + 20 * len(tiles)
     with open(f"{out}/roads.bin", "wb") as f:
         f.write(head)

@@ -322,7 +322,8 @@ bool RoadNet::ensureIndex() {
     std::memcpy(&n, head.data() + 8, 4);
     std::memcpy(&m_tileDeg, head.data() + 12, 4);
     std::memcpy(&m_unitsPerDeg, head.data() + 16, 4);
-    if (ver != 2 || head.size() < 20 + (size_t)n * 20) { std::error_code e2; fs::remove(idxPath, e2); return fail("Index unbrauchbar"); }
+    m_version = ver;
+    if ((ver != 2 && ver != 3) || head.size() < 20 + (size_t)n * 20) { std::error_code e2; fs::remove(idxPath, e2); return fail("Index unbrauchbar"); }
     for (u32 i = 0; i < n; ++i) {
         const u8* e = head.data() + 20 + (size_t)i * 20;
         i32 tx, ty; u64 off; u32 sz;
@@ -363,13 +364,14 @@ std::shared_ptr<RoadNet::Tile> RoadNet::decodeTile(i32 tx, i32 ty, const std::ve
 
     // Kopf: Gruppen, Linien, Punktzahlen
     Reader r{ raw.data(), raw.data() + raw.size() };
-    struct LineHdr { u8 type; u32 n; };
+    struct LineHdr { u8 type; u32 n; i8 level; };
     std::vector<LineHdr> lines;
     const u64 groups = r.var();
     for (u64 g = 0; g < groups && r.ok; ++g) {
         const u8 t = r.byte();
+        const i8 lvl = m_version >= 3 ? (i8)((i32)r.byte() - 8) : (i8)0;
         const u64 nl = r.var();
-        for (u64 i = 0; i < nl && r.ok; ++i) lines.push_back({ t, (u32)r.var() });
+        for (u64 i = 0; i < nl && r.ok; ++i) lines.push_back({ t, (u32)r.var(), lvl });
     }
     if (!r.ok) return tile;
     u64 total = 0;
@@ -385,7 +387,7 @@ std::shared_ptr<RoadNet::Tile> RoadNet::decodeTile(i32 tx, i32 ty, const std::ve
     size_t q = 0;
     const f64 inv = 1.0 / m_unitsPerDeg;
     std::vector<glm::vec2> pts, llp;
-    struct Pending { u8 type; std::vector<glm::vec2> pts, llp; };
+    struct Pending { u8 type; std::vector<glm::vec2> pts, llp; i8 level = 0; };
     std::vector<Pending> pend;
     pend.reserve(lines.size());
     for (const LineHdr& l : lines) {
@@ -408,7 +410,7 @@ std::shared_ptr<RoadNet::Tile> RoadNet::decodeTile(i32 tx, i32 ty, const std::ve
         q += l.n;
         lx = px; ly = py;
         if (roadClass(l.type) == RSubway) continue;   // U-Bahn: tief unter der Stadt, nicht in der Welt
-        pend.push_back({ l.type, pts, llp });
+        pend.push_back({ l.type, pts, llp, l.level });
     }
     // Gleisfelder vereinfachen: kurze schräge Verbindungen zwischen zwei Gleisen (Weichenverbindungen) weglassen –
     // übrig bleiben ruhige, parallele Gleise statt eines Wirrwarrs
@@ -473,6 +475,8 @@ std::shared_ptr<RoadNet::Tile> RoadNet::decodeTile(i32 tx, i32 ty, const std::ve
         }
         auto ln = std::make_unique<RoadNet::Line>();
         ln->type = ltype;
+        ln->level = pend[pi].level;
+        ln->hasLevel = m_version >= 3;
         ln->pts = pts;
         ln->mn = ln->mx = pts[0];
         for (const glm::vec2& p : pts) { ln->mn = glm::min(ln->mn, p); ln->mx = glm::max(ln->mx, p); }
@@ -663,9 +667,19 @@ void RoadNet::buildProfile(Line& l, const Tile& tile) const {
             const u8 c = roadClass(m.type);
             return isRail(m.type) && (m.type & kRoadBridge) && c != RTram && c != RSubway;
         };
-        auto canBridgeOf = [&](const Line& m) { return (!isRail(m.type) || railBridgeOf(m)) && !(m.type & kRoadTunnel); };
+        auto canBridgeOf = [&](const Line& m) {
+            if (m.type & kRoadTunnel) return false;
+            if (m.hasLevel) return roadClass(m.type) != RTram && roadClass(m.type) != RSubway;   // Ebene bekannt: die Regel entscheidet
+            return !isRail(m.type) || railBridgeOf(m);
+        };
         auto underOf = [&](const Line& m, const Line& o) {
             if (o.type & kRoadTunnel) return false;
+            if (m.hasLevel && o.hasLevel) {
+                // Ebene aus den Daten: höher geht über tiefer; gleiche Ebene = Kreuzung auf gleicher Höhe
+                // (Straße über Gleis bleibt nur, wenn eins davon als Brücke markiert ist)
+                if (m.level != o.level) return m.level > o.level;
+                if (isRail(m.type) != isRail(o.type)) return (m.type & kRoadBridge) && !(o.type & kRoadBridge);
+            }
             const u8 mc = roadClass(m.type), oc = roadClass(o.type);
             const bool oBridge = (o.type & kRoadBridge) != 0, mBridge = (m.type & kRoadBridge) != 0;
             if (railBridgeOf(m)) return !isRail(o.type) && !oBridge;

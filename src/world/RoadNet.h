@@ -88,6 +88,8 @@ private:
     // eine Linie; das Höhenprofil (Teilstücke) entsteht erst, wenn die Linie gebraucht wird
     struct Line {
         u8 type = 0;
+        i8 level = 0;                 // Ebene (OSM layer): höher liegt über tiefer (Datenformat 3)
+        bool hasLevel = false;
         glm::vec2 mn{ 0.f }, mx{ 0.f };
         std::vector<glm::vec2> pts;
         std::once_flag once;
@@ -120,6 +122,7 @@ private:
     bool  m_indexOk = false, m_indexFailed = false;
     u64   m_failT = 0;                 // Zeitpunkt des letzten Fehlschlags (neuer Versuch nach 20 s)
     f32   m_tileDeg = 1.f, m_unitsPerDeg = 5e4f;
+    u32   m_version = 2;
     std::unordered_map<u64, IndexEntry> m_index;
 
     mutable std::shared_mutex m_tilesMutex;
