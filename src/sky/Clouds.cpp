@@ -1,6 +1,7 @@
 #include <cstdlib>
 #include "Clouds.h"
 #include "terrain/TerrainTile.h"
+#include "terrain/DetailPatch.h"
 
 #include <algorithm>
 #include <cmath>
@@ -89,6 +90,56 @@ void Clouds::setShadeUniforms(bgfx::UniformHandle u_cloud, bgfx::UniformHandle u
 void Clouds::setRegionGround(f32 y, bool jump) {
     m_baseWant = std::max(kBase, y + 1500.f);
     if (jump || !m_baseSet) { m_base = m_baseWant; m_baseSet = true; }
+}
+
+namespace {
+bgfx::TextureHandle g_oroTex = BGFX_INVALID_HANDLE;
+bgfx::UniformHandle g_oroS = BGFX_INVALID_HANDLE, g_oroU = BGFX_INVALID_HANDLE;
+f32 g_oroRect[4] = { 0.f, 0.f, 1.f, 0.f };   // x0, z0, Größe, an
+glm::vec2 g_oroCenter(1e30f);
+}
+
+void Clouds::updateOro(WorldData& world, const WorldOrigin& origin, const glm::vec3& camPos) {
+    if (!bgfx::isValid(g_oroS)) {
+        g_oroS = bgfx::createUniform("s_oro", bgfx::UniformType::Sampler);
+        g_oroU = bgfx::createUniform("u_oroRect", bgfx::UniformType::Vec4);
+    }
+    const glm::vec2 c(camPos.x, camPos.z);
+    if (glm::length(c - g_oroCenter) < 8000.f && bgfx::isValid(g_oroTex)) return;
+    g_oroCenter = c;
+    constexpr int N = 64;
+    constexpr f32 cell = 1000.f;
+    const f32 x0 = c.x - N * cell * 0.5f, z0 = c.y - N * cell * 0.5f;
+    std::vector<f32> h((size_t)(N + 4) * (N + 4));
+    for (int j = 0; j < N + 4; ++j)
+        for (int i = 0; i < N + 4; ++i)
+            h[(size_t)j * (N + 4) + i] = std::max(0.f, midSurface(world, origin, x0 + ((f32)i - 1.5f) * cell, z0 + ((f32)j - 1.5f) * cell));
+    auto H = [&](int i, int j) { return h[(size_t)(std::clamp(j, 0, N + 3)) * (N + 4) + std::clamp(i, 0, N + 3)]; };
+    const glm::vec2 wind = glm::normalize(glm::vec2(9.f, 2.5f));   // wie die Drift der Wolken
+    std::vector<u8> px((size_t)N * N);
+    for (int j = 0; j < N; ++j)
+        for (int i = 0; i < N; ++i) {
+            const int ci = i + 2, cj = j + 2;
+            f32 mean = 0.f;
+            for (int dj = -2; dj <= 2; ++dj) for (int di = -2; di <= 2; ++di) mean += H(ci + di, cj + dj);
+            mean /= 25.f;
+            const glm::vec2 grad((H(ci + 1, cj) - H(ci - 1, cj)) / (2.f * cell), (H(ci, cj + 1) - H(ci, cj - 1)) / (2.f * cell));
+            // Wind gegen den Hang (Luft steigt auf): mehr Wolken; Lee (absteigend): weniger; Gipfel: Kappen
+            const f32 up = glm::dot(grad, -wind);   // > 0: Hang steigt dem Wind entgegen
+            f32 v = std::clamp(up * 9.f, -0.5f, 0.7f) + std::clamp((H(ci, cj) - mean) / 900.f, -0.2f, 0.35f);
+            v = std::clamp(v, -1.f, 1.f);
+            px[(size_t)j * N + i] = (u8)std::clamp((int)std::lround((v * 0.5f + 0.5f) * 255.f), 0, 255);
+        }
+    if (bgfx::isValid(g_oroTex)) bgfx::destroy(g_oroTex);
+    g_oroTex = bgfx::createTexture2D(N, N, false, 1, bgfx::TextureFormat::R8, BGFX_SAMPLER_U_CLAMP | BGFX_SAMPLER_V_CLAMP,
+                                     bgfx::copy(px.data(), (u32)px.size()));
+    g_oroRect[0] = x0; g_oroRect[1] = z0; g_oroRect[2] = N * cell; g_oroRect[3] = 1.f;
+}
+
+void Clouds::bindOro() {
+    if (!bgfx::isValid(g_oroS) || !bgfx::isValid(g_oroTex)) return;
+    bgfx::setTexture(12, g_oroS, g_oroTex);
+    bgfx::setUniform(g_oroU, g_oroRect);
 }
 
 f32 Clouds::sunDim() const {

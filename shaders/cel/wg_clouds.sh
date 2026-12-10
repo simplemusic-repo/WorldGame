@@ -7,6 +7,8 @@
 #define WG_CLOUDS_SH
 
 uniform vec4 u_cloud;      // xy = Windversatz (m), z = Bedeckung 0..1, w = Radius der Schicht (m)
+SAMPLER2D(s_oro, 12);   // Gelände: Stau (mehr Wolken) und Lee (weniger), 0,5 = neutral
+uniform vec4 u_oroRect;  // x0, z0, Größe (m), an
 uniform vec4 u_cloudSh;    // x = Untergrenze der Wolken (Welt-y), y = Stärke des Schattens (0 = Wolken aus), z = Zeit (s), w = Dicke
 
 float wgc_hash(vec2 p)
@@ -66,6 +68,13 @@ float wgc_cover(vec2 xz)
 {
     vec2  p  = (xz + u_cloud.xy) / 3200.0;                    // Quellwolken: wenige hundert Meter bis 2 km
     float lo = wgc_low(p * 0.35) + 0.06;                       // Wetterlage großräumig, Wolken einzeln
+    if (u_oroRect.w > 0.5)
+    {
+        vec2 ou = (xz - u_oroRect.xy) / u_oroRect.z;
+        float oro = texture2DLod(s_oro, ou, 0.0).r * 2.0 - 1.0;
+        float edge = smoothstep(0.0, 0.08, min(min(ou.x, ou.y), min(1.0 - ou.x, 1.0 - ou.y)));   // am Rand neutral
+        lo -= oro * 0.22 * edge;                                  // Stau: Schwelle tiefer → mehr Wolken
+    }
     return smoothstep(lo, lo + 0.16, wgc_fbm3(p, u_cloudSh.z)); // klare Ränder
 }
 

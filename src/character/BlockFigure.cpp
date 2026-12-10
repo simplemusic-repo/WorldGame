@@ -1,4 +1,5 @@
 #include "character/BlockFigure.h"
+#include "sky/Clouds.h"
 #include "renderer/Texture.h"
 #include "renderer/Shaders.h"
 
@@ -237,6 +238,7 @@ void BlockFigure::submit(bgfx::ViewId view, bgfx::ProgramHandle prog, const glm:
         bgfx::setIndexBuffer(m_ib, 0, m_quads[p] * 6);
         bgfx::setTexture(0, m_sampler, m_tex);
         bindShadowTexture();   // Schatten der Umgebung auf der Figur
+        Clouds::bindOro();
         bgfx::setState(state);
         bgfx::submit(view, prog);
     }

@@ -36,6 +36,10 @@ public:
     void setShadeUniforms(bgfx::UniformHandle u_cloud, bgfx::UniformHandle u_cloudSh, f32 time, bool on) const;
     // Dämpfung des Sonnenlichts durch die Bewölkung (1 = klar)
     f32 sunDim() const;
+    // Wolken und Gelände: auf der Wetterseite von Bergen stauen sich Wolken, im Lee lösen sie sich auf.
+    // Karte 64 × 64 km um die Kamera (1 km je Bildpunkt), neu berechnet, wenn man sich weit entfernt
+    void updateOro(class WorldData& world, const struct WorldOrigin& origin, const glm::vec3& camPos);
+    static void bindOro();   // vor jedem Zeichnen mit Wolken-Shader (Stufe 12)
     // mittlere Bodenhöhe der Gegend (Welt-y): die Wolken liegen über ihr statt fest auf 2.700 m
     // (sonst stecken sie auf Hochebenen im Boden und verschwinden beim Näherkommen)
     void setRegionGround(f32 y, bool jump = false);

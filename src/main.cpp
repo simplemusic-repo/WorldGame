@@ -28,6 +28,8 @@
 #include "world/WorldData.h"
 #include "world/SettleNet.h"
 #include <unordered_set>
+#include <future>
+#include <chrono>
 #include "world/WorldDownloader.h"
 
 #include <bgfx/bgfx.h>
@@ -239,6 +241,7 @@ int main(int /*argc*/, char** /*argv*/) {
     wg::RoadNet roads;   // echtes Straßennetz und Gleise (lädt Kacheln bei Bedarf)
     wg::SettleNet settle;   // echte Orte: daraus baut das Spiel Dörfer und Städte
     std::unordered_set<u64> villagesPlanned;
+    std::vector<std::future<wg::VoxelWorld::Village>> villageJobs;
     f64 villageT = 0.0;
     bgfx::ProgramHandle blockProgram       = wg::createBlockProgram();
     bgfx::ProgramHandle blockWaterProgram  = wg::createBlockWaterProgram();
@@ -262,11 +265,13 @@ int main(int /*argc*/, char** /*argv*/) {
         wg::bindWaterTexture();   // Wasserbild (5), Meerestiefe (6)
         if (bgfx::isValid(foamTex)) bgfx::setTexture(11, s_foamTex, foamTex);
         wg::bindShadowTexture();
+        wg::Clouds::bindOro();
     };
     voxels.bind = [&] {
         if (bgfx::isValid(blockTex)) bgfx::setTexture(0, s_blocks, blockTex);
         wg::bindShadowTexture();
         wg::bindWear();
+        wg::Clouds::bindOro();
     };
     // Symbole für Leiste und Tasche: je Texturebene ein Bild (gleiche Tilesets)
     bgfx::TextureHandle layerIcon[wg::LCount];
@@ -506,9 +511,10 @@ int main(int /*argc*/, char** /*argv*/) {
         WG_LOG_INFO("Reise nach %.4f N, %.4f E", lat, lon);
         voxels.saveEdits();
         origin.set(lat, lon);
+        for (auto& j : villageJobs) j.wait();   // laufende Ortsplanung erst beenden
         voxels.start(&world, origin);
         roads.start(&world, origin);
-        settle.start(origin); villagesPlanned.clear();
+        settle.start(origin); for (auto& j : villageJobs) j.wait(); villageJobs.clear(); villagesPlanned.clear();
         voxels.setRoads(&roads);
         applyView();
         footpaths.invalidate();
@@ -656,10 +662,11 @@ int main(int /*argc*/, char** /*argv*/) {
                                                      bgfx::TextureFormat::R8, BGFX_SAMPLER_V_CLAMP, bgfx::copy(d.data(), (u32)d.size()));
                     wg::setOceanDepthTexture(s_depthTex, depthTex);
                 }
+                for (auto& j : villageJobs) j.wait();   // laufende Ortsplanung erst beenden
                 voxels.start(&world, origin);
                 roads.start(&world, origin);
-                settle.start(origin); villagesPlanned.clear();
-        settle.start(origin); villagesPlanned.clear();
+                settle.start(origin); for (auto& j : villageJobs) j.wait(); villageJobs.clear(); villagesPlanned.clear();
+        settle.start(origin); for (auto& j : villageJobs) j.wait(); villageJobs.clear(); villagesPlanned.clear();
                 voxels.setRoads(&roads);
                 applyView();
                 worldReady = true;
@@ -836,14 +843,22 @@ int main(int /*argc*/, char** /*argv*/) {
                 settle.near({ fp.x, fp.z }, 4500.f, pl);
                 std::sort(pl.begin(), pl.end(), [&](const wg::Place& a, const wg::Place& b) {
                     return glm::length(a.pos - glm::vec2(fp.x, fp.z)) < glm::length(b.pos - glm::vec2(fp.x, fp.z)); });
-                std::vector<wg::VoxelWorld::Village> add;
+                // fertig geplante Orte übernehmen, neue im Hintergrund planen (kein Ruckeln im Spiel)
+                for (auto it = villageJobs.begin(); it != villageJobs.end();) {
+                    if (it->wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
+                        std::vector<wg::VoxelWorld::Village> one;
+                        one.push_back(it->get());
+                        voxels.addVillages(std::move(one));
+                        it = villageJobs.erase(it);
+                    } else ++it;
+                }
                 for (const wg::Place& p : pl) {
+                    if (villageJobs.size() >= 3) break;
                     if (villagesPlanned.count(p.id)) continue;
                     villagesPlanned.insert(p.id);
-                    add.push_back(voxels.planVillage(p.pos, p.cls, p.population, p.id));
-                    if (add.size() >= 2) break;
+                    villageJobs.push_back(std::async(std::launch::async, [&voxels, p] {
+                        return voxels.planVillage(p.pos, p.cls, p.population, p.id); }));
                 }
-                voxels.addVillages(std::move(add));
             }
             voxels.update(flying ? camera.position() : player.position());
             editSaveT += dt;
@@ -853,7 +868,7 @@ int main(int /*argc*/, char** /*argv*/) {
         double camLat = 0, camLon = 0;
         origin.toLatLon(camera.position(), camLat, camLon);
         if (worldReady && (cloudGroundT += dt) > 3.0) { cloudGroundT = 0.0; clouds.setRegionGround(regionGround(player.position())); }
-        if (worldReady) clouds.update(dt, camera.position(), player.position().y);
+        if (worldReady) { clouds.update(dt, camera.position(), player.position().y); clouds.updateOro(world, origin, camera.position()); }
         if (worldReady) { double la, lo; origin.toLatLon(player.position(), la, lo); dayNight.latitude = la; dayNight.longitude = lo; dayNight.placed = true; }
         dayNight.update(dt);
 
@@ -913,6 +928,7 @@ int main(int /*argc*/, char** /*argv*/) {
             if (bgfx::isValid(moonTex)) bgfx::setTexture(0, s_moonTex, moonTex);
             if (bgfx::isValid(starTex)) bgfx::setTexture(1, s_starTex, starTex);
             bgfx::setState(BGFX_STATE_WRITE_RGB | BGFX_STATE_WRITE_A);
+            wg::Clouds::bindOro();
             bgfx::submit(VIEW_FAR, skyProgram);
         }
 

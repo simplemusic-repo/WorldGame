@@ -1929,6 +1929,9 @@ VoxelWorld::Built VoxelWorld::build(const Job& job) const {
                         }
                     }
                 }
+                if (cls == RLocal && L == 0 && !crossingAt(m, d))   // Bordstein an beiden Seiten der Ortsstraße
+                    for (const f32 sd : { -1.f, 1.f })
+                        box(m + nrm * (sd * (hw - 0.12f)), d, hl, 0.12f, ha - dBA * sd * hw, hb - dBB * sd * hw, kLift - 0.02f, kLift + 0.12f, TStonebrickLight);
                 if (deckAt(m))   // Brückengeländer: Handlauf, Mittelstab, Pfosten
                     for (const f32 side : { -1.f, 1.f }) {
                         const glm::vec2 e = m + nrm * ((hw - 0.1f) * side);
