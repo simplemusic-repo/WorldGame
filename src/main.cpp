@@ -10,6 +10,8 @@
 #include "renderer/Texture.h"
 #include "camera/Camera.h"
 #include "character/BlockFigure.h"
+#include "ui/CharWindow.h"
+#include "game/Gear.h"
 #include "player/PlayerController.h"
 #include "terrain/DetailPatch.h"
 #include "vegetation/Grass.h"
@@ -288,6 +290,10 @@ int main(int /*argc*/, char** /*argv*/) {
     wg::Inventory inv;   // leere Hände am Anfang; abgebaute Blöcke kommen hinein
     inv.load();
     bool bagOpen = false;
+    wg::CharWindow charWin;        // Charakterfenster (C): Ausrüstung anlegen per Ziehen und Ablegen
+    int dragFrom = -1;             // Ziehen: Feld, von dem gerade aufgenommen wurde (Tasche 0…, Ausrüstung 100+)
+    bool prevLDown = false, prevRDown = false;
+    int badSlot = -1; f32 badT = 0.f;   // Platz, der nicht passt (kurz rot)
     f32 actionFlash[9] = {};   // Aufleuchten der Felder der Aktionsleiste
     // was ein Block beim Abbauen ergibt (Gras/Waldboden → Erde, Stein → Steinplatten)
     auto dropOf = [](u8 b) -> u8 {
@@ -586,6 +592,9 @@ int main(int /*argc*/, char** /*argv*/) {
             case wg::FrontEnd::Action::EnterWorld:
                 if (wg::CharInfo* c = chars.current()) {
                     heroLook = c->look();
+                    // Platzhalter-Ausrüstung zum Ausprobieren (später findet oder verdient man sie)
+                    for (const wg::GearDef& gd : wg::kGear)
+                        if (!inv.has(gd.id) && heroLook.gear[(size_t)gd.slot] != gd.id) inv.add(gd.id);
                     if (c->hasPos) {   // dort weiterspielen, wo der Charakter zuletzt war
                         travelTo(c->lat, c->lon);
                         placeAt(0.5f, 0.5f, c->heading);
@@ -608,7 +617,8 @@ int main(int /*argc*/, char** /*argv*/) {
         };
         if (!fe && worldReady && (charSaveT += dt) > 20.f) { charSaveT = 0.f; saveCharPos(); }
         if (!fe && window.keyPressed(SDL_SCANCODE_ESCAPE)) {
-            if (bagOpen) { bagOpen = false; inv.returnHeld(); }
+            if (charWin.open) { charWin.open = false; if (!bagOpen) inv.returnHeld(); }
+            else if (bagOpen) { bagOpen = false; inv.returnHeld(); }
             else if (worldMap.searchActive()) worldMap.closeSearch();   // erst die Suche, dann die Karte
             else if (worldMap.isOpen()) worldMap.setOpen(false, 0, 0);
             else if (menu.isOpen()) menu.close();
@@ -621,6 +631,8 @@ int main(int /*argc*/, char** /*argv*/) {
                 saveCharPos();
                 menu.close();
                 bagOpen = false;
+                charWin.open = false;
+                inv.returnHeld();
                 worldMap.setOpen(false, 0, 0);
                 front.backToSelect();
                 break;
@@ -697,6 +709,11 @@ int main(int /*argc*/, char** /*argv*/) {
                 inv.add(wg::BDirt, 40); inv.add(wg::BLogOak, 12); inv.add(wg::BCobble, 64); inv.add(wg::BCobble, 9); inv.add(wg::BLeafOak, 5);
                 inv.add(wg::BSand, 3); inv.add(wg::BSnow, 1); inv.add(wg::BGravel, 20); inv.add(wg::BLogBirch, 7); inv.add(wg::BScree, 2);
                 if (!std::strcmp(ut, "bag")) bagOpen = true;
+                if (!std::strcmp(ut, "char")) {   // Test: Charakterfenster mit Platzhalter-Ausrüstung
+                    charWin.open = bagOpen = true;
+                    inv.add(wg::GLeatherCap); inv.add(wg::GTravelCloak);
+                    heroLook.gear[wg::GShoulders] = wg::GCopperPauldrons;
+                }
                 if (!std::strcmp(ut, "map")) { double la, lo; origin.toLatLon(player.position(), la, lo); worldMap.setOpen(true, la, lo); }
             }
         }
@@ -742,11 +759,17 @@ int main(int /*argc*/, char** /*argv*/) {
                 if (window.keyPressed((SDL_Scancode)(SDL_SCANCODE_1 + i))) actionFlash[i] = 0.25f;
             if (window.keyPressed(SDL_SCANCODE_E) && !flying) {
                 bagOpen = !bagOpen;
-                if (!bagOpen) inv.returnHeld();
+                if (!bagOpen && !charWin.open) inv.returnHeld();
+                SDL_SetRelativeMouseMode(SDL_FALSE);
+            }
+            if (window.keyPressed(SDL_SCANCODE_C) && !flying) {   // Charakterfenster (öffnet die Tasche mit)
+                charWin.open = !charWin.open;
+                if (charWin.open) bagOpen = true;
+                else if (!bagOpen) inv.returnHeld();
                 SDL_SetRelativeMouseMode(SDL_FALSE);
             }
         }
-        if (uiBlocks && bagOpen) { bagOpen = false; inv.returnHeld(); }
+        if (uiBlocks && (bagOpen || charWin.open)) { bagOpen = false; charWin.open = false; inv.returnHeld(); }
 
         // Strahl durch den Mauszeiger (für Markieren, Abbauen, Setzen)
         auto mouseRay = [&](f32 mx, f32 my, glm::vec3& ro, glm::vec3& rd) {
@@ -769,7 +792,7 @@ int main(int /*argc*/, char** /*argv*/) {
         f32 hl[4] = { 0.f, 0.f, 0.f, 0.f };
 
         if (worldReady && !flying) {
-            const bool control = !worldMap.isOpen() && !uiBlocks && !bagOpen && trans.mode == 0;
+            const bool control = !worldMap.isOpen() && !uiBlocks && !bagOpen && !charWin.open && trans.mode == 0;
             if (control) {   // Minikarte: Rad zoomt, Doppelklick reist dorthin
                 f64 tLat, tLon;
                 if (worldMap.handleMinimapInput(window, sw, sh, pLat, pLon, tLat, tLon))
@@ -1004,7 +1027,11 @@ int main(int /*argc*/, char** /*argv*/) {
             const float fogP[4] = { fs, maxD * 0.95f, 1.f, hk };
             {   // Wasser: Figur (Schaumringe), Ursprung (Meerestiefe), Qualität, kein Loch
                 const glm::vec3 pp = player.position();
-                const float up[4] = { pp.x, pp.y, pp.z, 0.f };
+                // Ringe nur, wenn die Figur wirklich im Wasser steht (Füße im Wasserblock), sanft ein- und ausblenden
+                static f32 wet = 0.f;
+                const bool inWaterNow = voxels.blockAt((i32)std::floor(pp.x), (i32)std::floor(pp.y + 0.15f), (i32)std::floor(pp.z)) == wg::BWater;
+                wet += ((inWaterNow ? 1.f : 0.f) - wet) * (1.f - std::exp(-(f32)dt * 4.f));
+                const float up[4] = { pp.x, pp.y, pp.z, wet };
                 const float geo[4] = { (f32)origin.lat0, (f32)origin.lon0, (f32)(1.0 / origin.metersPerDegLat), (f32)(1.0 / origin.metersPerDegLon) };
                 const float qual[4] = { 2.f, 2.f, 0.f, 0.f };
                 const float noHole[4] = { 1e30f, 1e30f, -1e30f, -1e30f };
@@ -1143,6 +1170,8 @@ int main(int /*argc*/, char** /*argv*/) {
                 int hover = -1;
                 auto drawItem = [&](f32 x, f32 y, f32 sz, const wg::ItemStack& st) {
                     if (st.empty()) return;
+                    if (wg::isGear(st.id)) { wg::CharWindow::drawGearIcon(ui, x, y, sz, st.id); return; }
+                    if (st.id >= wg::BCount) return;
                     const wg::BlockInfo& bi = wg::kBlocks[st.id];
                     const u8 layer = wg::isLog(st.id) ? bi.side : bi.top;
                     glm::vec4 tint(1.f);
@@ -1196,6 +1225,20 @@ int main(int /*argc*/, char** /*argv*/) {
                         uiFont.draw(ui, x + slot * 0.08f, y0 + slot * 0.02f, std::round(slot * 0.30f), std::to_string(i + 1), ts);
                     }
                 }
+                // Charakterfenster und Tasche: Ziehen und Ablegen (oder Klicken), Rechtsklick legt an / ab
+                wg::CharInfo* curChar = chars.current();
+                auto setGear = [&](int g, u8 id) {
+                    heroLook.gear[(size_t)g] = id;
+                    if (curChar) { curChar->gear = heroLook.gear; chars.save(); }
+                };
+                const int gearHover = charWin.slotAt(mx, my, sw, sh);
+                badT = std::max(0.f, badT - dt);
+                if (badT <= 0.f) badSlot = -1;
+                if (charWin.open) {
+                    char sub[96];
+                    std::snprintf(sub, sizeof sub, "Stufe %d  ·  %s", curChar ? curChar->level : 1, wg::looks::raceName(heroLook.skin));
+                    charWin.draw(ui, menu, uiFont, sw, sh, curChar ? curChar->name : std::string("Gast"), sub, heroLook, gearHover, badSlot, (f32)timeSec);
+                }
                 if (bagOpen) {
                     const f32 bs = std::round(slot * 1.1f), bg = std::round(bs * 0.12f);
                     const f32 bw = 4.f * bs + 3.f * bg, bx = std::round(((f32)sw - bw) * 0.5f), by = std::round((f32)sh * 0.5f - bw * 0.62f);
@@ -1208,14 +1251,71 @@ int main(int /*argc*/, char** /*argv*/) {
                     }
                     for (int k = 0; k < wg::Inventory::kBag; ++k)
                         drawSlot(wg::Inventory::kHotbar + k, bx + (f32)(k % 4) * (bs + bg), by + (f32)(k / 4) * (bs + bg), bs, false);
-                    if (window.leftClicked() && hover >= wg::Inventory::kHotbar)   // nur Felder der Tasche
-                        inv.click(hover, false);
-                    if (hover >= 0 && !inv.slot[hover].empty() && inv.held.empty() && uiFont.valid()) {   // Name des Blocks
-                        wg::TextStyle ts; ts.outlineWidth = 0.22f;
-                        uiFont.draw(ui, mx + 14.f, my - 10.f, std::round(slot * 0.34f), wg::kBlocks[inv.slot[hover].id].name, ts);
-                    }
-                    drawItem(mx - slot * 0.5f, my - slot * 0.5f, slot, inv.held);   // gehaltener Stapel am Zeiger
                 }
+                if (bagOpen || charWin.open) {
+                    const int bagHover = hover >= wg::Inventory::kHotbar ? hover : -1;
+                    const int target = bagHover >= 0 ? bagHover : gearHover >= 0 ? 100 + gearHover : -1;
+                    const bool lDown = window.mouseButtonDown(SDL_BUTTON_LEFT), rDown = window.mouseButtonDown(SDL_BUTTON_RIGHT);
+                    const bool lPress = lDown && !prevLDown, lRelease = !lDown && prevLDown, rPress = rDown && !prevRDown;
+                    // auf ein Feld legen (Tasche: wie bisher; Ausrüstung: nur Passendes, wird getauscht)
+                    auto place = [&](int t) {
+                        if (t < 100) { inv.click(t, false); return; }
+                        const int g = t - 100;
+                        const wg::GearDef* d = wg::gearDef(inv.held.id);
+                        if (!d || d->slot != g) { badSlot = g; badT = 0.35f; return; }
+                        const u8 old = heroLook.gear[(size_t)g];
+                        setGear(g, inv.held.id);
+                        inv.held = old ? wg::ItemStack{ old, 1 } : wg::ItemStack{};
+                        inv.dirty = true;
+                    };
+                    auto pick = [&](int t) {
+                        if (t < 100) { if (!inv.slot[t].empty()) inv.click(t, false); return; }
+                        const int g = t - 100;
+                        if (const u8 id = heroLook.gear[(size_t)g]) { inv.held = { id, 1 }; setGear(g, 0); inv.dirty = true; }
+                    };
+                    if (lPress && target >= 0) {
+                        if (inv.held.empty()) { pick(target); dragFrom = inv.held.empty() ? -1 : target; }
+                        else { place(target); dragFrom = -1; }
+                    } else if (lRelease) {
+                        if (dragFrom >= 0 && target >= 0 && target != dragFrom && !inv.held.empty()) place(target);
+                        dragFrom = -1;
+                    }
+                    if (rPress && inv.held.empty()) {
+                        if (bagHover >= 0 && wg::isGear(inv.slot[bagHover].id)) {   // aus der Tasche anlegen
+                            const wg::GearDef* d = wg::gearDef(inv.slot[bagHover].id);
+                            const u8 old = heroLook.gear[(size_t)d->slot];
+                            setGear(d->slot, d->id);
+                            inv.slot[bagHover] = old ? wg::ItemStack{ old, 1 } : wg::ItemStack{};
+                            inv.dirty = true;
+                        } else if (gearHover >= 0 && heroLook.gear[(size_t)gearHover] && inv.add(heroLook.gear[(size_t)gearHover])) {
+                            setGear(gearHover, 0);   // ablegen in die Tasche
+                        }
+                    }
+                    prevLDown = lDown; prevRDown = rDown;
+                    // Tooltip
+                    if (inv.held.empty() && uiFont.valid()) {
+                        u8 tipId = 0;
+                        if (bagHover >= 0 && !inv.slot[bagHover].empty()) tipId = inv.slot[bagHover].id;
+                        else if (gearHover >= 0) tipId = heroLook.gear[(size_t)gearHover];
+                        wg::TextStyle ts; ts.outlineWidth = 0.22f;
+                        const f32 tp = std::round(slot * 0.34f);
+                        if (const wg::GearDef* d = wg::gearDef(tipId)) {
+                            const std::string l2 = std::string(wg::gearSlotName(d->slot)) + "  ·  " + d->info;
+                            const f32 w = std::max(uiFont.measure(d->name, tp), uiFont.measure(l2, tp * 0.7f)) + tp;
+                            ui.rect(mx + 10.f, my - 12.f, w, tp * 2.3f, glm::vec4(0.04f, 0.05f, 0.08f, 0.9f));
+                            ui.rect(mx + 10.f, my - 12.f, w, 2.f, glm::vec4(0.85f, 0.50f, 0.26f, 1.f));
+                            wg::TextStyle tn = ts; tn.color = glm::vec4(0.55f, 0.95f, 0.55f, 1.f);   // „ungewöhnlich“ grün wie in WoW
+                            uiFont.draw(ui, mx + 10.f + tp * 0.5f, my - 8.f, tp, d->name, tn);
+                            wg::TextStyle ti = ts; ti.color = glm::vec4(0.80f, 0.84f, 0.90f, 1.f);
+                            uiFont.draw(ui, mx + 10.f + tp * 0.5f, my - 8.f + tp * 1.15f, tp * 0.7f, l2, ti);
+                        } else if (tipId && tipId < wg::BCount) {
+                            uiFont.draw(ui, mx + 14.f, my - 10.f, tp, wg::kBlocks[tipId].name, ts);
+                        } else if (gearHover >= 0) {
+                            uiFont.draw(ui, mx + 14.f, my - 10.f, tp * 0.8f, std::string(wg::gearSlotName(gearHover)) + " – leer", ts);
+                        }
+                    }
+                    drawItem(mx - slot * 0.5f, my - slot * 0.5f, slot, inv.held);   // gehaltener Gegenstand am Zeiger
+                } else { prevLDown = prevRDown = false; dragFrom = -1; }
             }
         }
         front.update(dt);
@@ -1293,6 +1393,32 @@ int main(int /*argc*/, char** /*argv*/) {
                     previews[i]->draw(pvView, figureProgram, w);
                 }
             }
+        }
+
+        // Charakterfenster: die eigene Figur auf ihrer Bühne (dreht sich langsam)
+        if (charWin.open && !fe && figure.valid() && bgfx::isValid(figureProgram)) {
+            const glm::vec4 r = charWin.layout(sw, sh).figure;
+            const bgfx::ViewId cv = 14;
+            const float ld[4] = { -0.35f, -0.75f, -0.55f, 0.f };
+            const float lc[4] = { 1.0f, 0.97f, 0.90f, 0.55f };
+            const float cpv[4] = { 0.f, 0.8f, 3.6f, 0.f };
+            const float noShadow[4] = { 0.f, 1.f / kShadowSize, 0.f, 0.f };
+            bgfx::setUniform(u_lightDir, ld);
+            bgfx::setUniform(u_lightColor, lc);
+            bgfx::setUniform(u_camPos, cpv);
+            bgfx::setUniform(u_shadowParams, noShadow);
+            bgfx::setViewRect(cv, (u16)r.x, (u16)r.y, (u16)std::max(r.z, 1.f), (u16)std::max(r.w, 1.f));
+            bgfx::setViewClear(cv, BGFX_CLEAR_DEPTH, 0, 1.f, 0);
+            const f32 big = heroLook.dwarf() ? 1.12f : 1.f;   // Zwerge sind größer: etwas weiter weg
+            const glm::mat4 pv = glm::lookAt(glm::vec3(0.f, 0.78f * big, 3.4f * big), glm::vec3(0.f, 0.68f * big, 0.f), glm::vec3(0, 1, 0));
+            const bool hd = bgfx::getCaps()->homogeneousDepth;
+            const f32 asp = r.z / std::max(r.w, 1.f);
+            const glm::mat4 pp = hd ? glm::perspectiveRH_NO(glm::radians(30.f), asp, 0.1f, 20.f)
+                                    : glm::perspectiveRH_ZO(glm::radians(30.f), asp, 0.1f, 20.f);
+            bgfx::setViewTransform(cv, &pv[0][0], &pp[0][0]);
+            bgfx::touch(cv);
+            const glm::mat4 w = glm::rotate(glm::mat4(1.f), 0.5f * std::sin(timeSec * 0.35f), glm::vec3(0, 1, 0));
+            figure.draw(cv, figureProgram, w);
         }
 
         // ── Info-Zeile ───────────────────────────────────────

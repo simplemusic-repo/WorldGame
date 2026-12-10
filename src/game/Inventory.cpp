@@ -1,4 +1,5 @@
 #include "game/Inventory.h"
+#include "game/Gear.h"
 
 #include <SDL.h>
 #include <algorithm>
@@ -14,6 +15,7 @@ std::string invFile() {
     if (base) SDL_free(base);
     return p;
 }
+int maxStack(u8 id) { return isGear(id) ? 1 : Inventory::kMaxStack; }   // Ausrüstung stapelt nicht
 } // namespace
 
 bool Inventory::add(u8 id, int n) {
@@ -21,10 +23,10 @@ bool Inventory::add(u8 id, int n) {
     for (int pass = 0; pass < 2 && n > 0; ++pass)   // erst Stapel auffüllen, dann freie Felder (nur Tasche)
         for (int i = kHotbar; i < kSlots && n > 0; ++i) {
             ItemStack& s = slot[i];
-            if (pass == 0 && (s.empty() || s.id != id || s.count >= kMaxStack)) continue;
+            if (pass == 0 && (s.empty() || s.id != id || s.count >= maxStack(id))) continue;
             if (pass == 1 && !s.empty()) continue;
             if (pass == 1) { s.id = id; s.count = 0; }
-            const int put = std::min(n, kMaxStack - (int)s.count);
+            const int put = std::min(n, maxStack(id) - (int)s.count);
             s.count = (u8)(s.count + put);
             n -= put;
         }
@@ -51,10 +53,10 @@ void Inventory::click(int i, bool quick) {
         for (int pass = 0; pass < 2 && s.count > 0; ++pass)
             for (int k = a; k < b && s.count > 0; ++k) {
                 ItemStack& t = slot[k];
-                if (pass == 0 && (t.empty() || t.id != s.id || t.count >= kMaxStack)) continue;
+                if (pass == 0 && (t.empty() || t.id != s.id || t.count >= maxStack(s.id))) continue;
                 if (pass == 1 && !t.empty()) continue;
                 if (pass == 1) { t.id = s.id; t.count = 0; }
-                const int put = std::min((int)s.count, kMaxStack - (int)t.count);
+                const int put = std::min((int)s.count, maxStack(s.id) - (int)t.count);
                 t.count = (u8)(t.count + put);
                 s.count = (u8)(s.count - put);
             }
@@ -63,8 +65,8 @@ void Inventory::click(int i, bool quick) {
     }
     if (held.empty()) { held = s; s = ItemStack{}; return; }            // aufnehmen
     if (s.empty()) { s = held; held = ItemStack{}; return; }            // ablegen
-    if (s.id == held.id) {                                              // zusammenlegen
-        const int put = std::min((int)held.count, kMaxStack - (int)s.count);
+    if (s.id == held.id && maxStack(s.id) > 1) {                        // zusammenlegen
+        const int put = std::min((int)held.count, maxStack(s.id) - (int)s.count);
         s.count = (u8)(s.count + put);
         held.count = (u8)(held.count - put);
         if (held.count == 0) held = ItemStack{};

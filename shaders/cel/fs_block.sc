@@ -74,15 +74,14 @@ void main()
         // Laub aus einzelnen gemalten Blättern (Alpha = Blatt), dunkle Lücken dazwischen;
         // an freien Kanten franst es blattförmig aus (keine harten Würfel)
         float needle = step(23.5, layer);
-        // Wind: die Blätter verschieben sich in der Fläche (Block für Block etwas anders), die Würfelkanten bleiben stehen
-        vec3  bc = floor(p / S - n * 0.5);
-        float ph = dot(bc.xz, vec2(0.37, 0.29)) * S + bc.y * 0.21 * S;
+        // Wind: ein durchgehendes Windfeld in Weltkoordinaten – die Blätter UND die ausgefransten Kanten
+        // bewegen sich, und weil benachbarte Blöcke an der gemeinsamen Kante dieselbe Stelle der Welt
+        // haben, bewegen sie sich dort genau gleich (alles bleibt zusammen, keine Risse)
         float tt = u_cloudSh.z;
-        // nur verzerren, nicht verschieben: an den Kanten der Fläche ist die Bewegung 0, so passen
-        // benachbarte Blöcke immer genau aneinander; in der Mitte wogen die Blätter
-        float edgeW = sin(3.14159 * buv.x) * sin(3.14159 * buv.y);
-        vec2  sway = vec2(sin(tt * 1.7 + ph + buv.y * 3.0), cos(tt * 1.3 + ph * 1.3 + buv.x * 3.0))
-                   * mix(0.045, 0.025, needle) * edgeW;
+        vec3  wp = p / S;
+        vec2  sway = vec2(sin(tt * 1.7 + dot(wp, vec3(0.83, 0.57, 0.71))) + 0.5 * sin(tt * 2.9 + dot(wp, vec3(1.9, 1.3, -1.7))),
+                          cos(tt * 1.3 + dot(wp, vec3(0.61, 0.93, 0.47))) + 0.5 * cos(tt * 2.3 + dot(wp, vec3(-1.5, 2.1, 1.6))))
+                   * mix(0.032, 0.018, needle);
         vec4  lt = texture2DArray(s_blocks, vec3(tuv * 1.4 + sway, layer));
         col = mix(lt.rgb * 0.42, lt.rgb, lt.a) * tint;
         float e  = mod(floor(v_flow.x + 0.5), 16.0);

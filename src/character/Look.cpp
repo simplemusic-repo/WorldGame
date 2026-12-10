@@ -208,6 +208,17 @@ void paint(std::vector<u8>& img, int w, int h, const Look& lk) {
         return c * (0.92f + 0.14f * hash(x / 8, y / 8 + 90));
     });
     fill(kSkinPatch, [&](int x, int y) { return skin * (0.97f + 0.05f * hash(x / 16, y / 16 + 7)); });
+    fill(kLeatherPatch, [&](int x, int y) {   // Leder mit Naht am Rand
+        const bool seam = (x / 4) % 4 == 0 && ((int)(y - kLeatherPatch.y0) < 8 || (int)(kLeatherPatch.y1 - y) < 8);
+        return glm::vec3(118, 74, 42) * (seam ? 0.7f : 0.9f + 0.16f * hash(x / 8, y / 8 + 130));
+    });
+    fill(kClothPatch, [&](int x, int y) {     // grober Stoff, waldgrün
+        return glm::vec3(58, 104, 66) * (0.88f + 0.10f * (((x / 4) + (y / 4)) % 2) + 0.08f * hash(x / 8, y / 8 + 170));
+    });
+    fill(kCopperPatch, [&](int x, int y) {    // gehämmertes Kupfer mit Glanz
+        const f32 shine = 0.85f + 0.3f * std::max(0.f, 1.f - std::abs((f32)(x - y - 60) / 30.f));
+        return glm::vec3(196, 112, 58) * (shine + 0.12f * (hash(x / 8, y / 8 + 210) - 0.5f));
+    });
 }
 
 } // namespace wg::looks

@@ -2,6 +2,7 @@
 #include "sky/Clouds.h"
 #include "renderer/Texture.h"
 #include "renderer/Shaders.h"
+#include "game/Gear.h"
 
 #include <glm/gtc/matrix_transform.hpp>
 #include <algorithm>
@@ -135,10 +136,55 @@ namespace {
 struct SkinImage { std::vector<u8> rgba; int w = 0, h = 0; };
 std::unordered_map<std::string, SkinImage> g_skins;
 
+// Quader mit einem Farbfeld auf allen Seiten (Einheiten relativ zum Gelenk des Teils)
+void addPatchBox(std::vector<FigVertex>& v, const PartDef& part, glm::vec3 a, glm::vec3 b, const looks::Patch& pt) {
+    PartDef d = part;
+    d.mn = glm::min(a, b);
+    d.mx = glm::max(a, b);
+    for (Rect& r : d.face) r = { pt.x0, pt.y0, pt.x1, pt.y1 };
+    addBox(v, d, 0.f);
+}
+
+// angelegte Ausrüstung als Quader am jeweiligen Körperteil
+void addGearParts(std::vector<FigVertex>& v, const PartDef& pd, int part, const Look& lk) {
+    using namespace looks;
+    switch (part) {
+    case 0:   // Kopf
+        if (lk.gear[GHead] == GLeatherCap) {
+            addPatchBox(v, pd, { -4.55f, 7.6f, -4.55f }, { 4.55f, 10.7f, 4.55f }, kLeatherPatch);
+            addPatchBox(v, pd, { -4.65f, 7.6f, 4.3f }, { 4.65f, 8.3f, 5.4f }, kLeatherPatch);    // Schirm
+            addPatchBox(v, pd, { -0.8f, 10.7f, -0.8f }, { 0.8f, 11.5f, 0.8f }, kCopperPatch);   // Knopf
+        }
+        break;
+    case 1:   // Rumpf
+        if (lk.gear[GBack] == GTravelCloak) {
+            addPatchBox(v, pd, { -5.1f, -2.0f, -3.8f }, { 5.1f, 11.0f, -3.0f }, kClothPatch);
+            addPatchBox(v, pd, { -5.45f, 10.2f, -3.9f }, { 5.45f, 11.2f, -2.2f }, kClothPatch);   // Kragen über den Schultern
+            for (const f32 sx : { -1.f, 1.f })   // Kupferspangen
+                addPatchBox(v, pd, { sx * 3.6f, 10.0f, -4.0f }, { sx * 4.6f, 11.0f, -3.7f }, kCopperPatch);
+        }
+        break;
+    case 2: case 3:   // Arme
+        if (lk.gear[GShoulders] == GCopperPauldrons) {
+            const f32 out = part == 2 ? -1.f : 1.f;   // nach außen etwas weiter
+            addPatchBox(v, pd, { -2.3f + out * 0.35f, -2.4f, -2.3f }, { 2.3f + out * 0.35f, 1.4f, 2.3f }, kCopperPatch);
+            addPatchBox(v, pd, { -1.2f + out * 0.35f, 1.4f, -1.8f }, { 1.2f + out * 0.35f, 2.1f, 1.8f }, kCopperPatch);
+            addPatchBox(v, pd, { -2.4f + out * 0.35f, -2.6f, -2.4f }, { 2.4f + out * 0.35f, -2.1f, 2.4f }, kLeatherPatch);   // Lederrand
+        }
+        break;
+    default: break;
+    }
+}
+
 // Frisur und Bart als zusätzliche Quader am Kopf (Einheiten relativ zum Halsgelenk:
 // Kopf x ±4,25, y 0…10, z ±4,25, Gesicht vorn bei +z)
-void addLookParts(std::vector<FigVertex>& v, const PartDef& head, const Look& lk) {
+void addLookParts(std::vector<FigVertex>& v, const PartDef& head, const Look& lkIn) {
     using looks::Patch;
+    Look lk = lkIn;
+    if (lk.gear[GHead] != 0) {   // Kopfbedeckung verdeckt die Frisur oben; Zöpfe bleiben
+        if (lk.hasBeard()) lk.hair = 0;
+        else if (lk.hair == 3 || lk.hair == 4 || lk.hair == 7) lk.hair = 1;
+    }
     auto box = [&](glm::vec3 a, glm::vec3 b, const Patch& pt) {
         PartDef d = head;
         d.mn = glm::min(a, b);
@@ -421,6 +467,7 @@ bool BlockFigure::load(const std::string& skinFile, const Look& lookIn, bool rel
         const PartDef& pd = kSkinParts[look.skin % 2][p];
         addBox(v, pd, 0.f);
         if (p == Head) addLookParts(v, pd, look);
+        addGearParts(v, pd, p, look);
         m_quads[p] = (u32)(v.size() / 4);
         m_vb[p] = bgfx::createVertexBuffer(bgfx::copy(v.data(), (u32)(v.size() * sizeof(FigVertex))), FigVertex::layout);
     }

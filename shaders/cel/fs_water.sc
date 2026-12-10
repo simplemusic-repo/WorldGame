@@ -207,12 +207,16 @@ void main()
     {
         float pd   = length(v_worldPos.xz - u_player.xz);
         float inW  = 1.0 - smoothstep(0.6, 1.4, abs(v_worldPos.y - u_player.y));
-        float rw   = fract(pd * 0.9 - t * 0.7);
-        float ring = smoothstep(0.80, 0.90, rw) * (1.0 - smoothstep(0.90, 0.98, rw));
-        ring *= (1.0 - smoothstep(0.5, 3.2, pd)) * smoothstep(0.25, 0.45, pd) * inW;
-        ring *= 0.6 + 0.4 * vnoise(vec2(atan2(v_worldPos.z - u_player.z, v_worldPos.x - u_player.x) * 4.0, t));
+        // u_player.w: wie sehr die Figur im Wasser steht (0 = an Land: keine Ringe)
+        // weich und dezent: breite, flache Ringe, unregelmäßig, laufen langsam aus
+        float wob  = vnoise(vec2(atan2(v_worldPos.z - u_player.z, v_worldPos.x - u_player.x) * 3.0, t * 0.6)) * 0.35;
+        float rw   = fract((pd + wob) * 0.75 - t * 0.45);
+        float ring = smoothstep(0.55, 0.85, rw) * (1.0 - smoothstep(0.85, 1.0, rw));
+        ring *= (1.0 - smoothstep(0.4, 2.6, pd)) * smoothstep(0.2, 0.5, pd) * inW * u_player.w;
+        ring *= 0.5 + 0.5 * vnoise(vec2(atan2(v_worldPos.z - u_player.z, v_worldPos.x - u_player.x) * 5.0, t * 1.3));
+        ring *= 0.35;
         foam = max(foam, ring);
-        col  = mix(col, vec3(0.97, 1.0, 1.0), ring * 0.9);
+        col  = mix(col, vec3(0.92, 0.97, 1.0), ring);
     }
     // klar: im Flachen sieht man den Grund (Steine, Sand), tiefer wird es blau und deckend
     float alpha = mix(0.55, 1.0, smoothstep(0.0, 5.0, depth));   // im Flachen weniger durchsichtig, Ufer klar begrenzt

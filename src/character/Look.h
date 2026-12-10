@@ -2,6 +2,7 @@
 #include "core/Types.h"
 
 #include <glm/glm.hpp>
+#include <array>
 #include <vector>
 
 // ─────────────────────────────────────────────────────────────
@@ -19,12 +20,16 @@
 
 namespace wg {
 
+// Ausrüstungsplätze (wie in WoW)
+enum GearSlot : int { GHead, GShoulders, GBack, GChest, GHands, GWaist, GLegs, GFeet, GMainHand, GOffHand, GearSlots };
+
 struct Look {
     int skin = 0;       // 0 Gnom, 1 Gnomin, 2 Zwerg, 3 Zwergin (−1 = keine Figur)
     int hair = 0;       // Frisur 0–9
     int hairCol = 0;    // Haarfarbe 0–9
     int beard = 0;      // Bart 0–9 (nur Gnom und Zwerg)
     int beardCol = 0;   // Bartfarbe 0–9
+    std::array<u8, GearSlots> gear{};   // angelegte Ausrüstung (Gegenstands-Nr., 0 = leer)
 
     static Look defaults(int skin) {
         Look l;
@@ -38,7 +43,7 @@ struct Look {
     [[nodiscard]] bool dwarf() const { return skin >= 2; }
     [[nodiscard]] bool hasBeard() const { return skin == 0 || skin == 2; }
     bool operator==(const Look& o) const {
-        return skin == o.skin && hair == o.hair && hairCol == o.hairCol && beard == o.beard && beardCol == o.beardCol;
+        return skin == o.skin && hair == o.hair && hairCol == o.hairCol && beard == o.beard && beardCol == o.beardCol && gear == o.gear;
     }
     bool operator!=(const Look& o) const { return !(*this == o); }
 };
@@ -61,6 +66,9 @@ constexpr Patch kHairPatch  { 478.f,   6.f, 538.f,  66.f };
 constexpr Patch kBeardPatch { 478.f,  74.f, 538.f, 134.f };
 constexpr Patch kTiePatch   { 478.f, 142.f, 538.f, 202.f };   // Haarband (golden; beim Gnom dunkles Leder)
 constexpr Patch kSkinPatch  { 478.f, 210.f, 538.f, 270.f };
+constexpr Patch kLeatherPatch { 478.f, 278.f, 538.f, 338.f };   // Ausrüstung: Leder
+constexpr Patch kClothPatch   { 478.f, 346.f, 538.f, 406.f };   // Ausrüstung: Stoff (Umhang)
+constexpr Patch kCopperPatch  { 478.f, 414.f, 538.f, 474.f };   // Ausrüstung: Kupfer
 
 // Tileset (RGBA8, Hintergrund schon gefüllt) für dieses Aussehen bemalen
 void paint(std::vector<u8>& rgba, int w, int h, const Look& look);

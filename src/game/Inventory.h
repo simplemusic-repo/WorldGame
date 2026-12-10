@@ -14,7 +14,7 @@
 namespace wg {
 
 struct ItemStack {
-    u8 id = 0;       // Blockart (0 = leer)
+    u8 id = 0;       // Blockart oder Ausrüstung (ab kFirstGear, siehe Gear.h; 0 = leer)
     u8 count = 0;
     [[nodiscard]] bool empty() const { return id == 0 || count == 0; }
 };
@@ -37,6 +37,7 @@ public:
     // quick = Umschalt: direkt zwischen Leiste und Tasche verschieben
     void click(int i, bool quick);
     void returnHeld();   // beim Schließen: Gehaltenes zurücklegen
+    [[nodiscard]] bool has(u8 id) const { for (const auto& s : slot) if (!s.empty() && s.id == id) return true; return held.id == id && !held.empty(); }
 
     void load();
     void save() const;
