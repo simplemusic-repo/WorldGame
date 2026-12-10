@@ -513,7 +513,9 @@ void BlockFigure::update(f32 dt, f32 fwd, f32 side, f32 runSpeed, bool airborne,
 
 glm::mat4 BlockFigure::partMatrix(int p) const {
     const f32 s = std::sin(m_phase), amp = std::min(m_amp, 1.f) * (0.75f + 0.25f * m_run);
-    const f32 breathe = std::sin(m_time * 1.8f) * 0.008f * (1.f - std::min(m_amp, 1.f));
+    // kein Auf und Ab im Stand: schon Millimeter lassen die Kopfkante zwischen Pixelzeilen springen (Zittern);
+    // lebendig bleibt die Figur durch langsames Umschauen und leicht schwingende Arme
+    const f32 breathe = 0.f;
     const f32 lean = 0.16f * m_run + 0.95f * m_swim;
     const glm::vec3 hip(0.f, 11.f * kU, 0.f);
     // Oberkörper: wippt und neigt sich beim Rennen/Schwimmen um die Hüfte

@@ -829,6 +829,12 @@ int main(int /*argc*/, char** /*argv*/) {
             figure.update(dt, control ? player.fwdSpeed() : 0.f, control ? player.sideSpeed() : 0.f,
                           player.runSpeed, player.airborne(), player.swimming());
             player.applyCamera(camera, world, origin);
+            if (std::getenv("WG_JITLOG")) {   // Test: Höhe, Boden, Tempo je Bild
+                static int jn = 0;
+                if (jn++ < 300 && jn > 60)
+                    std::printf("JIT y=%.5f air=%d fwd=%.4f side=%.4f camY=%.5f dt=%.4f\n", player.position().y, (int)player.airborne(),
+                                player.fwdSpeed(), player.sideSpeed(), camera.position().y, (f32)dt), std::fflush(stdout);
+            }
             if (fe) {
                 const glm::vec3 base = player.visualPos();
                 const f32 hd = player.heading();

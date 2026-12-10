@@ -393,7 +393,7 @@ glm::mat4 Animals::partMatrix(const Animal& a, int p) const {
     const Model& M = m_model[a.sp];
     const Mesh& m = M.part[p];
     const f32 s = std::sin(a.phase), amp = std::min(a.amp, 1.3f) * M.legAmp;
-    const f32 bob = std::abs(std::cos(a.phase)) * 0.02f * std::min(a.amp, 1.f) + std::sin(a.t * 1.6f + a.seed) * 0.004f;
+    const f32 bob = std::abs(std::cos(a.phase)) * 0.02f * std::min(a.amp, 1.f);   // nur beim Laufen (im Stand kein Zittern)
     switch (p) {
     case PBody: return T(m.pivot + glm::vec3(0.f, bob, 0.f));
     case PLegFL: case PLegBR: return T(m.pivot) * Rx(s * amp);
