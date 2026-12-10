@@ -46,6 +46,8 @@ public:
     [[nodiscard]] size_t count() const { return m_list.size(); }
     // Test: je Art ein paar Tiere vor die Figur setzen (heading: Blickrichtung der Figur)
     void spawnTest(const glm::vec3& player, f32 heading, const VoxelWorld& vox, int only = -1);
+    // vorerst zum Ansehen: eine Schaf- und eine Pferdeherde, ein Hund und eine Katze rund um den Startpunkt
+    void spawnShowcase(const glm::vec3& player, const VoxelWorld& vox);
 
 private:
     struct Mesh { bgfx::VertexBufferHandle vb = BGFX_INVALID_HANDLE; u32 quads = 0; glm::vec3 pivot{ 0.f }; f32 pitch = 0.f; };

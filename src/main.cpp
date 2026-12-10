@@ -315,6 +315,7 @@ int main(int /*argc*/, char** /*argv*/) {
     std::pair<bgfx::TextureHandle, bgfx::TextureHandle> frontBackdrops{ BGFX_INVALID_HANDLE, BGFX_INVALID_HANDLE };
     wg::Animals animals;   // Schafe, Pferde, Katzen, Hunde
     wg::LoginGlobe loginGlobe;   // Erdkugel aus Blöcken hinter dem Einloggen
+    bool showcasePending = false;  // nach dem Betreten der Welt: Tiere rund um den Startpunkt setzen
     wg::Look heroLook = wg::Look::defaults(std::getenv("WG_SKIN") ? std::clamp(std::atoi(std::getenv("WG_SKIN")), 0, 3) : 0);   // Test: WG_SKIN=1 Gnomin
     if (const char* lv = std::getenv("WG_LOOK"))   // Test: WG_LOOK=Frisur,Haarfarbe,Bart,Bartfarbe
         std::sscanf(lv, "%d,%d,%d,%d", &heroLook.hair, &heroLook.hairCol, &heroLook.beard, &heroLook.beardCol);
@@ -622,6 +623,7 @@ int main(int /*argc*/, char** /*argv*/) {
                     front.screen = wg::FrontEnd::Screen::InGame;
                     chars.save();
                     trans = {}; trans.mode = 2; trans.a = 1.f; trans.screen = true;   // Ladebildschirm, bis die Sicht steht
+                    showcasePending = true;   // vorerst: neue Tiere rund um den Startpunkt zeigen
                 }
                 break;
             default: break;
@@ -856,6 +858,10 @@ int main(int /*argc*/, char** /*argv*/) {
             footpaths.update(player.position(), origin, dt);
             if (!fe && !std::getenv("WG_NOANIMALS")) {
                 animals.update(dt, player.position(), voxels, origin.lat0 * 1000.0 + origin.lon0);
+                if (showcasePending && voxels.nearReady(player.position()) && trans.mode == 0) {
+                    showcasePending = false;
+                    animals.spawnShowcase(player.position(), voxels);
+                }
                 static bool testSpawned = false;   // Test: WG_ANIMALS=1 setzt alle vier Arten vor die Figur
                 if (!testSpawned && std::getenv("WG_ANIMALS") && voxels.nearReady(player.position())) {
                     testSpawned = true;

@@ -249,6 +249,38 @@ void Animals::spawnTest(const glm::vec3& player, f32 heading, const VoxelWorld& 
         }
 }
 
+void Animals::spawnShowcase(const glm::vec3& player, const VoxelWorld& vox) {
+    struct Want { int sp, n; f32 dist; f32 spread; };
+    const Want wants[] = { { Sheep, 5, 32.f, 5.f }, { Horse, 3, 46.f, 7.f }, { Dog, 1, 14.f, 0.f }, { Cat, 1, 20.f, 0.f } };
+    f32 ang = rnd(m_rng) * 6.2831853f;
+    int herdId = 7000000;
+    for (const Want& w : wants) {
+        ang += 1.7f;
+        // freien, trockenen Platz in dieser Richtung suchen (sonst weiterdrehen)
+        for (int tries = 0; tries < 10; ++tries, ang += 0.6f) {
+            const glm::vec3 c = player + glm::vec3(std::cos(ang), 0.f, std::sin(ang)) * w.dist;
+            const VoxelWorld::Surface s = vox.surfaceAt((i32)std::floor(c.x), (i32)std::floor(c.z));
+            if (s.water) continue;
+            ++herdId;
+            int placed = 0;
+            for (int i = 0; i < w.n * 4 && placed < w.n; ++i) {
+                const f32 a2 = rnd(m_rng) * 6.2831853f, d2 = w.spread * std::sqrt(rnd(m_rng));
+                const f32 px = c.x + std::cos(a2) * d2, pz = c.z + std::sin(a2) * d2;
+                const VoxelWorld::Surface q = vox.surfaceAt((i32)std::floor(px), (i32)std::floor(pz));
+                if (q.water || std::abs(q.top - s.top) > 3) continue;
+                Animal a;
+                a.sp = w.sp; a.pos = { px, (f32)q.top + 1.f, pz }; a.yaw = rnd(m_rng) * 6.2831853f;
+                a.home = { c.x, (f32)s.top + 1.f, c.z }; a.range = w.sp == Horse ? 14.f : w.sp == Sheep ? 9.f : 22.f;
+                a.cell = -2; a.herd = w.n > 1 ? herdId : -1; a.seed = rnd(m_rng) * 10.f; a.timer = rnd(m_rng) * 3.f;
+                a.state = w.sp <= Horse && rnd(m_rng) < 0.5f ? Graze : Idle;
+                m_list.push_back(a);
+                ++placed;
+            }
+            break;
+        }
+    }
+}
+
 void Animals::think(Animal& a, const glm::vec3& player, const VoxelWorld& vox) {
     (void)player;
     const f32 r = rnd(m_rng);
