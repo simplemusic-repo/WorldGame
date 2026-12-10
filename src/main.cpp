@@ -29,6 +29,7 @@
 #include "world/SettleNet.h"
 #include <unordered_set>
 #include <future>
+#include <functional>
 #include <chrono>
 #include "world/WorldDownloader.h"
 
@@ -242,6 +243,12 @@ int main(int /*argc*/, char** /*argv*/) {
     wg::SettleNet settle;   // echte Orte: daraus baut das Spiel Dörfer und Städte
     std::unordered_set<u64> villagesPlanned;
     std::vector<std::future<wg::VoxelWorld::Village>> villageJobs;
+    // Übergänge: Spielstart mit Ladebildschirm; Teleport abdunkeln → laden → aufhellen
+    struct Transition { int mode = 0; f32 a = 0.f, t = 0.f; bool screen = false; std::function<void()> action; } trans;
+    auto startTeleport = [&](std::function<void()> act) {
+        if (trans.mode != 0) return;
+        trans = {}; trans.mode = 1; trans.action = std::move(act);
+    };
     f64 villageT = 0.0;
     bgfx::ProgramHandle blockProgram       = wg::createBlockProgram();
     bgfx::ProgramHandle blockWaterProgram  = wg::createBlockWaterProgram();
@@ -579,6 +586,7 @@ int main(int /*argc*/, char** /*argv*/) {
                     }
                     front.screen = wg::FrontEnd::Screen::InGame;
                     chars.save();
+                    trans = {}; trans.mode = 2; trans.a = 1.f; trans.screen = true;   // Ladebildschirm, bis die Sicht steht
                 }
                 break;
             default: break;
@@ -673,6 +681,38 @@ int main(int /*argc*/, char** /*argv*/) {
                 worldReady = true;
             }
         }
+        if (static const bool stTest = std::getenv("WG_STREETTEST") != nullptr; stTest && playerPlaced) {   // Test: auf eine Ortsstraße stellen
+            static int stPhase = 0; static f32 stT = 0.f;
+            stT += 1.f / 60.f;
+            const auto vills = voxels.villages();
+            if (stPhase == 0 && std::getenv("WG_STREETTEST")[0] == 'r') {   // "r": nächste echte Straße (Klasse ≤ Ziffer dahinter)
+                std::vector<wg::RoadSeg> q;
+                const glm::vec3 pp = player.position();
+                roads.query(pp.x - 300.f, pp.z - 300.f, pp.x + 300.f, pp.z + 300.f, q);
+                const int maxCls = std::getenv("WG_STREETTEST")[1] ? std::getenv("WG_STREETTEST")[1] - '0' : 9;
+                const wg::RoadSeg* b = nullptr; f32 bd = 1e9f;
+                for (const auto& r : q) {
+                    if (wg::isRail(r.type) || wg::roadClass(r.type) > maxCls || glm::length(r.b - r.a) < 4.f) continue;
+                    const f32 d = glm::length((r.a + r.b) * 0.5f - glm::vec2(pp.x, pp.z));
+                    if (d < bd) { bd = d; b = &r; }
+                }
+                if (b && stT > 3.f) {
+                    const glm::vec2 m = (b->a + b->b) * 0.5f, d = glm::normalize(b->b - b->a);
+                    const glm::vec2 side(-d.y, d.x);
+                    const glm::vec2 at = m + side * (wg::roadHalfWidth(b->type) + 0.6f);
+                    placeAt(at.x, at.y, std::atan2(d.x, d.y)); stPhase = 1; stT = 0.f;
+                }
+            } else if (stPhase == 0 && !vills->empty() && !(*vills)[0].streets.empty()) {
+                const auto& sg = (*vills)[0].streets[(*vills)[0].streets.size() / 2];
+                const glm::vec2 m = (sg.a + sg.b) * 0.5f;
+                placeAt(m.x, m.y, 0.f); stPhase = 1; stT = 0.f;
+            } else if (stPhase == 1 && stT > 1.f) {
+                const glm::vec3 pp = player.position(); f32 rh = -1.f;
+                const bool ok = voxels.roadSurfaceAt(pp.x, pp.z, rh, pp.y + 2.f);
+                std::fprintf(stderr, "STREET y=%.3f surf=%d %.3f\n", pp.y, (int)ok, rh);
+                stT = 0.f;
+            }
+        }
         if (worldReady && !playerPlaced) {
             f32 px = 0.f, pz = 0.f;
             if (const char* ps = std::getenv("WG_POS")) std::sscanf(ps, "%f,%f", &px, &pz);
@@ -700,7 +740,10 @@ int main(int /*argc*/, char** /*argv*/) {
         bool mapTraveled = false;
         if (worldMap.isOpen() && !uiBlocks) {
             f64 tLat, tLon;
-            if (worldMap.handleInput(window, sw, sh, tLat, tLon)) { travelTo(tLat, tLon); worldMap.setOpen(false, 0, 0); mapTraveled = true; }
+            if (worldMap.handleInput(window, sw, sh, tLat, tLon)) {
+                worldMap.setOpen(false, 0, 0); mapTraveled = true;
+                startTeleport([&, tLat, tLon] { travelTo(tLat, tLon); });
+            }
         }
         if (!worldMap.isOpen() && !uiBlocks && window.keyPressed(SDL_SCANCODE_F) && worldReady) {
             flying = !flying;
@@ -755,7 +798,7 @@ int main(int /*argc*/, char** /*argv*/) {
         f32 hl[4] = { 0.f, 0.f, 0.f, 0.f };
 
         if (worldReady && !flying) {
-            const bool control = !worldMap.isOpen() && !uiBlocks && !bagOpen;
+            const bool control = !worldMap.isOpen() && !uiBlocks && !bagOpen && trans.mode == 0;
             if (control) worldMap.handleMinimapInput(window, sw, sh);
             if (control) player.update(window, dt, world, origin);
             // kein Bauspiel: Blöcke werden weder abgebaut noch gesetzt
@@ -770,8 +813,10 @@ int main(int /*argc*/, char** /*argv*/) {
                 wg::RayHit h;
                 if (voxels.raycast(ro, rd, 900.f, h) && h.normal.y >= 0) {
                     const glm::ivec3 col = h.normal.y > 0 ? h.block : h.block + h.normal;
-                    placeAt((f32)col.x + 0.5f, (f32)col.z + 0.5f, player.heading());
-                    player.applyCamera(camera, world, origin);
+                    startTeleport([&, col] {
+                        placeAt((f32)col.x + 0.5f, (f32)col.z + 0.5f, player.heading());
+                        player.applyCamera(camera, world, origin);
+                    });
                 }
             }
             if (control && !player.airborne() && !player.swimming() && player.speed() > 0.5f) {
@@ -1195,6 +1240,44 @@ int main(int /*argc*/, char** /*argv*/) {
             ui.begin(7, sw, sh);
             const f32 prog = downloader.state() == wg::WorldDownloader::State::Ready ? 0.9f : downloader.progress() * 0.9f;
             front.draw(ui, sw, sh, worldReady, worldReady ? 1.f : prog);
+        }
+        // Übergang abwickeln: 1 abdunkeln (¼ s) → Aktion → 2 schwarz/Ladebildschirm bis die Sicht fertig ist → 3 aufhellen
+        if (trans.mode != 0) {
+            trans.t += (f32)dt;
+            if (trans.mode == 1) {
+                trans.a = std::min(1.f, trans.a + (f32)dt / 0.25f);
+                if (trans.a >= 1.f) { if (trans.action) trans.action(); trans.action = nullptr; trans.mode = 2; trans.t = 0.f; }
+            } else if (trans.mode == 2) {
+                if ((worldReady && trans.t > 0.3f && voxels.viewReady() >= 0.999f) || trans.t > 25.f) { trans.mode = 3; trans.t = 0.f; }
+            } else {
+                trans.a = std::max(0.f, trans.a - (f32)dt / (trans.screen ? 0.6f : 0.4f));
+                if (trans.a <= 0.f) trans = {};
+            }
+            if (trans.a > 0.f && !fe) {
+                ui.begin(7, sw, sh);
+                if (trans.screen) {
+                    // Ladebildschirm im Menüstil: dunkler Grund, Schild, Zahnräder, Fortschrittsbalken
+                    const f32 s = (f32)sh / 1080.f, a = trans.a;
+                    ui.rect(0, 0, (f32)sw, (f32)sh, { 0.05f, 0.06f, 0.09f, a });
+                    ui.rect(0, 0, (f32)sw, (f32)sh, { 1, 1, 1, a }, menu.vignetteTex());
+                    const f32 pw = 560.f * s, ph = 190.f * s, px = ((f32)sw - pw) * 0.5f, py = (f32)sh * 0.56f - ph * 0.5f;
+                    const f32 tt = (f32)SDL_GetTicks64() / 1000.f;
+                    ui.image({ (f32)sw * 0.5f - 150.f * s, py + 4.f * s }, glm::vec2(118.f * s), tt * 0.5f, menu.gearTex(), { 1, 1, 1, a });
+                    ui.image({ (f32)sw * 0.5f + 150.f * s, py + 4.f * s }, glm::vec2(92.f * s), -tt * 0.5f * 118.f / 92.f, menu.gearTex(), { 1, 1, 1, a });
+                    ui.nineSlice(px, py, pw, ph, menu.panelTex(), { 256, 256 }, 72.f, 60.f * s, { 1, 1, 1, a });
+                    const f32 tw = 330.f * s, th = 70.f * s;
+                    ui.nineSlice(px + (pw - tw) * 0.5f, py - th * 0.42f, tw, th, menu.plaqueTex(), { 320, 96 }, 44.f, 38.f * s, { 1, 1, 1, a });
+                    wg::TextStyle ts; ts.color = { 1.f, 0.93f, 0.80f, a }; ts.outline = { 0.18f, 0.08f, 0.03f, 0.95f * a }; ts.outlineWidth = 0.16f;
+                    menu.titleFont().drawCentered(ui, (f32)sw * 0.5f, py - th * 0.42f + th * 0.5f, 30.f * s, "Die Welt entsteht", ts);
+                    const f32 prog = worldReady ? voxels.viewReady() : 0.f;
+                    const f32 bx = px + 60.f * s, bw = pw - 120.f * s, by = py + ph * 0.55f, bh = 18.f * s;
+                    ui.rect(bx - 3.f * s, by - 3.f * s, bw + 6.f * s, bh + 6.f * s, { 0.10f, 0.07f, 0.05f, a });
+                    ui.rect(bx, by, bw, bh, { 0.20f, 0.16f, 0.13f, a });
+                    ui.rect(bx, by, bw * std::clamp(prog, 0.f, 1.f), bh, { 0.80f, 0.45f, 0.22f, a });   // Kupfer
+                } else {
+                    ui.rect(0, 0, (f32)sw, (f32)sh, { 0.f, 0.f, 0.f, trans.a });
+                }
+            }
         }
         if (menu.visible()) {
             if (!worldReady) ui.begin(7, sw, sh);

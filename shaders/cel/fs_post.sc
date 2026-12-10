@@ -109,7 +109,7 @@ void main()
     {
         float sharp = texture2DLod(s_scene, uv, 0.0).a;
         vec3  far   = texture2D(s_blur, uv).rgb;
-        col = mix(col, far, (1.0 - sharp) * 0.85);
+        col = mix(col, far, 1.0 - sharp);   // im Dunst ganz weich (nur Silhouetten)
     }
     // ── Farbstimmung wie in gemalten Abenteuerspielen ──────────
     if (u_grade.x > 0.5)

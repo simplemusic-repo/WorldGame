@@ -465,11 +465,13 @@ void RoadNet::buildProfile(Line& l, const Tile& tile) const {
     // Straße dicht neben einem Gleis (Daten liegen fast aufeinander, die Fahrbahn ist breiter gezeichnet):
     // seitlich vom Gleis wegschieben, damit beide nebeneinander Platz haben
     const bool selfRail = isRail(l.type) && roadClass(l.type) != RTram && roadClass(l.type) != RSubway;
-    if ((!isRail(l.type) || selfRail) && dp.size() >= 2) {
+    const bool selfTram = isRail(l.type) && roadClass(l.type) == RTram;   // Straßenbahn: neben die Fahrbahn (nie darauf)
+    if ((!isRail(l.type) || selfRail || selfTram) && dp.size() >= 2) {
         std::vector<std::pair<glm::vec2, glm::vec2>> rails;
+        std::vector<f32> rneed;   // nötiger Abstand je Stück
         const f32 hwS = roadHalfWidth(l.type);
         // Straße: halbe Fahrbahn + Schotterbett + Abstand; Gleis neben Gleis: 4,5 m Gleismitte (jedes weicht zur Hälfte)
-        const f32 need = selfRail ? 4.5f : hwS + 1.5f + 1.2f;
+        const f32 need = selfRail ? 4.5f : selfTram ? hwS + 7.5f + 1.0f : hwS + 1.5f + 1.2f;   // Straßenbahn: größte Fahrbahn als Suchradius
         const f32 share = selfRail ? 0.5f : 1.f;
         const i32 cx0 = (i32)std::floor((l.mn.x - 30.f) / kCell), cx1 = (i32)std::floor((l.mx.x + 30.f) / kCell);
         const i32 cz0 = (i32)std::floor((l.mn.y - 30.f) / kCell), cz1 = (i32)std::floor((l.mx.y + 30.f) / kCell);
@@ -485,9 +487,16 @@ void RoadNet::buildProfile(Line& l, const Tile& tile) const {
             const Line& o = *tile.lines[id];
             if (&o == &l) continue;
             const u8 oc = roadClass(o.type);
-            if (!isRail(o.type) || oc == RTram || oc == RSubway) continue;
+            f32 oneed;
+            if (selfTram) {
+                if (isRail(o.type) || roadClass(o.type) == RMotorway) continue;
+                oneed = roadHalfWidth(o.type) + hwS + 1.0f;
+            } else {
+                if (!isRail(o.type) || oc == RTram || oc == RSubway) continue;
+                oneed = need;
+            }
             if (o.mx.x + need < l.mn.x || o.mn.x - need > l.mx.x || o.mx.y + need < l.mn.y || o.mn.y - need > l.mx.y) continue;
-            for (size_t j = 1; j < o.pts.size(); ++j) rails.push_back({ o.pts[j - 1], o.pts[j] });
+            for (size_t j = 1; j < o.pts.size(); ++j) { rails.push_back({ o.pts[j - 1], o.pts[j] }); rneed.push_back(oneed); }
         }
         if (!rails.empty()) {
             // Gleisstücke in ein 32-m-Raster (sonst dauert das in Bahnhöfen ewig)
@@ -514,10 +523,14 @@ void RoadNet::buildProfile(Line& l, const Tile& tile) const {
                     const f32 t = std::clamp(glm::dot(dp[i] - a, ab) / l2, 0.f, 1.f);
                     const glm::vec2 q = a + ab * t;
                     const f32 dd = glm::length(dp[i] - q);
-                    if (dd >= need) continue;
-                    const f32 sd = glm::dot(dp[i] - q, nrm) >= 0.f ? 1.f : -1.f;   // vom Gleis weg
-                    if (dd < 0.05f) continue;   // genau aufeinander (Anschluss/Weiche): nicht schieben
-                    const glm::vec2 push = nrm * (sd * (need - dd) * share);
+                    const f32 nk = rneed[k];
+                    if (dd >= nk) continue;
+                    f32 sd = glm::dot(dp[i] - q, nrm) >= 0.f ? 1.f : -1.f;   // vom Gleis weg
+                    if (dd < 0.05f) {
+                        if (!selfTram) continue;   // genau aufeinander (Anschluss/Weiche): nicht schieben
+                        sd = 1.f;                  // Straßenbahn mitten auf der Straße: an die linke Seite
+                    }
+                    const glm::vec2 push = nrm * (sd * (nk - dd) * share);
                     if (glm::length(push) > glm::length(shift[i])) shift[i] = push;
                 }
             }

@@ -251,30 +251,51 @@ void PlayerController::moveVoxel(Window& win, f32 dt, const glm::vec3& move, f32
     //  - unter Wasser lenkt der Blick: vorwärts + nach unten = tiefer, vorwärts + nach oben = höher;
     //    ohne Eingabe bleibt man auf der Tiefe
     //  - Leertaste steigt auf, X sinkt ab
-    const glm::ivec3 chest((i32)std::floor(m_pos.x), (i32)std::floor(m_pos.y + 0.75f), (i32)std::floor(m_pos.z));
-    m_swimming = voxels->blockAt(chest.x, chest.y, chest.z) == BWater;
+    // Wasserspiegel und Grund an der Figur (Spiegel liegt 0,1 unter der Blockoberkante)
+    const i32 wx = (i32)std::floor(m_pos.x), wz = (i32)std::floor(m_pos.z);
+    const i32 waistY = (i32)std::floor(m_pos.y + 0.3f);
+    bool inWater = voxels->blockAt(wx, waistY, wz) == BWater;
+    f32 surface = 0.f, depth = 0.f;
+    if (inWater) {
+        i32 t = waistY;
+        while (t < waistY + 64 && voxels->blockAt(wx, t + 1, wz) == BWater) ++t;
+        i32 b = waistY;
+        while (b > waistY - 64 && voxels->blockAt(wx, b - 1, wz) == BWater) --b;
+        surface = (f32)t + 0.9f;
+        depth = surface - (f32)b;
+        // flaches Wasser: waten (stehen auf dem Grund), erst ab gut einem Meter Tiefe schwimmen
+        if (depth < 1.05f) inWater = false;
+    }
+    m_swimming = inWater;
     if (m_swimming) {
-        const bool head = voxels->blockAt(chest.x, (i32)std::floor(m_pos.y + 1.15f), chest.z) == BWater;
+        constexpr f32 kFloat = 0.62f;                       // so tief liegt die Figur an der Oberfläche
+        const f32 floatY = surface - kFloat;
+        const bool head = m_pos.y < floatY - 0.35f;         // deutlich unter der Oberfläche = getaucht
         const bool fwdIn = glm::dot(move, fwd) > 0.3f;
         const f32 look = m_camPitch - 0.35f;   // 0 = waagerecht (Grundstellung der Kamera), > 0 = nach unten
         // abwärts schon bei leichtem Blick nach unten, aufwärts erst, wenn man deutlich über den Horizont schaut
         const bool steer = fwdIn && (look > 0.12f || look < -0.30f);
         const f32 steerV = -std::sin(look > 0.f ? look : look + 0.18f) * speed * 1.1f;
         f32 target = 0.f;
+        bool floating = false;
         if (head) {
             if (steer) target = steerV;
             if (win.keyDown(SDL_SCANCODE_SPACE)) target = 2.6f;
             if (win.keyDown(SDL_SCANCODE_X)) target = -2.6f;
+            if (target > 0.f && m_pos.y + target * dt > floatY) floating = true;   // auftauchen: sanft an der Oberfläche halten
         } else {
             const bool dive = (steer && look > 0.f && lmb && rmb) || win.keyDown(SDL_SCANCODE_X);
             if (dive) target = win.keyDown(SDL_SCANCODE_X) ? -2.6f : steerV;
-            else {
-                const bool chestHigh = voxels->blockAt(chest.x, (i32)std::floor(m_pos.y + 0.95f), chest.z) == BWater;
-                target = chestHigh ? 0.9f : -0.2f;   // sanft auf Brusthöhe treiben, Kopf bleibt draußen
-            }
-            if (win.keyPressed(SDL_SCANCODE_SPACE)) target = 6.5f;   // aus dem Wasser springen (an Ufer und Stufen)
+            else floating = true;
+            if (win.keyPressed(SDL_SCANCODE_SPACE)) { target = 6.5f; floating = false; }   // aus dem Wasser springen (an Ufer und Stufen)
         }
-        m_vy += (target - m_vy) * (1.f - std::exp(-dt * (target > 4.f ? 20.f : 4.f)));
+        if (floating) {
+            // ruhig auf der Höhe treiben: Geschwindigkeit proportional zum Abstand, ohne Hin- und Herschalten
+            target = std::clamp((floatY - m_pos.y) * 3.5f, -2.f, 2.f);
+            if (std::abs(floatY - m_pos.y) < 0.004f) { m_pos.y = floatY; target = 0.f; m_vy = 0.f; }
+        }
+        if (floating) m_vy = target;   // direkt (verzögert würde es nachschwingen = Auf und Ab)
+        else m_vy += (target - m_vy) * (1.f - std::exp(-dt * (target > 4.f ? 20.f : 4.f)));
     } else {
         if (m_grounded && win.keyPressed(SDL_SCANCODE_SPACE)) { m_vy = 7.6f; m_grounded = false; }   // gut 1,2 m hoch
         m_vy -= 24.f * dt;

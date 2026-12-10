@@ -178,6 +178,6 @@ void main()
         c = mix(c * mix(0.35, 1.0, dark), murk, fogA * u_uw.x);
     }
     // Alpha = Schärfe für die Nachbearbeitung: ferne Dinge werden dort weichgezeichnet (nur Silhouetten)
-    float sharp = 1.0 - smoothstep(140.0, 900.0, dist);
+    float sharp = 1.0 - smoothstep(110.0, 650.0, dist);
     gl_FragColor = vec4(clamp(c, 0.0, 1.0), sharp);
 }

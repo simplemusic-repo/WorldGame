@@ -88,6 +88,8 @@ public:
     // Standhöhe (Welt-y) an einer Stelle: oberster fester Block unter yFrom
     // Oberfläche einer Straße/eines Gleises an (x, z), falls dort eine liegt (Fläche über den Blöcken)
     bool roadSurfaceAt(f32 x, f32 z, f32& h, f32 yRef = 1e9f) const;
+    // Ladefortschritt der Sicht: Anteil der gewünschten Stücke in der Nähe, die fertig sind (0…1)
+    [[nodiscard]] f32 viewReady() const { return m_viewReady.load(); }
     // Karte: mittlere Farbe je Texturebene setzen; Farbe der Welt von oben an (x, z) aus dem feinsten fertigen Stück
     void setLayerColors(std::vector<glm::vec3> c) { m_layerCol = std::move(c); }
     bool sampleTop(f32 x, f32 z, u32& rgba) const;
@@ -140,6 +142,7 @@ public:
     Village planVillage(glm::vec2 center, u8 cls, u32 population, u64 id) const;
     void addVillages(std::vector<Village> v);
     [[nodiscard]] bool hasVillage(u64 id) const;
+    std::shared_ptr<const std::vector<Village>> villages() const { std::lock_guard<std::mutex> lk(m_villMutex); return m_villages; }
 
 private:
     struct Mesh {
@@ -197,7 +200,6 @@ private:
     // Dörfer: Schnappschuss (die Bau-Fäden lesen ihn, der Hauptfaden ersetzt ihn beim Hinzufügen)
     std::shared_ptr<const std::vector<Village>> m_villages = std::make_shared<std::vector<Village>>();
     mutable std::mutex m_villMutex;
-    std::shared_ptr<const std::vector<Village>> villages() const { std::lock_guard<std::mutex> lk(m_villMutex); return m_villages; }
     f32 smoothGround(f32 x, f32 z, f32 radius) const;
     std::vector<EditPt> editsAround(i32 cx, i32 cz) const;
 
@@ -205,6 +207,7 @@ private:
     WorldOrigin m_origin;
     f32 m_lod0 = 128.f, m_maxDist = 20000.f;
     f32 m_alt = 0.f;
+    std::atomic<f32> m_viewReady{ 0.f };
     std::vector<glm::vec3> m_layerCol;   // Höhe des Blickpunkts über dem Boden (Fliegen)
 
     std::unordered_map<u64, Chunk> m_chunks;
