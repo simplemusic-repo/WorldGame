@@ -41,7 +41,7 @@ public:
     ~Chests();
     bool init(const std::string& atlasFile);
     void release();
-    void clear() { m_chests.clear(); m_torches.clear(); m_fires.clear(); m_glows.clear(); m_crystals.clear(); m_cells.clear(); }
+    void clear() { m_pending.clear(); m_chests.clear(); m_torches.clear(); m_fires.clear(); m_glows.clear(); m_crystals.clear(); m_cells.clear(); }
 
     // Zellen um die Figur erzeugen bzw. vergessen; originKey: wechselt der Ursprung, fängt alles neu an
     void update(f32 dt, const glm::vec3& player, const VoxelWorld& vox, const WorldOrigin& origin, f64 originKey);
@@ -99,6 +99,10 @@ private:
     void updateParticles(f32 dt, const glm::vec3& cam);
 
     void genCell(i32 cx, i32 cz, const VoxelWorld& vox, const WorldOrigin& origin);
+    // Kiste in den Gängen: erst gesetzt, wenn die Blöcke geladen sind und die Stelle erreichbar ist
+    struct PendingChest { i64 cell = 0; std::vector<glm::ivec3> cands; int mat = 0; u32 seed = 0; };
+    std::vector<PendingChest> m_pending;
+    int placeTunnelChest(const PendingChest& pc, const VoxelWorld& vox, const WorldOrigin& origin);   // 1 gesetzt, 0 nirgends erreichbar, -1 noch nicht geladen
     void addChest(const glm::vec3& pos, f32 yaw, int mat, bool wide, const WorldOrigin& origin, i64 cell);
     void submitMesh(bgfx::ViewId view, bgfx::ProgramHandle prog, bgfx::VertexBufferHandle vb, u32 quads, const glm::mat4& m, u64 state) const;
     void drawAll(bgfx::ViewId view, bgfx::ProgramHandle prog, const glm::vec3& c, f32 maxDist, u64 state, bool flames) const;

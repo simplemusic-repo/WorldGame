@@ -1,4 +1,5 @@
 #include "world/Chests.h"
+#include "world/CaveGuide.h"
 #include "character/BlockFigure.h"   // FigVertex: gleiche Vertexform und derselbe Shader wie Figuren und Tiere
 #include "voxel/VoxelWorld.h"
 #include "voxel/Blocks.h"
@@ -521,44 +522,69 @@ void Chests::genCell(i32 cx, i32 cz, const VoxelWorld& vox, const WorldOrigin& o
     // auch in den Gängen hier und da Kristalle
     for (size_t i = 0; i < floors.size() && i < 24; i += 5)
         if (rnd(r) < 0.45f) addCrystals({ (f32)floors[i].x + 0.3f + rnd(r) * 0.4f, (f32)floors[i].y, (f32)floors[i].z + 0.3f + rnd(r) * 0.4f }, false, r, key);
-    // Kiste am Ende eines Gangs (wenige offene Richtungen), manchmal mit Lagerfeuer
+    // Kiste am Ende eines Gangs (wenige offene Richtungen), manchmal mit Lagerfeuer – nur an einer Stelle,
+    // die man von draußen auch erreicht (abgeschlossene Hohlräume bekommen keine)
     {
-        int bestOpen = 99; size_t bi = 0; glm::vec2 openDir(0.f);
-        for (size_t i = 0; i < std::min<size_t>(floors.size(), 14); ++i) {
+        struct Cand { size_t i; int open; };
+        std::vector<Cand> cs;
+        for (size_t i = 0; i < std::min<size_t>(floors.size(), 24); ++i) {
             const Floor& f = floors[i];
-            int open = 0; glm::vec2 od(0.f);
+            int open = 0;
             for (int d = 0; d < 8; ++d) {
                 const f32 a = (f32)d * 0.785398f;
                 const i32 x = f.x + (i32)std::lround(std::sin(a) * 3.f), z = f.z + (i32)std::lround(std::cos(a) * 3.f);
-                if (!solidAt(x, f.y + 1, z)) { ++open; od += glm::vec2(std::sin(a), std::cos(a)); }
+                if (!solidAt(x, f.y + 1, z)) ++open;
             }
-            if (open > 0 && open < bestOpen) { bestOpen = open; bi = i; openDir = od; }
+            if (open > 0) cs.push_back({ i, open });
         }
-        if (bestOpen < 99) {
-            const Floor& f = floors[bi];
-            const int mat = tunnelMat;
-            const f32 yaw = glm::length(openDir) > 0.01f ? yawTo(openDir.x, openDir.y) : 0.f;   // Vorderseite zum offenen Gang
-            bool wide = rnd(r) < 0.35f;
-            if (wide) {   // nur, wenn daneben Boden auf gleicher Höhe und Platz ist
-                const i32 nx = f.x + (i32)std::lround(std::cos(yaw)), nz = f.z - (i32)std::lround(std::sin(yaw));
-                const i32 nt = vox.surfaceAt(nx, nz).top;
-                wide = vox.caveAir(nx, f.y, nz, nt) && vox.caveAir(nx, f.y + 1, nz, nt) && !vox.caveAir(nx, f.y - 1, nz, nt);
-            }
-            glm::vec3 p((f32)f.x + 0.5f, (f32)f.y, (f32)f.z + 0.5f);
-            if (wide) { p.x += 0.5f * std::cos(yaw); p.z -= 0.5f * std::sin(yaw); }
-            addChest(p, yaw, mat, wide, origin, key);
-            if (rnd(r) < 0.5f && glm::length(openDir) > 0.01f) {   // Lagerfeuer im Gang davor
-                const glm::vec2 od = glm::normalize(openDir);
-                const i32 fx = (i32)std::floor(p.x + od.x * 2.4f), fz = (i32)std::floor(p.z + od.y * 2.4f);
-                const i32 t = vox.surfaceAt(fx, fz).top;
-                const i32 ff = vox.caveFloor(fx, fz, t);
-                if (ff != INT_MIN && std::abs(ff - f.y) <= 1) {
-                    Fire fi; fi.pos = { (f32)fx + 0.5f, (f32)ff, (f32)fz + 0.5f }; fi.seed = rnd(r) * 10.f; fi.cell = key;
-                    m_fires.push_back(fi);
-                }
-            }
-        }
+        std::stable_sort(cs.begin(), cs.end(), [](const Cand& a, const Cand& b) { return a.open < b.open; });
+        PendingChest pc; pc.cell = key; pc.mat = tunnelMat; pc.seed = xs(r);
+        for (const Cand& c : cs) pc.cands.push_back({ floors[c.i].x, floors[c.i].y, floors[c.i].z });
+        if (!pc.cands.empty() && placeTunnelChest(pc, vox, origin) < 0) m_pending.push_back(std::move(pc));
     }
+}
+
+int Chests::placeTunnelChest(const PendingChest& pc, const VoxelWorld& vox, const WorldOrigin& origin) {
+    auto solidAt = [&](i32 x, i32 y, i32 z) {
+        const i32 t = vox.surfaceAt(x, z).top;
+        return y <= t && !vox.caveAir(x, y, z, t);
+    };
+    bool waiting = false;
+    for (const glm::ivec3& f : pc.cands) {
+        const int c = CaveGuide::connected(f, vox);
+        if (c < 0) { waiting = true; break; }
+        if (std::getenv("WG_CHESTLOG")) { std::printf("Gangkiste %d,%d,%d: %s\n", f.x, f.y, f.z, c ? "erreichbar" : "abgeschlossen"); std::fflush(stdout); }
+        if (c == 0) continue;
+        u32 r = pc.seed ? pc.seed : 1u;
+        glm::vec2 openDir(0.f);
+        for (int d = 0; d < 8; ++d) {
+            const f32 a = (f32)d * 0.785398f;
+            const i32 x = f.x + (i32)std::lround(std::sin(a) * 3.f), z = f.z + (i32)std::lround(std::cos(a) * 3.f);
+            if (!solidAt(x, f.y + 1, z)) openDir += glm::vec2(std::sin(a), std::cos(a));
+        }
+        const f32 yaw = glm::length(openDir) > 0.01f ? std::round(std::atan2(openDir.x, openDir.y) / 1.5707963f) * 1.5707963f : 0.f;   // Vorderseite zum offenen Gang
+        bool wide = rnd(r) < 0.35f;
+        if (wide) {   // nur, wenn daneben Boden auf gleicher Höhe und Platz ist
+            const i32 nx = f.x + (i32)std::lround(std::cos(yaw)), nz = f.z - (i32)std::lround(std::sin(yaw));
+            const i32 nt = vox.surfaceAt(nx, nz).top;
+            wide = vox.caveAir(nx, f.y, nz, nt) && vox.caveAir(nx, f.y + 1, nz, nt) && !vox.caveAir(nx, f.y - 1, nz, nt);
+        }
+        glm::vec3 p((f32)f.x + 0.5f, (f32)f.y, (f32)f.z + 0.5f);
+        if (wide) { p.x += 0.5f * std::cos(yaw); p.z -= 0.5f * std::sin(yaw); }
+        addChest(p, yaw, pc.mat, wide, origin, pc.cell);
+        if (rnd(r) < 0.5f && glm::length(openDir) > 0.01f) {   // Lagerfeuer im Gang davor
+            const glm::vec2 od = glm::normalize(openDir);
+            const i32 fx = (i32)std::floor(p.x + od.x * 2.4f), fz = (i32)std::floor(p.z + od.y * 2.4f);
+            const i32 t = vox.surfaceAt(fx, fz).top;
+            const i32 ff = vox.caveFloor(fx, fz, t);
+            if (ff != INT_MIN && std::abs(ff - f.y) <= 1) {
+                Fire fi; fi.pos = { (f32)fx + 0.5f, (f32)ff, (f32)fz + 0.5f }; fi.seed = rnd(r) * 10.f; fi.cell = pc.cell;
+                m_fires.push_back(fi);
+            }
+        }
+        return 1;
+    }
+    return waiting ? -1 : 0;
 }
 
 void Chests::update(f32 dt, const glm::vec3& player, const VoxelWorld& vox, const WorldOrigin& origin, f64 originKey) {
@@ -588,6 +614,13 @@ void Chests::update(f32 dt, const glm::vec3& player, const VoxelWorld& vox, cons
             m_crystals.erase(std::remove_if(m_crystals.begin(), m_crystals.end(), [&](const CrystalProp& c) { return c.cell == k; }), m_crystals.end());
             it = m_cells.erase(it);
         } else ++it;
+    }
+    // wartende Gangkisten: sobald die Blöcke dort geladen sind (eine je Bild)
+    m_pending.erase(std::remove_if(m_pending.begin(), m_pending.end(), [&](const PendingChest& pc) { return !m_cells.count(pc.cell); }), m_pending.end());
+    if (!m_pending.empty()) {
+        static size_t rr = 0;
+        const size_t i = rr++ % m_pending.size();
+        if (placeTunnelChest(m_pending[i], vox, origin) >= 0) m_pending.erase(m_pending.begin() + (std::ptrdiff_t)i);
     }
     // eine neue Zelle je Bild (nächste zuerst)
     const i32 R = (i32)std::ceil(kGenR / kCell);

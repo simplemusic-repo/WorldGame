@@ -82,6 +82,46 @@ void CaveGuide::search(const glm::vec3& feet, const VoxelWorld& vox) {
     std::reverse(m_path.begin(), m_path.end());
 }
 
+int CaveGuide::connected(const glm::ivec3& f, const VoxelWorld& vox) {
+    bool unknown = false;
+    auto solid = [&](i32 x, i32 y, i32 z) {
+        if (!vox.nearReady({ (f32)x + 0.5f, (f32)y, (f32)z + 0.5f })) { unknown = true; return true; }
+        return vox.solidAt(x, y, z);
+    };
+    auto walk = [&](i32 x, i32 y, i32 z) { return !solid(x, y, z) && !solid(x, y + 1, z) && solid(x, y - 1, z); };
+    auto sky = [&](i32 x, i32 y, i32 z) {
+        for (i32 k = 2; k <= 34; ++k) if (solid(x, y + k, z)) return false;
+        return true;
+    };
+    if (!vox.nearReady({ (f32)f.x + 0.5f, (f32)f.y, (f32)f.z + 0.5f })) return -1;
+    if (!walk(f.x, f.y, f.z)) return 0;
+    std::deque<glm::ivec3> q;
+    std::unordered_set<i64> vis;
+    vis.insert(pk(f.x, f.y, f.z));
+    q.push_back(f);
+    static const i32 kD[4][2] = { { 1, 0 }, { -1, 0 }, { 0, 1 }, { 0, -1 } };
+    while (!q.empty()) {
+        if (vis.size() > 1600) return 1;   // großes Netz: hängt fast sicher irgendwo mit draußen zusammen
+        const glm::ivec3 n = q.front(); q.pop_front();
+        if (sky(n.x, n.y, n.z)) return 1;
+        for (const auto& d : kD) {
+            const i32 nx = n.x + d[0], nz = n.z + d[1];
+            i32 ny = INT32_MIN;
+            if (!solid(n.x, n.y + 2, n.z) && walk(nx, n.y + 1, nz)) ny = n.y + 1;
+            else if (walk(nx, n.y, nz)) ny = n.y;
+            else if (!solid(nx, n.y, nz) && !solid(nx, n.y + 1, nz))
+                for (i32 dy = 1; dy <= 3; ++dy) {
+                    if (walk(nx, n.y - dy, nz)) { ny = n.y - dy; break; }
+                    if (solid(nx, n.y - dy, nz)) break;
+                }
+            if (ny == INT32_MIN) continue;
+            if (vis.insert(pk(nx, ny, nz)).second) q.push_back({ nx, ny, nz });
+        }
+        if (unknown) return 1;   // läuft aus dem Geladenen hinaus: offen
+    }
+    return 0;
+}
+
 void CaveGuide::update(f32 dt, const glm::vec3& feet, bool underground, const VoxelWorld& vox) {
     m_feet = feet;
     m_under = underground;

@@ -14,6 +14,9 @@ class CaveGuide {
 public:
     void update(f32 dt, const glm::vec3& feet, bool underground, const VoxelWorld& vox);
     void reset();
+    // Erreichbar? Breitensuche über geladene Blöcke: 1 = mit draußen verbunden (oder großes Netz),
+    // 0 = abgeschlossener Hohlraum, -1 = noch nicht geladen
+    static int connected(const glm::ivec3& feet, const VoxelWorld& vox);
     bool findExit(const glm::vec3& feet, const VoxelWorld& vox) { search(feet, vox); return !m_path.empty(); }   // Test
 
     [[nodiscard]] bool underground() const { return m_under; }
