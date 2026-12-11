@@ -998,8 +998,16 @@ int main(int /*argc*/, char** /*argv*/) {
                     f32 mx = 0.f, my = 0.f;
                     window.mousePosPixels(mx, my);
                     const bool rDown = window.mouseButtonDown(SDL_BUTTON_RIGHT), lDown = window.mouseButtonDown(SDL_BUTTON_LEFT);
-                    chestHover = (control && !rDown && !lDown && lootChest < 0) ? chests.pick(mx, my, vp, (f32)sw, (f32)sh, player.position()) : -1;
-                    if (rDown && !prevRmbW) { rmbT = 0.f; rmbX = mx; rmbY = my; rmbChest = control ? chests.pick(mx, my, vp, (f32)sw, (f32)sh, player.position()) : -1; }
+                    bool overUiNow = false;   // Maus über einem Fenster: keine Kiste und kein Händler dahinter
+                    {
+                        auto inR = [&](const glm::vec4& r) { return mx >= r.x && mx <= r.x + r.z && my >= r.y && my <= r.y + r.w; };
+                        overUiNow = (bagOpen && inR(bagWinRect)) || (charWin.open && inR(charWin.layout(sw, sh).panel));
+                        if (vendorOpen) { glm::vec4 vp2, vs[8], vc; vendorLayout(sw, sh, vp2, vs, vc); overUiNow = overUiNow || inR(vp2); }
+                        const f32 slot = std::round(std::clamp((f32)sh * 0.055f, 40.f, 76.f));
+                        if (my >= (f32)sh - slot - std::round(slot * 0.55f) - slot * 0.45f) overUiNow = true;   // Leisten unten
+                    }
+                    chestHover = (control && !overUiNow && !rDown && !lDown && lootChest < 0) ? chests.pick(mx, my, vp, (f32)sw, (f32)sh, player.position()) : -1;
+                    if (rDown && !prevRmbW) { rmbT = 0.f; rmbX = mx; rmbY = my; rmbChest = (control && !overUiNow) ? chests.pick(mx, my, vp, (f32)sw, (f32)sh, player.position()) : -1; }
                     if (rDown) rmbT += (f32)dt;
                     if (!rDown && prevRmbW && rmbT < 0.35f && rmbChest >= 0 && chestOpening < 0 && lootChest < 0) {
                         lootAnchor = { rmbX, rmbY };
@@ -1030,7 +1038,7 @@ int main(int /*argc*/, char** /*argv*/) {
                             f32 dA = std::fmod(want - vendor.yaw + 9.42477796f, 6.28318531f) - 3.14159265f;
                             vendor.yaw += dA * std::min(1.f, (f32)dt * 3.f);
                         }
-                        vendorHover = control && !rDown && !lDown && lootChest < 0 && chestHover < 0 && vendorPick(mx, my, sw, sh);
+                        vendorHover = control && !overUiNow && !rDown && !lDown && lootChest < 0 && chestHover < 0 && vendorPick(mx, my, sw, sh);
                         if (rDown && !vendorPrevR) rmbVendor = (control && vendorPick(mx, my, sw, sh)) ? 1 : 0;
                         if (!rDown && vendorPrevR && rmbT < 0.35f && rmbVendor) { vendorOpen = true; bagOpen = true; lootChest = -1; vendorAnchor = { rmbX, rmbY }; }
                         vendorPrevR = rDown;

@@ -769,8 +769,8 @@ int Chests::lights(const glm::vec3& cam, glm::vec4* out, glm::vec4* col) const {
     struct L { f32 d; glm::vec4 v; glm::vec3 c; };
     std::vector<L> all;
     auto flick = [&](f32 seed, f32 base) {
-        return base * (1.f + 0.10f * std::sin(m_time * 13.f + seed) + 0.07f * std::sin(m_time * 29.f + seed * 2.3f)
-                       + 0.05f * std::sin(m_time * 47.f + seed * 5.1f));
+        // ruhig: nur ein langsames, leichtes Atmen des Lichts (schnelles Flackern macht Kopfschmerzen)
+        return base * (1.f + 0.035f * std::sin(m_time * 2.1f + seed) + 0.02f * std::sin(m_time * 3.7f + seed * 2.3f));
     };
     const glm::vec3 fire(1.f, 0.62f, 0.28f);
     for (const Torch& t : m_torches) {
